@@ -1,0 +1,5 @@
+const fs = require('node:fs')
+const secret = require('node:crypto').randomBytes(48).toString('hex')
+const config = fs.readFileSync('.env.example','utf8').replace(/^SESSION_SECRET=.*$/m,'SESSION_SECRET='+secret)
+if (!fs.existsSync('.env')) fs.writeFileSync('.env',config,{flag:'wx',mode:0o600})
+else console.log('Existing .env kept')
