@@ -1,9 +1,4 @@
 // Isolated in-process EVM per job. No RPC endpoint, external keys or real funds.
-const { createVM, buildBlock } = require("@ethereumjs/vm");
-const { createBlock } = require("@ethereumjs/block");
-const { createCustomCommon, Mainnet, Hardfork } = require("@ethereumjs/common");
-const { createLegacyTx, createTxFromRLP } = require("@ethereumjs/tx");
-const { createAccount, createAddressFromPrivateKey } = require("@ethereumjs/util");
 const { Interface, id, getBytes, hexlify } = require("ethers");
 
 let artifact;
@@ -23,6 +18,12 @@ function compile() {
 // Replay the committed signed blocks, then return one candidate block. Only a successful
 // compare-and-set on the job persists it, so racing requests cannot settle twice.
 async function execute(job, action, role, percent) {
+  // Use EthereumJS's ESM entry points so its ESM dependencies load on Vercel.
+  const { createVM, buildBlock } = await import("@ethereumjs/vm");
+  const { createBlock } = await import("@ethereumjs/block");
+  const { createCustomCommon, Mainnet, Hardfork } = await import("@ethereumjs/common");
+  const { createLegacyTx, createTxFromRLP } = await import("@ethereumjs/tx");
+  const { createAccount, createAddressFromPrivateKey } = await import("@ethereumjs/util");
   const { api, bytecode } = compile();
   const common = createCustomCommon({ chainId: 31337 }, Mainnet, { hardfork: Hardfork.Shanghai });
   const vm = await createVM({ common });
