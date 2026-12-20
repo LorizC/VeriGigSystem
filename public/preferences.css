@@ -11,6 +11,8 @@
 .privacy-grid fieldset[hidden] { display:none }
 .privacy-grid .grant fieldset label { gap:8px; align-items:center; padding:6px 0 }
 .privacy-grid fieldset p { grid-column:1/-1; margin:2px 0 6px }
+.privacy-grid .grant fieldset label.contact-visibility { display:grid; grid-column:1/-1; grid-template-columns:minmax(0,1fr) }
+.privacy-grid .profile-link-audience { grid-column:1/-1; border-top:1px solid var(--line); margin-top:6px }
 .privacy-grid .privacy-explanation { margin:0; color:var(--muted) }
 .privacy-grid .grant button { justify-self:start }
 .privacy-actions { display:flex; align-items:center; gap:12px; flex-wrap:wrap }

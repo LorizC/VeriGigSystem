@@ -145,7 +145,7 @@ Choose Freelancer User or Client at signup. Clients have a separate overview, ac
 
 ### First System Admin
 
-System Admins have four printable VeriGig reports. **Platform analytics** shows live account counts and registrations over 7 or 30 days. **Recommendations** aggregates saves and the latest Yes or No rating per freelancer and sample gig. Freelancers can change or clear ratings in Find gigs. Ratings measure perceived relevance, and the displayed match scores are examples. **Projects & escrow** shows job contracts, transaction hashes, execution failures and test credit balances. **Credential oversight** shows live moderator permission counts alongside sample credential records. These pages cannot be delegated.
+System Admins have four printable VeriGig reports. **Platform analytics** shows live account counts and registrations over 7 or 30 days. **Recommendations** aggregates saves and the latest Yes or No rating per account and published job. Freelancers can change or clear ratings in Find gigs. **Projects & escrow** shows job contracts, transaction hashes, execution failures and test credit balances. **Credential oversight** shows live moderator permission counts and the number of credential submissions by status. These pages cannot be delegated.
 
 Register and verify the intended owner's email. From the project directory, run the following once with the actual account email and the intended MongoDB configuration in .env.
 
@@ -157,7 +157,7 @@ Sign in again. A unique partial index allows one System Admin. Only the local bo
 
 ### VeriGig freelancer pages
 
-Clients publish jobs with one or more milestones in **My job postings**, then select a freelancer in **Applicants**. Freelancers search the **Job board**, send a proposal and follow **My applications**. Both parties use **Work & milestones** for text submissions, revisions and acceptance. Budgets are estimates. Acceptance does not transfer funds. Find gigs, My projects, Earnings and Credentials still show illustrative data.
+Clients open **My job postings** and choose **Publish Work** to create a job with one or more milestones. Published jobs appear newest first with their status and proposal count. Clients then select a freelancer in **Applicants**. Freelancers search the **Job board**, send a proposal and follow **My applications**. Both parties use **Work & milestones** for text submissions, revisions and acceptance. Budgets are estimates. Acceptance does not transfer funds. Find gigs lists open jobs. My projects, Earnings and Credentials use the freelancer’s own records. Earnings are displayed in test credits.
 
 Moderators with **Review reported projects** can filter live **Project reports** and record an outcome without removing the listing or viewing private proposals. Run `node test.js --client` against the dedicated test database to exercise the three-role workflow.
 
@@ -165,7 +165,7 @@ Moderators with **Review reported projects** can filter live **Project reports**
 
 The overview at /dashboard shows the last 7 or 30 calendar days in Manila. Registrations use account creation dates. Signed-in accounts count each account once based on its most recent successful login. System Admin totals cover all accounts. Moderator totals require monitoring permission and cover current standard users only.
 
-Moderators, activity, settings, account and enabled features have separate routes under /dashboard. Each request checks the current role and permissions. Proposal metrics and printable reports use sample data.
+Moderators, activity, settings, account and enabled features have separate routes under /dashboard. Each request checks the current role and permissions. Moderator metrics and printable reports count published jobs by status.
 
 ### Session lifetime
 
@@ -217,7 +217,7 @@ Choose categories to grant all listed permissions together. A dash indicates a p
 | Dispute Officer | Dispute investigation, milestone evidence, recommendations and resolution history |
 | Trust and Safety Moderator | Reported accounts, reported projects and repeated sign-in failures |
 
-**VeriGig cases** uses sample records. The app keeps the last 50 practice decisions per moderator. The resolution history grant shows past recommendations without granting permission to submit them. No practice outcome changes live accounts, credentials, contracts or escrow balances.
+**VeriGig cases** shows credential submissions and links to project reports and escrow disputes according to each moderator’s permissions. The resolution history grant shows past resolutions without granting permission to submit them.
 
 **Sign-in alerts** shows the 20 most recent qualifying freelancer or client accounts with three or more failed sign-in events in 15 minutes. It works independently of full authentication log access. Existing moderators receive no new grants automatically.
 
@@ -246,7 +246,7 @@ Run `node test.js --accounts` against a dedicated test database to check these w
 
 On server startup, legacy Auditor accounts become Moderators with only their previously enabled reports, verification and activity permissions. The migration logs the change and invalidates previous sessions. Existing Moderators receive no new permissions automatically.
 
-Proposal data is illustrative. User monitoring uses real account data. Access activity shows 30 changes per page, drawn from the last 50 events per affected account. It excludes bootstrap, sign-ins and workspace name changes.
+User monitoring uses real account data. Access activity shows 30 changes per page, drawn from the last 50 events per affected account. It excludes bootstrap, sign-ins and workspace name changes.
 
 ## Local escrow demonstration
 

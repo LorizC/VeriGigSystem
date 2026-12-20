@@ -1,192 +1,68 @@
-﻿module.exports = {
-  admin: {
-    chart: {
-      "title": "Case status",
-      "unit": "Cases",
-      "rows": [
-        [
-          "Open",
-          2
-        ],
-        [
-          "Closed",
-          1
-        ]
-      ],
-      "note": "Two of three cases remain open. One requires an escrow review."
-    },
-    verification: [["Professional credential","Pending","Issuer confirmation outstanding."],["Milestone receipt","Verified","The payment reference matches the completed milestone."]],
-    "title": "Marketplace oversight",
-    "metrics": [
-      [
-        "Open cases",
-        2
-      ],
-      [
-        "Escrow reviews",
-        1
-      ],
-      [
-        "Closed cases",
-        1
-      ]
-    ],
-    "records": [
-      [
-        "VG-205 · Escrow",
-        "Flagged",
-        "The client disputed delivery of the final build. Payment review is pending."
-      ],
-      [
-        "VG-209 · Credential",
-        "Pending",
-        "The issuing organization has yet to confirm the credential."
-      ],
-      [
-        "VG-214 · Listing",
-        "Closed",
-        "A duplicate listing was removed by the project owner."
-      ]
-    ],
-    "guidance": "Refer disputes to the payments team and credentials to the issuer. This dashboard cannot release funds."
-  },
-  name: "VeriGig", icon: "Calendar", theme: "green",
+const pages = {
+  gigs: ["Find gigs", "search"], projects: ["My projects", "Projects"],
+  earnings: ["Earnings", "wallet"], credentials: ["Credentials", "shield"],
 };
 
-const gigs = [
-  { id: "booking", title: "Booking dashboard", client: "Bayline Travel", price: 24000, weeks: 3,
-    score: 97, skills: ["React", "Figma"], brief: "Turn a Figma prototype into a responsive dashboard for reservations, cancellations and calendar availability." },
-  { id: "portfolio", title: "Portfolio refresh", client: "Studio Sol", price: 9500, weeks: 1,
-    score: 89, skills: ["CSS", "Figma"], brief: "Rebuild a photographer’s gallery with a flexible image grid and keyboard-friendly navigation." },
-  { id: "catalog", title: "Product catalog", client: "Mango Market", price: 16000, weeks: 2,
-    score: 85, skills: ["React", "CSS"], brief: "Create a searchable catalog with category filters and a mobile product details page." },
-];
-const projects = [
-  { name: "Retail storefront", client: "North Coast Goods",
-    steps: [
-      ["Retail wireframes", 8000, "Dec 02"],
-      ["Storefront UI", 16000, "Dec 10"],
-      ["Checkout and mobile testing", 12000],
-    ] },
-  { name: "Travel app", client: "Isla Tours",
-    steps: [
-      ["Travel research", 8000, "Dec 15"],
-      ["Interactive booking flow", 6000],
-      ["Usability testing"],
-      ["Design handoff"],
-    ] },
-];
-const money = amount => "₱" + amount.toLocaleString("en-PH");
-const payments = projects.flatMap(p => p.steps.map(([task, amount, date]) =>
-  ({ task, amount, date, client: p.client }))).filter(row => row.amount);
-const paid = payments.filter(row => row.date).sort((a,b) => b.date.localeCompare(a.date));
-const escrow = payments.filter(row => !row.date);
-const total = rows => money(rows.reduce((sum, row) => sum + row.amount, 0));
+const open = id => ({ owner: { $ne: id }, state: "Open",
+  $or: [{ expires: null }, { expires: { $gt: new Date() } }] });
 
-function projectList(expanded) {
-  return projects.map(({name, client, steps}) => {
-    const done = steps.filter(step => step[2]).length;
-    return `<section class="vg-row">
-      <div class="vg-line"><strong>${name}</strong><span>${done} of ${steps.length} complete</span></div>
-      <progress aria-label="${name} milestones" max="${steps.length}" value="${done}"></progress>
-      <p>Next · ${steps[done][0]}</p>
-      ${expanded ? `<details><summary>Milestones · ${client}</summary>
-        ${steps.map(([title, amount, date]) => `<div class="vg-line vg-step">
-          ${title}<span>${date ? "Paid " + date : amount ? "In escrow" : "Upcoming"}${amount ? " · " + money(amount) : ""}</span>
-        </div>`).join("")}</details>` : ""}
-    </section>`;
-  }).join("");
-}
-
-const credentials = [
-  ["Figma", "Interface design", "Verified"], ["React", "Frontend development", "Verified"],
-  ["CSS", "Responsive layouts", "Pending"],
-];
-
-function gigList(items, saved, csrf, savedOnly, feedback = {}) {
-  return items.map(gig => {
-    const marked = saved.has(gig.id);
-    return `<section class="vg-row">
-      <div class="vg-line"><strong>${gig.title}</strong><span class="account-state">${gig.score}% match</span></div>
-      <p>${gig.client} · ${money(gig.price)} · ${gig.weeks} week${gig.weeks === 1 ? "" : "s"}</p>
-      ${csrf ? `<p>${gig.brief}</p>
-        <div class="vg-line"><div class="vg-tags">${gig.skills.map(skill => `<span>${skill}</span>`).join("")}</div>
-        <form action="/dashboard/gigs" method="post">
-          <input type="hidden" name="csrf" value="${csrf}">
-          <input type="hidden" name="gig" value="${gig.id}">
-          <input type="hidden" name="saved" value="${savedOnly ? "1" : "0"}">
-          <button name="action" value="${marked ? "remove" : "save"}"
-            aria-label="${marked ? "Unsave" : "Save"} ${gig.title}">${marked ? "Unsave" : "Save gig"}</button>
-        </form></div>
-        <form class="vg-feedback" action="/dashboard/gigs" method="post">
-          <input type="hidden" name="csrf" value="${csrf}">
-          <input type="hidden" name="gig" value="${gig.id}">
-          <input type="hidden" name="saved" value="${savedOnly ? "1" : "0"}">
-          <span>Is this a good match?</span>
-          ${["yes", "no"].map(answer => `<button name="action" value="${answer}" aria-pressed="${feedback[gig.id] === answer}">${answer === "yes" ? "Yes" : "No"}</button>`).join("")}
-          ${feedback[gig.id] ? '<button name="action" value="clear">Clear rating</button>' : ""}
-        </form>` : ""}
-    </section>`;
-  }).join("") || '<p>No saved gigs yet. Choose “Save gig” on an opportunity to keep it here.</p>';
-}
-
-function ledger(rows) {
-  return rows.map(({task, amount, date, client}) => `<div class="vg-row vg-line">
-    <div><strong>${task}</strong><p>${client}${date ? " · " + date : ""}</p></div>
-    <strong>${money(amount)}</strong></div>`).join("");
-}
-
-function render({user, section, esc, csrf, savedOnly}, {cards, icon}) {
-  const saved = new Set(user.savedGigs || []);
-  const bookmarks = gigs.filter(gig => saved.has(gig.id));
-  const summary = cards([["Paid in December", total(paid), "wallet"], ["In escrow", total(escrow), "shield"],
-    ["Active projects", projects.length, "Projects"], ["Saved gigs", bookmarks.length, "bookmark"]]);
-  const label = '<small class="vg-label">VeriGig · Sample data</small>';
-  const panel = (title, body, link, action) => `<article class="panel">
-    <div class="vg-line"><h2>${title}</h2>${link ? `<a href="/dashboard/${link}">${action}</a>` : ""}</div>
-    ${body}</article>`;
-  switch (section) {
-    case "overview":
-      return `<div class="vg-welcome"><div>${label}<h2>Welcome, ${esc(user.name)}!</h2>
-        <p>Track your work and find your next freelance project.</p></div>
-        <a href="/dashboard/board">Browse live jobs ${icon("arrow")}</a></div>
-        ${summary}
-        <div class="panels">
-          ${panel("Active projects", projectList(false), "projects", "Milestones")}
-          ${panel("Recommended gigs", gigList(gigs.slice(0,2), saved), "gigs", "View all")}
-        </div>
-        <div class="panels">
-          ${panel("Recent payments", ledger(paid.slice(0,2)), "earnings", "Earnings")}
-          ${panel("Skills", '<p>Figma · React · CSS</p><p>Two credentials verified, one pending review.</p>', "credentials", "Credentials")}
-        </div>`;
-    case "gigs":
-      return `${label}<div class="period vg-tabs">
-        <a href="/dashboard/gigs" ${savedOnly ? "" : 'aria-current="page"'}>All gigs</a>
-        <a href="/dashboard/gigs?saved=1" ${savedOnly ? 'aria-current="page"' : ""}>Saved (${bookmarks.length})</a>
-        </div>${panel(savedOnly ? "Saved gigs" : "Recommended for you",
-          gigList(savedOnly ? bookmarks : gigs, saved, csrf, savedOnly, Object.fromEntries(user.gigFeedback || [])))}`;
-    case "projects":
-      return label + panel("Active projects", projectList(true), "earnings", "View payments");
-    case "earnings":
-      return `${label}${cards([["Paid in December", total(paid), "wallet"], ["In escrow", total(escrow), "shield"]])}
-        <div class="panels">${panel("Payment history", ledger(paid))}
-          ${panel("In escrow", "<p>Awaiting milestone approval</p>" + ledger(escrow))}</div>`;
-    case "credentials":
-      return label + panel("Skills and credentials", credentials.map(([skill, course, status]) => `<div class="vg-line vg-row">
-        <div><strong>${skill}</strong><p>${course}</p></div>
-        <span class="account-state ${status === "Pending" ? "paused" : ""}">${status}</span>
-      </div>`).join(""), "gigs", "Find gigs");
+async function load(Job, user, section, query) {
+  const page = /^[1-9]\d{0,4}$/.test(String(query.page)) ? Number(query.page) : 1;
+  const saved = (user.savedGigs || []).filter(id => /^[a-f0-9]{24}$/.test(id));
+  const scope = { worker: user.id, state: { $ne: "Assigned" } };
+  const active = ["Awaiting deposit", "In progress", "Submitted", "Revision requested", "Disputed"];
+  if (section === "credentials") return {};
+  if (section === "overview") {
+    const [counts = {}] = await Job.aggregate([
+      { $match: scope },
+      { $group: { _id: null, current: { $sum: { $cond: [{ $in: ["$state", active] }, 1, 0] } },
+        completed: { $sum: { $cond: [{ $eq: ["$state", "Completed"] }, 1, 0] } } } },
+    ]);
+    return { counts, saved: await Job.countDocuments({ ...open(user.id), _id: { $in: saved } }) };
   }
+  const filter = section === "gigs" ? open(user.id) : scope;
+  if (section === "gigs" && query.saved === "1") filter._id = { $in: saved };
+  if (section === "earnings") filter["chain.0"] = { $exists: true };
+  const fields = section === "earnings" ? "title state chain.released chain.locked" : "title state skills currency budget";
+  const rows = await Job.find(filter).select(fields).sort({ createdAt: -1, _id: -1 }).skip((page-1)*10).limit(11).lean();
+  return { page, rows: rows.slice(0,10), more: rows.length > 10 };
 }
 
-module.exports.freelancer = {
-  gigs, projects, credentials, money,
-  pages: {
-    gigs: ["Find gigs", "search"],
-    projects: ["My projects", "Projects"],
-    earnings: ["Earnings", "wallet"],
-    credentials: ["Credentials", "shield"],
-  },
-  gigIds: gigs.map(gig => gig.id),
-  render,
-};
+function render({ user, section, esc, csrf, savedOnly, work }, { cards }) {
+  if (section === "credentials") return `<article class="panel"><h2>Skills and credentials</h2>
+    <p>${esc(user.jobSkills || "No skills added yet.")}</p><a href="/dashboard/board">Manage skills on the job board</a></article>`;
+  if (section === "overview") return `<section class="market"><h2>Welcome, ${esc(user.name)}!</h2>
+    ${cards([["Active projects", work.counts.current || 0, "Projects"], ["Completed", work.counts.completed || 0, "check"], ["Saved gigs", work.saved, "bookmark"]])}
+    <div class="panels"><article class="panel"><h2>Find work</h2><p>Browse open jobs and update your skills for recommendations.</p>
+    <a href="/dashboard/board">Browse live jobs →</a></article>
+    <article class="panel"><h2>My projects</h2><p>Check deadlines, submit work and review milestones.</p>
+    <a href="/dashboard/contracts">Work &amp; milestones →</a></article></div></section>`;
+  const gigs = section === "gigs", earnings = section === "earnings";
+  const { page, rows, more } = work;
+  const link = (n, label) => `<a href="/dashboard/${section}?page=${n}${savedOnly ? "&amp;saved=1" : ""}">${label}</a>`;
+  const credits = amount => ((amount || 0) / 100).toLocaleString("en-PH");
+  const item = job => {
+    const id = String(job._id);
+    const last = job.chain?.at(-1);
+    const saved = user.savedGigs?.includes(id);
+    const vote = user.gigFeedback?.get(id);
+    return `<article class="panel"><h2>${esc(job.title)}</h2><p>${esc(job.state)} · ${earnings ?
+      "Released " + credits(last?.released) + " · In escrow " + credits(last?.locked) + " test credits" :
+      esc(job.currency || "PHP") + " " + job.budget.toLocaleString("en-PH") + " · " + esc(job.skills)}</p>
+      ${gigs ? `<a href="/dashboard/board?q=${encodeURIComponent(job.title.slice(0,60))}">View on job board</a>
+      <form method="post" class="results" action="/dashboard/gigs">
+        <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="gig" value="${id}">
+        <input type="hidden" name="saved" value="${savedOnly ? "1" : "0"}">
+        <button name="action" value="${saved ? "remove" : "save"}">${saved ? "Remove from saved" : "Save gig"}</button>
+        <span>Good match?</span>${["yes","no"].map(v => `<button name="action" value="${v}" aria-pressed="${vote === v}">${v === "yes" ? "Yes" : "No"}</button>`).join("")}
+        ${vote ? '<button name="action" value="clear">Clear rating</button>' : ""}</form>` :
+        '<a href="/dashboard/contracts">Work &amp; milestones</a>'}</article>`;
+  };
+  return `<section class="market"><h2>${earnings ? "Payment history" : pages[section][0]}</h2>
+    ${gigs ? '<div class="period"><a href="/dashboard/gigs">Open jobs</a><a href="/dashboard/gigs?saved=1">Saved gigs</a></div>' : ""}
+    ${earnings ? "<p>Escrow uses test credits with no cash value.</p>" : ""}
+    <div class="market-list">${rows.map(item).join("") || `<article class="panel">No ${gigs ? savedOnly ? "saved gigs" : "open gigs" : earnings ? "payments" : "projects"} yet.</article>`}</div>
+    <div class="results">${page > 1 ? link(page-1,"Previous") : ""}${more ? link(page+1,"Next") : ""}</div></section>`;
+}
+
+module.exports.freelancer = { pages, load, open, render };

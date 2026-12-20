@@ -110,6 +110,7 @@ async function transition(Job, req, res, note, done) {
     for (const party of [record.owner, record.worker]) if (party !== id)
       await req.notify(party, ["deliver", "revise"].includes(action) ? "milestoneAlerts" : "paymentAlerts", label + " recorded for " + record.title);
   }
+  if (action === "accept") return done("contracts?stage=rate#rating-" + job, "Work accepted. Rate the freelancer to finish.");
   return done(review ? "disputes" : "contracts", label + " recorded.");
 }
 

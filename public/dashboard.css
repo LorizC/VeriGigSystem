@@ -163,7 +163,7 @@ h2 small { display:inline-block; vertical-align:middle; background:var(--panel);
 .period { background:var(--panel); border:1px solid var(--line); padding:4px; border-radius:12px; gap:3px }
 .period a { font-size:13px; padding:7px 14px; font-weight:600; border-radius:8px; text-decoration:none }
 .period [aria-current] { background:#4258c9; color:white }
-.kpis,.analytics,.shortcuts,.sample-grid { display:grid; gap:16px; margin-bottom:18px }
+.kpis,.analytics,.shortcuts,.workspace-grid { display:grid; gap:16px; margin-bottom:18px }
 .kpis { grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr)) }
 .kpis .panel { font-size:13px; font-weight:600; color:var(--muted); padding:18px }
 .kpis strong { display:block; font-size:30px; letter-spacing:-.04em; color:var(--ink); margin-top:8px }
@@ -196,7 +196,7 @@ h2 small { display:inline-block; vertical-align:middle; background:var(--panel);
 .recent h2 { margin-bottom:16px }
 .recent time { font-size:12px; color:var(--muted) }
 .recent a { display:inline-block; margin-top:10px; font-weight:600 }
-.shortcuts,.sample-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)) }
+.shortcuts,.workspace-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)) }
 .shortcuts a { padding:18px; background:var(--panel); border:1px solid var(--line) }
 .shortcuts a:hover { border-color:#7486ff }
 .shortcuts svg:last-child { margin-left:auto }
@@ -325,6 +325,24 @@ main input:user-invalid { outline:2px solid #c93b53 }
 
 /* VeriGig freelancer pages */
 .market-list { display:grid; gap:16px; margin-top:18px }
+#open-publish { background:#4056c5; color:white; justify-content:center; gap:8px; padding:12px 18px }
+#open-publish::before { content:"+"; font-size:21px; line-height:1 }
+#open-publish:hover, #publish-work .grant button:not([data-dismiss]):hover { background:#3044a8 }
+.market .results button[aria-pressed=true] { background:#087467; color:white }
+.market .results button[name=action] { border:1px solid var(--line); padding:8px 12px }
+.empty-postings { text-align:center; padding:48px 20px }
+#publish-work { width:min(94vw,620px); max-height:90dvh; overflow:auto; margin:auto; background:var(--panel); color:var(--ink); padding:clamp(16px,4vw,28px); border:1px solid var(--line); border-radius:18px; box-shadow:0 20px 70px #10193033 }
+#publish-work::backdrop { background:#10193088; backdrop-filter:blur(3px) }
+#publish-work h2 { margin:0 }
+#publish-work [data-dismiss] { background:var(--bg); color:var(--ink); border:1px solid var(--line) }
+#publish-work .intro button { font-size:22px; padding:4px 12px }
+#publish-work .grant { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:0 }
+#publish-work .grant > :is(label,p) { grid-column:1/-1; min-width:0 }
+#publish-work .grant p { margin:0; font-size:13px; color:var(--muted) }
+#publish-work .grant button { justify-self:stretch }
+@media(min-width:600px) {
+  #publish-work .grant label:has([name=category],[name=city]) { grid-column:auto }
+}
 .market .panel { overflow-wrap:anywhere }
 .market .panel p { white-space:pre-wrap }
 .market .panel h2 { font-size:18px; margin:0 }

@@ -47,6 +47,7 @@ const User = mongoose.models.User || mongoose.model(
       usernameKey: { type: String, unique: true, sparse: true },
       privacy: mongoose.Schema.Types.Mixed,
       contactPhone: String,
+      socialLinks: { type: mongoose.Schema.Types.Mixed, select: false },
       profilePhoto: { type: String, select: false },
       name: { type: String, required: true, maxlength: 101 },
       email: { type: String, required: true, unique: true },
@@ -63,7 +64,6 @@ const User = mongoose.models.User || mongoose.model(
       lastLoginAt: Date,
       savedGigs: { type: [String], default: undefined },
       gigFeedback: { type: Map, of: { type: String, enum: ["yes", "no"] } },
-      practiceReviews: { type: [{ _id: false, key: String, decision: String, at: Date }], default: undefined },
       accessUntil: { type: Date, index: true, sparse: true },
       accessHistory: { type: [{
         _id: false, at: Date, actor: String, action: String, role: String, permissions: [String],
@@ -686,13 +686,15 @@ const { navigation, moderatorPages, accountStats, userWorkspace } = require("./d
 const { renderDashboard } = require("./dashboard");
 const marketplace = require("./marketplace");
 const privacy = require("./market-privacy");
+const { networks, profileUrl } = require("./social-links");
 const credentials = require("./credentials");
 credentials.install(app, authenticated, rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => req.user.id }));
 async function authenticated(req, res, next) {
   if (req.session.userId) await expireAccess(User.collection);
   const u = req.session.userId ? await User.findById(req.session.userId)
-    .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback practiceReviews jobSkills matchCache city bookable privacy" +
-      (req.method === "GET" ? " +profilePhoto" : "")) : null;
+    .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback jobSkills matchCache city bookable privacy" +
+      (req.method === "GET" ? " +profilePhoto" : "") +
+      (req.params.section === "account" ? " +socialLinks" : "")) : null;
   if (u && req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress. Please try again later.");
   if (u?.role === "moderator" && !req.config.delegation) u.permissions = u.permissions.filter(k => k !== "assignAdmins");
   if (!u || u.suspended || u.role === "deleted" || u.sessionVersion !== req.session.version || (u.accessUntil && u.accessUntil <= new Date()))
@@ -762,7 +764,12 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   if (section === "member" && !market?.member)
     return res.status(404).send("This profile is unavailable in your current workspace.");
   const owner = u.role === "systemadmin";
-  const insights = owner ? await require("./admin-insights").load(section, User, userWorkspace(), req.query) : null;
+  const workspace = u.role === "freelancer" && userWorkspace();
+  const Job = mongoose.model("Job");
+  const work = workspace && (overview || Object.hasOwn(workspace.pages, section))
+    ? await workspace.load(Job, u, section, req.query) : null;
+  const review = u.role === "moderator" ? await moderation.load(section, u, Job, credentials.Credential) : null;
+  const insights = owner ? await require("./admin-insights").load(section, User, Job, credentials.Credential) : null;
   const stats = (overview || section === "insights") && (owner || (u.role === "moderator" && u.permissions?.includes("monitor")))
     ? await accountStats(User, owner, req.query.days === "30" ? 30 : 7) : null;
   const admins = owner && overview
@@ -814,27 +821,15 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const grantsPaused = settings?.allowedGrants?.length === 0;
   const available = grantable(u, settings?.allowedGrants);
   const credentialPanel = await credentials.panel(req, section, esc);
-  res.send(renderDashboard({ pageId: req.pageId, idleMs: req.idleMs, notifications, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, events, alerts, insights, market, savedOnly: req.query.saved === "1" }));
-});
-app.post("/dashboard/cases", authenticated, async (req, res) => {
-  const { key, decision } = req.body;
-  if (req.user.role !== "moderator" || !req.user.permissions.includes(key)) return res.sendStatus(403);
-  if (!moderation.validDecision(key, decision)) return res.sendStatus(400);
-  const at = new Date();
-  const result = await User.updateOne({
-    _id: req.user._id, role: "moderator", permissions: key, sessionVersion: req.session.version,
-    suspended: { $ne: true }, $or: [{ accessUntil: null }, { accessUntil: { $gt: at } }],
-  }, { $push: { practiceReviews: { $each: [{ key, decision, at }], $slice: -50 } } });
-  if (!result.matchedCount) return res.sendStatus(403);
-  req.session.notice = "Sample review saved.";
-  res.redirect(303, "/dashboard/cases");
+  res.send(renderDashboard({ pageId: req.pageId, idleMs: req.idleMs, notifications, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
 });
 app.post("/dashboard/gigs", authenticated, async (req, res) => {
   const workspace = userWorkspace();
   if (req.user.role !== "freelancer" || !workspace) return res.sendStatus(403);
   const { gig, action, saved } = req.body;
-  if (!workspace.gigIds.includes(gig) || !["save", "remove", "yes", "no", "clear"].includes(action))
+  if (typeof gig !== "string" || !/^[a-f0-9]{24}$/.test(gig) || !["save", "remove", "yes", "no", "clear"].includes(action))
     return res.sendStatus(400);
+  if (!await mongoose.model("Job").exists({ _id: gig, ...workspace.open(req.user.id) })) return res.sendStatus(404);
   const update = action === "save" ? { $addToSet: { savedGigs: gig } }
     : action === "remove" ? { $pull: { savedGigs: gig } }
     : action === "clear" ? { $unset: { ["gigFeedback." + gig]: 1 } }
@@ -898,6 +893,20 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
   if (contactPhone && !phonePattern.test(contactPhone)) return finish("Enter exactly 11 digits for your contact number.");
   const fields = { username, contactPhone };
   const unset = {};
+  if (privacy.roles.includes(req.user.role)) {
+    for (const [key, network] of Object.entries(networks)) {
+      const value = req.body[key];
+      if (value === undefined) continue;
+      if (typeof value !== "string") return res.sendStatus(400);
+      if (!value.trim()) {
+        unset["socialLinks." + key] = 1;
+        continue;
+      }
+      const url = profileUrl(key, value);
+      if (!url) return finish("Use a valid " + network.label + " profile link like https://" + network.example + ".");
+      fields["socialLinks." + key] = url;
+    }
+  }
   if (username) fields.usernameKey = username.toLowerCase();
   else unset.usernameKey = 1;
   const { photo, removePhoto } = req.body;

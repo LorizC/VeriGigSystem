@@ -1,4 +1,41 @@
 const sidebar = document.querySelector("#sidebar");
+for (const form of document.querySelectorAll(".rating-step form")) {
+  form.addEventListener("submit", event => {
+    const score = form.elements.rating.value;
+    if (!window.confirm(`Submit ${score} out of 5? You cannot change this rating afterward.`)) event.preventDefault();
+  });
+}
+const bookingDialog = document.getElementById("booking-request");
+if (bookingDialog) {
+  const form = bookingDialog.querySelector("form");
+  const { mode, date, worker } = form.elements;
+  const updateDate = () => {
+    date.disabled = mode.value !== "scheduled";
+    date.parentElement.hidden = date.disabled;
+  };
+  mode.addEventListener("change", updateDate);
+  for (const button of document.querySelectorAll("[data-provider]")) {
+    button.onclick = () => {
+      if (worker.value !== button.dataset.provider) {
+        form.reset();
+        worker.value = button.dataset.provider;
+        mode.value = new URLSearchParams(location.search).get("mode") === "scheduled" ? "scheduled" : "today";
+      }
+      bookingDialog.querySelector("#booking-person").textContent = button.closest("article").querySelector("h3").textContent;
+      updateDate();
+      bookingDialog.showModal();
+      bookingDialog.scrollTop = 0;
+    };
+  }
+  for (const button of bookingDialog.querySelectorAll("[data-dismiss]")) button.onclick = () => bookingDialog.close();
+}
+const publishWork = document.getElementById("publish-work");
+if (publishWork) {
+  document.getElementById("open-publish").onclick = () => publishWork.showModal();
+  for (const button of publishWork.querySelectorAll("[data-dismiss]")) {
+    button.onclick = () => publishWork.close();
+  }
+}
 const menu = document.querySelector("#menu");
 const mobile = matchMedia("(max-width: 760px)");
 function toggleSidebar(open) {

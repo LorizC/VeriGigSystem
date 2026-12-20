@@ -35,10 +35,6 @@ const paths = {
 };
 const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[key]}"/></svg>`;
 
-function proposals() {
-  return userWorkspace() ? [require("./proposals/VeriGig")] : [];
-}
-
 const roles = { systemadmin: "System Admin", moderator: "Moderator", freelancer: "Freelancer User", client: "Client", user: "Freelancer User", admin: "Moderator", superadmin: "System Admin" };
 
 const sidebarCategories = [
@@ -50,7 +46,7 @@ const sidebarCategories = [
   ["Hiring", ["postings", "applicants"]],
   ["Find work", ["board", "applications"]],
   ["Projects", ["contracts", "bookings"]],
-  ["Sample workspace", ["gigs", "projects", "earnings", "credentials"]],
+  ["Freelancer tools", ["gigs", "projects", "earnings", "credentials"]],
   ["Personal", ["my-log", "account", "preferences"]],
 ];
 
@@ -85,6 +81,7 @@ function renderDashboard(context) {
 <link rel="icon" href="/assets/${config.logo}.svg">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} - ${esc(workspace)}</title><link rel="stylesheet" href="/assets/dashboard.css">
+${["bookings","contracts"].includes(section) ? '<link rel="stylesheet" href="/assets/work.css">' : ""}
 ${["account","member"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
 ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : ""}
 <script defer src="/assets/session.js" data-page="${context.pageId || ""}" data-idle="${context.idleMs || ""}"></script>
@@ -156,12 +153,6 @@ ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.
 </dialog>
 </body></html>`;
 };
-
-function banner(theme, label, title, metrics) {
-  return `<div class="banner ${theme}"><small>${label}</small><h2>${title}</h2>
-    <div class="stats">${metrics.map(([key,value]) =>
-      `<div><strong>${value}</strong>${key}</div>`).join("")}</div></div>`;
-}
 
 const features = require("./features");
 const { permissionGroups, presets, presetFor, manilaInput } = require("./access-policy");
@@ -251,7 +242,7 @@ function settingsPanel(ctx, workspace) {
   return require("./system-settings").render(ctx, workspacePanel, grantPanel);
 }
 
-module.exports = { renderDashboard, proposals };
+module.exports = { renderDashboard };
 
 const accessDate = value => value ? value.toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" }) : "Permanent";
 const verbs = { suspend: "Suspended", reactivate: "Reactivated", delete: "Deleted", expire: "Expired", grant: "Granted", update: "Updated", revoke: "Revoked", migrate: "Migrated Auditor to" };
@@ -389,7 +380,7 @@ const url = key => key === "overview" ? "/dashboard" : "/dashboard/" + key;
 
 function pageContent(ctx) {
   if (ctx.section === "member") return require("./profile").member(ctx.market.member, ctx.esc, icon);
-  if (ctx.market) return require("./marketplace").render(ctx, cards);
+  if (ctx.market) return require("./marketplace").render(ctx, cards, icon);
   if (ctx.insights) return require("./admin-insights").render(ctx, { cards, bars, registrations });
   const { section, user, csrf, esc, history, monitoring, workspace = "Orbit" } = ctx;
   const freelancer = user.role === "freelancer" && userWorkspace();
@@ -414,39 +405,12 @@ function pageContent(ctx) {
     }
     case "alerts": return ctx.alerts;
     case "activity": return (ctx.alerts || "") + activityPanel(history, esc, ctx.historyPage);
-    case "cases": return require("./moderation").renderCases(ctx) +
-      (["queue", "verification", "guidance"].some(key => user.permissions.includes(key)) ? proposalPage(section, user.permissions) : "");
     case "users": {
       const directory = monitorPanel(monitoring, esc, section, csrf, user.permissions || []);
       return ctx.available ? `<div class="panels access-grid">${directory}${promotionForm(csrf, ctx.available, true, user.accessUntil, ctx.grantsPaused, ctx.config?.grantDays)}</div>` : directory;
     }
-    default: return proposalPage(section, user.permissions);
+    default: return ctx.review ? require("./moderation").render(ctx) : "";
   }
-}
-
-function proposalPage(section, permissions) {
-  const items = proposals();
-  if (!items.length) return "<p>No dashboards available.</p>";
-  const print = section === "reports" ? '<button id="print-report">Print or save as PDF</button>' : "";
-  return print + items.map(({name, theme, admin}) => {
-    const {title, records, metrics, guidance, verification} = admin;
-    const summary = section === "metrics" || section === "reports";
-    function reviewRecords(heading, rows) {
-      const statuses = [...new Set(rows.map(row => row[1]))];
-      return `<article class="panel"><h2>${heading}</h2>
-        <label>Status<select><option value="">All records</option>${statuses.map(s => `<option>${s}</option>`).join("")}</select></label>
-        ${rows.map(([label,status,description]) => `<details data-view="${status}">
-          <summary>${label}<b>${status}</b></summary><p>${description}</p></details>`).join("")}</article>`;
-    }
-    const detail = summary ? bars(admin.chart.title, admin.chart.unit, admin.chart.rows) +
-      (section === "reports" ? `<article class="panel"><h2>Findings</h2><p>${admin.chart.note}</p></article>` : "")
-      : (permissions.includes("queue") ? reviewRecords("Review queue", records) : "") +
-        (permissions.includes("verification") ? reviewRecords("Verification records", verification) : "") +
-        (permissions.includes("guidance") ? `<article class="panel"><h2>Review guidance</h2><p>${guidance}</p></article>` : "");
-    return `<section class="proposal ${theme}">
-      ${banner(theme, name + " · Sample data", section === "reports" ? "Summary report · " + title : title, summary ? metrics : [])}
-      <div class="panels">${detail}</div></section>`;
-  }).join("");
 }
 
 function cards(items) {
@@ -521,25 +485,5 @@ function overview({user, pages, admins, stats, history}) {
     ${history.slice(0,4).map(({accessHistory:e}) => `<div class="row"><strong>${verbs[e.action]} ${e.role === "auditor" ? "Auditor" : roles[e.role]}</strong>
       <time>${e.at.toLocaleString("en-PH", {timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"short"})}</time></div>`).join("") || "<p>No changes recorded yet.</p>"}
     <a href="${owner ? "/dashboard/access#activity" : has("authLogs") ? "/dashboard/auth-logs#activity" : "/dashboard/activity"}">View activity log →</a></article>` : "";
-  let samples = "";
-  if (["queue","verification","metrics","reports"].some(has)) {
-    const items = proposals();
-    const panels = [];
-    if (has("metrics") || has("reports")) {
-      for (const {name, admin} of items) {
-        const {title, unit, rows} = admin.chart;
-        panels.push(bars(title, name + " / " + unit, rows));
-      }
-    }
-    for (const [key, field, title] of [["queue","records","Review status"],["verification","verification","Verification status"]]) {
-      if (!has(key)) continue;
-      const rows = items.flatMap(item => item.admin[field]);
-      panels.push(bars(title, "VeriGig", [...new Set(rows.map(r => r[1]))].map(status =>
-        [status, rows.filter(r => r[1] === status).length]), rows.length));
-    }
-    samples = `<h2>VeriGig summaries <small>Sample data</small></h2><div class="analytics">${panels.join("")}</div>`;
-    if (has("metrics") || has("reports")) samples += `<div class="sample-grid">${items.map(({name, admin}) =>
-      `<article class="panel"><h2>${name}</h2>${admin.metrics.map(([k,v]) => `<div class="row">${k}<b>${v}</b></div>`).join("")}</article>`).join("")}</div>`;
-  }
-  return intro + cards(summary) + `<div class="analytics">${charts.join("")}${recent}</div>` + samples + "<h2>Quick access</h2>" + shortcuts;
+  return intro + cards(summary) + `<div class="analytics">${charts.join("")}${recent}</div>` + "<h2>Quick access</h2>" + shortcuts;
 }

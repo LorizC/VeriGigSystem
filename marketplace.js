@@ -1,6 +1,7 @@
 const mongoose = require("mongoose");
 const escrow = require("./escrow");
 const bookings = require("./bookings");
+const work = require("./work-ui");
 const privacy = require("./market-privacy");
 const { list, day } = require("./system-settings");
 
@@ -158,9 +159,12 @@ async function submit(req, res) {
     update = { $set: { worker, state: posting.milestones.length ? "Assigned" : "Awaiting deposit" } };
     message = "Freelancer selected. Fund the milestone with test credits to begin.";
   } else if ((client || freelancer) && action === "rate" && /^[1-5]$/.test(req.body.rating) && typeof req.body.rating === "string") {
-    Object.assign(filter, { [client ? "owner" : "worker"]: id, state: "Completed" });
-    update = { $set: { [client ? "rating" : "clientRating"]: +req.body.rating } };
-    message = "Rating saved.";
+    const field = client ? "rating" : "clientRating";
+    // Check the sender's slot in the same write so simultaneous submissions cannot overwrite it.
+    Object.assign(filter, { [client ? "owner" : "worker"]: id, state: "Completed", [field]: null });
+    update = { $set: { [field]: +req.body.rating } };
+    message = "Rating submitted and locked. Your work is complete.";
+    page = "contracts?stage=finished#rating-" + job;
   } else if (role === "moderator" && permissions.includes("reportedProjects") && action === "review") {
     if (!validId(report) || !reviewOptions.includes(outcome)) return res.sendStatus(400);
     Object.assign(filter, { owner: { $ne: id }, reports: { $elemMatch: {
@@ -185,6 +189,7 @@ async function load(user, section, query, config) {
     const member = profiles.get(query.id);
     if (!member) return;
     if (member.showRating) member.reputation = await bookings.reputation(Job, member.id, member.side === "client");
+    if (member.showHistory) member.history = await bookings.workHistory(Job, member.id, member.side === "client", query.historyPage, member.showRating);
     return { member };
   }
   if (["bookings","account"].includes(section) && ["client","freelancer"].includes(user.role))
@@ -222,13 +227,13 @@ async function load(user, section, query, config) {
   const filter = filters[section];
   const pending = section === "project-reports" && query.status === "pending";
   if (pending) filter.reports.$elemMatch.outcome = "Pending";
-  const search = section === "board" ? clean(query.q, 60) : "";
-  if (search) {
-    const pattern = new RegExp(search.replace(/[^a-zA-Z0-9 ]/g, char => "\\" + char), "i");
-    filter.$or = [{ title: pattern }, { skills: pattern }];
-  }
+  const stage = section === "contracts" && typeof query.stage === "string" && Object.hasOwn(work.stages, query.stage) ? query.stage : "";
+  if (stage) filter.state = { $in: work.stages[stage] };
+  if (stage === "rate") filter[client ? "rating" : "clientRating"] = null;
+  const search = ["board","contracts"].includes(section) ? work.searchFilter(filter, query.q, ["title","skills"]) : "";
   const page = typeof query.page === "string" && /^[1-9]\d{0,4}$/.test(query.page) ? Number(query.page) : 1;
-  const rows = await Job.find(filter).select("-chain.raw").sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 10).limit(11).lean();
+  const sort = ["rate", "finished"].includes(stage) ? { updatedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
+  const rows = await Job.find(filter).select("-chain.raw").sort(sort).skip((page - 1) * 10).limit(11).lean();
   const more = rows.length > 10;
   if (more) rows.pop();
   const ids = rows.flatMap(row => [row.owner, row.worker, ...(section === "applicants" ? row.applications.map(a => a.applicant) : [])]).filter(Boolean);
@@ -236,19 +241,19 @@ async function load(user, section, query, config) {
   const people = section === "project-reports" ?
     await mongoose.model("User").find({ _id: { $in: ids }, role: { $ne: "deleted" } }).select("name").lean() : [];
   const suggestions = section === "board" && config.recommendations ? await matches(user, config) : [];
-  return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending };
+  return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending, stage };
 }
 
-function render({ market, user, section, csrf, esc, config }, cards) {
-  if (market.bookings) return bookings.render({ market, user, csrf, esc, config });
+function render({ market, user, section, csrf, esc, config }, cards, icon) {
+  if (market.bookings) return bookings.render({ market, user, csrf, esc, config }, icon);
   if (market.ledger) return escrow.render(market, user, csrf, esc, cards);
   const { summary, rows, names, page, more, search } = market;
   if (summary) {
     return `<div class="intro"><div><small>Client workspace</small><h2>Welcome, ${esc(user.name)}!</h2></div></div>
       ${cards([["Open jobs", summary.open || 0, "Projects"], ["Proposals", summary.applicants || 0, "people"],
         ["Awaiting review", summary.submitted || 0, "clock"], ["Completed", summary.completed || 0, "check"]])}
-      <div class="sample-grid market">
-        ${[["postings", "Post a job", "Define the deliverable, skills and budget."],
+      <div class="workspace-grid market">
+        ${[["postings", "My job postings", "Publish work and manage your listings."],
           ["applicants", "Review applicants", "Compare proposals and select a freelancer."],
           ["contracts", "Review milestones", "Check deliveries, request changes or accept work."]].map(([path, label, text]) =>
           `<article class="panel"><h2><a href="/dashboard/${path}">${label} →</a></h2><p>${text}</p></article>`).join("")}
@@ -267,20 +272,22 @@ function render({ market, user, section, csrf, esc, config }, cards) {
     ${hidden("csrf", csrf)}${job ? hidden("job", job._id) + hidden("block", job.chain?.length || 0) : ""}${hidden("action", action)}${fields}<button>${label}</button></form>`;
   const expand = (label, content) => `<details><summary>${label}</summary>${content}</details>`;
   const intro = {
-    postings: ["My job postings", "Freelancers can see your listing. Profile privacy controls which personal details appear."],
+    postings: ["Published jobs", "Manage your listings and review proposals. Only open jobs appear on the job board."],
     applicants: ["Compare proposals", "Selecting a freelancer closes applications and opens the listed milestones."],
     board: ["Open jobs", "Search by project title or skill. Clients can read your proposal even if your profile is private."],
     applications: ["My applications", "Track proposals and see which jobs have been awarded."],
-    contracts: ["Work & milestones", "Local Ethereum simulation. Each budget unit corresponds to one test credit. Test credits have no cash value."],
     "project-reports": ["Reported projects", "Review the listing and report. Recording an outcome does not remove a job or suspend an account."],
   }[section];
   let tools = "";
   if (section === "project-reports") tools = `<div class="period">
     <a href="/dashboard/project-reports" ${market.pending ? "" : 'aria-current="page"'}>All reports</a>
     <a href="/dashboard/project-reports?status=pending" ${market.pending ? 'aria-current="page"' : ""}>Pending review</a></div>`;
-  if (section === "postings") tools = `<article class="panel"><h2>Post a job</h2>${form(null, "publish", "Publish job",
-    `<label>Project title<input type="text" name="title" required maxlength="90"></label>
-    <label>Required skills<input type="text" name="skills" required maxlength="120" placeholder="Figma, React"></label>
+  if (section === "postings") tools = `<dialog id="publish-work" aria-labelledby="publish-title">
+    <div class="intro"><h2 id="publish-title">Publish Work</h2><button type="button" data-dismiss aria-label="Close">×</button></div>
+    <p>Freelancers can see the details you publish here.</p>
+    ${form(null, "publish", "Publish Work",
+    `<label>Project title<input type="text" name="title" required maxlength="90" autofocus></label>
+    <label>Required skills<input type="text" name="skills" required maxlength="120" placeholder="Separate skills with commas"></label>
     <label>Public job city (optional)<input type="text" name="city" maxlength="80" placeholder="Leave blank for remote work"></label>
     <label>Category<select name="category">${list(config.categories).map(s => `<option>${esc(s)}</option>`).join("")}</select></label>
     ${config.skills ? `<p>Allowed skills · ${esc(config.skills)}</p>` : ""}
@@ -288,7 +295,8 @@ function render({ market, user, section, csrf, esc, config }, cards) {
     ${config.milestones > 1 ? `<label>Milestone names · One per line, up to ${config.milestones}<textarea name="steps" maxlength="910"></textarea></label>
       <p>Leave blank for a single milestone. The budget is divided evenly in whole units, with any remainder added to the first milestones. Minimum deposit per milestone · ${config.minimumDeposit} credits.</p>` : ""}
     ${config.fee ? `<p>Service fee · ${config.fee}% of the freelancer’s award in test credits</p>` : ""}
-    ${note("Deliverable and acceptance criteria")}`)}</article>`;
+    ${note("Deliverable and acceptance criteria")}
+    <button type="button" data-dismiss>Cancel</button>`)}</dialog>`;
   if (section === "board") tools = `<form class="search-users" action="/dashboard/board">
     <input type="search" aria-label="Title or skill" placeholder="Title or skill" maxlength="60" name="q" value="${esc(search)}">
     <button>Search</button>${search ? '<a href="/dashboard/board">Clear</a>' : ""}</form>`;
@@ -301,7 +309,7 @@ function render({ market, user, section, csrf, esc, config }, cards) {
   function controls(job) {
     const own = job.applications.find(a => a.applicant === user.id);
     const open = job.state === "Open";
-    if (section === "postings") return `<p>${job.applications.length} proposals</p>` +
+    if (section === "postings") return `<p>${job.createdAt ? "Published " + job.createdAt.toLocaleDateString(config.language, {timeZone: config.zone, dateStyle:"medium"}) + " · " : ""}${job.applications.length} ${job.applications.length === 1 ? "proposal" : "proposals"}</p>` +
       (open ? '<a href="/dashboard/applicants">Review applicants →</a>' +
         expand("Close listing", form(job, "close", "Close without selecting anyone")) : "");
     if (section === "applicants") return job.applications.map((a, i) => {
@@ -326,10 +334,7 @@ function render({ market, user, section, csrf, esc, config }, cards) {
         hidden("report", r._id) + `<label>Outcome<select name="outcome" required><option value="">Choose outcome</option>
         ${reviewOptions.map(value => `<option>${value}</option>`).join("")}</select></label>`) :
         `<p>Reviewed ${r.reviewedAt.toLocaleString("en-PH", { timeZone: "Asia/Manila" })} (Manila)</p>`}</div>`).join("");
-    let body = `<p>Freelancer · ${name(job.worker)}</p>`;
-    body += escrow.history(job);
-    if (job.state === "Completed") body += form(job, "rate", "Save rating", `<label>Rate the ${client ? "freelancer" : "client"}<select name="rating">
-      ${[5,4,3,2,1].map(n => `<option ${(client ? job.rating : job.clientRating) === n ? "selected" : ""}>${n}</option>`).join("")}</select></label>`);
+    let body = `<div class="work-escrow">${escrow.history(job)}</div>`;
     if (job.state === "Submitted") {
       for (const [label, date] of [["Review", job.reviewDue], ["Dispute filing", job.disputeDue]]) {
         if (date) body += `<p>${label} target · ${date.toLocaleString(config.language, { timeZone: config.zone })} (${config.zone})${date < new Date() ? " · Overdue" : ""}</p>`;
@@ -359,8 +364,39 @@ function render({ market, user, section, csrf, esc, config }, cards) {
       note("Explain the issue for the other party and moderators")));
     return body;
   }
+  if (section === "contracts") {
+    const { filters, pagination } = work.toolbar(section, market, esc);
+    const ratingStep = job => {
+      if (job.state !== "Completed") return "";
+      const score = client ? job.rating : job.clientRating;
+      const role = client ? "freelancer" : "client";
+      return `<section class="rating-step" id="rating-${job._id}">${score != null ?
+        `<strong>Your rating · ★ ${esc(score)}/5</strong><p>Rating locked. Thank you for your feedback.</p>` :
+        form(job, "rate", "Submit rating", `<fieldset><legend>Final step · Rate the ${role}</legend>
+          <div class="rating-options">${[1,2,3,4,5].map(n => `<label><input type="radio" name="rating" value="${n}" required aria-label="${n} out of 5">
+            <span>${n} ★</span></label>`).join("")}</div></fieldset>
+          <p>You can submit once. Your rating cannot be changed afterward.</p>`)}
+      </section>`;
+    };
+    const card = job => {
+      const fee = job.chain?.[0]?.feePercent ?? job.fee;
+      const kind = job.bookingType ? "Booking" : job.parent ? "Milestone" : "Project";
+      return `<article class="panel work-card">
+        ${work.heading(job, kind, esc, config)}
+        <div class="work-meta">${icon("profile")}${client ? "Freelancer" : "Client"} · ${name(client ? job.worker : job.owner)}
+          ${job.starts ? `<span>${icon("Calendar")}${job.starts.toLocaleString("en-PH", {timeZone:"Asia/Manila", dateStyle:"medium", timeStyle:"short"})} Manila</span>` : ""}</div>
+        <p class="work-brief">${esc(job.brief)}</p>
+        <div class="work-meta">${[job.category,job.city,job.skills].filter(Boolean).map(s => esc(s)).join(" · ")}${fee ? " · Service fee " + fee + "% of the freelancer’s award" : ""}</div>
+        <div class="work-controls">${controls(job)}${ratingStep(job)}</div></article>`;
+    };
+    return `<section class="market work-page">
+      <div class="work-top"><p>${icon("shield")} Escrow uses test credits. No real money is transferred.</p>
+      <a href="/dashboard/bookings">Bookings →</a></div>
+      ${filters}<div class="market-list">${rows.map(card).join("") || work.empty(section,market,client,icon)}</div>${pagination}</section>`;
+  }
   const link = (n, label) => `<a href="/dashboard/${section}?page=${n}&amp;q=${encodeURIComponent(search)}${market.pending ? "&amp;status=pending" : ""}">${label}</a>`;
-  return `<section class="market"><small>VeriGig · Live workspace</small><h2>${intro[0]}</h2><p>${intro[1]}</p>
+  return `<section class="market"><small>VeriGig · Live workspace</small>
+    <div class="intro"><h2>${intro[0]}</h2>${section === "postings" ? '<button type="button" id="open-publish" aria-haspopup="dialog" aria-controls="publish-work">Publish Work</button>' : ""}</div><p>${intro[1]}</p>
     ${tools}<div class="market-list">${rows.map(job =>
       `<article class="panel"><div class="intro"><h2>${esc(job.title)}</h2><span class="account-state">${esc(job.state)}</span></div>
       <p>${name(job.owner)} · ${esc(job.currency || "PHP")} ${job.budget.toLocaleString(config.language)} · ${esc(job.skills)}</p>
@@ -369,7 +405,7 @@ function render({ market, user, section, csrf, esc, config }, cards) {
       ${(job.chain?.length ? job.chain[0].feePercent : job.fee) ? `<p>Service fee · ${job.chain?.[0]?.feePercent ?? job.fee}% of the freelancer’s award in test credits</p>` : ""}
       ${job.milestones?.map(m => `<p>${esc(m.title)} · ${m.budget} credits</p>`).join("") || ""}
       <p>${esc(job.brief)}</p>${controls(job)}</article>`).join("") ||
-        '<article class="panel">No matching projects yet.</article>'}</div>
+        (section === "postings" && page === 1 ? '<article class="panel empty-postings"><h2>No published jobs yet</h2><p>Choose Publish Work to post your first job.</p></article>' : '<article class="panel">No matching projects yet.</article>')}</div>
     <div class="results">${page > 1 ? link(page - 1, "Previous") : ""}${more ? link(page + 1, "Next") : ""}</div></section>`;
 }
 

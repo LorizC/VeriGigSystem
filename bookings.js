@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const privacy = require("./market-privacy");
+const work = require("./work-ui");
 const publicRoles = ["freelancer", "client"];
 const cityKey = value => (value || "").normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
 const localDay = date => new Date(+date + 8 * 3600000).toISOString().slice(0, 10);
@@ -18,6 +19,26 @@ async function reputation(Job, id, client) {
   return (await ratingRows(Job, [id], client))[0];
 }
 
+async function workHistory(Job, id, client, requestedPage, showRating) {
+  const size = 5;
+  const page = typeof requestedPage === "string" && /^[1-9]\d{0,4}$/.test(requestedPage) ? Number(requestedPage) : 1;
+  // Rating edits change updatedAt. The last escrow event records actual completion.
+  const [result] = await Job.aggregate([
+    { $match: { [client ? "owner" : "worker"]: id, state: "Completed" } },
+    { $project: {
+      title: 1, completed: { $arrayElemAt: ["$chain.at", -1] },
+      kind: { $cond: ["$bookingType", "Booking", { $cond: ["$parent", "Milestone", "Project"] }] },
+      ...(showRating ? { stars: client ? "$clientRating" : "$rating" } : {}),
+    } },
+    { $facet: {
+      count: [{ $count: "total" }],
+      rows: [{ $sort: { completed: -1, _id: -1 } }, { $skip: (page - 1) * size }, { $limit: size }, { $unset: "_id" }],
+    } },
+  ]);
+  const total = result.count[0]?.total || 0;
+  return { rows: result.rows, total, page, pages: Math.ceil(total / size) };
+}
+
 async function scores(Job, ids, client = false) {
   const rows = await ratingRows(Job, ids, client);
   return new Map(rows.map(row => [row._id, Math.round(row.stars * 20) + "/100 · " + row.count + (row.count === 1 ? " rating" : " ratings")]));
@@ -25,13 +46,19 @@ async function scores(Job, ids, client = false) {
 
 async function load(Job, user, section, query, config) {
   const client = user.role === "client";
-  if (section === "account") return { reputation: await reputation(Job, user.id, client) };
+  if (section === "account") {
+    const [score, history] = await Promise.all([
+      reputation(Job, user.id, client), workHistory(Job, user.id, client, query.historyPage, true),
+    ]);
+    return { reputation: score, history };
+  }
   const mode = ["today", "scheduled"].includes(query.mode) ? query.mode : "";
   const filter = { [client ? "owner" : "invited"]: user.id, starts: { $exists: true } };
   if (client) filter.invited = { $exists: true };
   if (mode) filter.bookingType = mode;
   const now = new Date();
   await Job.updateMany({ ...filter, state: "Requested", starts: { $lte: now } }, { $set: { state: "Expired" } });
+  const search = work.searchFilter(filter, query.q, ["title"]);
   const page = /^[1-9]\d{0,4}$/.test(String(query.page)) ? Number(query.page) : 1;
   const rows = await Job.find(filter).select("title owner invited starts state budget currency brief bookingType")
     .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 10).limit(11).lean();
@@ -43,7 +70,7 @@ async function load(Job, user, section, query, config) {
   for (const p of providers) p.local = !!local(p);
   providers.sort((a,b) => Number(b.local) - Number(a.local) || a.name.localeCompare(b.name));
   const ratings = await scores(Job, [...profiles.values()].filter(p => p.showRating).map(p => p.id), !client);
-  return { bookings: true, rows, providers, ratings, page, more, mode, profiles };
+  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles };
 }
 
 async function submit(Job, req, res, done) {
@@ -102,44 +129,58 @@ async function submit(Job, req, res, done) {
   return done("bookings", "Booking updated.");
 }
 
-function render({ market: m, user, esc, csrf, config }) {
+function render({ market: m, user, esc, csrf, config }, icon) {
   const client = user.role === "client";
-  const action = (key, label, fields) => `<form method="post" class="grant" action="/dashboard/jobs">
-    <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="${key}">${fields}<button>${label}</button></form>`;
-  const request = (p, today) => `<details><summary>${today ? "Same-day booking" : "Schedule for later"}</summary>
-    ${action("book", "Request booking", `<input type="hidden" name="worker" value="${p.id}">
-    <input type="hidden" name="mode" value="${today ? "today" : "scheduled"}">
-    <label>Project title<input type="text" name="title" required maxlength="90"></label>
-    <label>Deliverable and acceptance criteria<textarea name="note" required maxlength="1000"></textarea></label>
-    <label>Budget in ${config.currency} · test credits<input type="number" name="budget" required min="${Math.max(config.minBudget, config.minimumDeposit)}" max="${config.maxBudget}"></label>
-    ${today ? "" : `<label>Date<input type="date" name="date" required min="${localDay(Date.now()+86400000)}"></label>`}
-    <label>Start time ${today ? "today " : ""}(Manila)<input type="time" name="time" required></label>`)}
-    </details>`;
-  const url = page => `/dashboard/bookings?mode=${m.mode}&amp;page=${page}`;
-  return `<section class="market"><h2>My bookings</h2>
-    <p>All times are in Manila. After acceptance, the client funds the milestone before work begins.</p>
-    ${config.fee && client ? `<p>New requests deduct ${config.fee}% from the freelancer’s award in test credits.</p>` : ""}
-    <div class="period">${[["","All"],["today","Same-day"],["scheduled","Scheduled"]].map(([k,v]) =>
-      `<a href="/dashboard/bookings?mode=${k}" ${k === m.mode ? 'aria-current="page"' : ""}>${v}</a>`).join("")}</div>
-    <div class="market-list">${m.rows.map(row => {
-      const id = client ? row.invited : row.owner;
-      const view = m.profiles.get(id);
-      const hidden = `<input type="hidden" name="job" value="${row._id}">`;
-      return `<article class="panel"><strong>${esc(row.state)}</strong><h2>${esc(row.title)}</h2>
-        <p>${when(row.starts)} · ${esc(row.currency)} ${row.budget}</p>
-        <p>${view ? privacy.link(view, esc) : "Private profile"}${view?.showRating ? " · " + (m.ratings.get(id) || "No ratings yet") : ""}</p><p>${esc(row.brief)}</p>
-        ${row.state === "Requested" ? client ? action("withdrawBooking","Withdraw request",hidden) :
-          action("acceptBooking","Accept booking",hidden) + action("declineBooking","Decline",hidden) :
-          ["Withdrawn","Expired","Declined"].includes(row.state) ? "" : '<a href="/dashboard/contracts">Work &amp; milestones →</a>'}</article>`;
-    }).join("") || '<article class="panel">No bookings in this view.</article>'}</div>
-    ${m.page > 1 ? `<a href="${url(m.page-1)}">Previous</a>` : ""} ${m.more ? `<a href="${url(m.page+1)}">Next</a>` : ""}
-    <p><a href="/dashboard/preferences#location">Manage location and booking preferences</a></p>
-    ${client ? `<h2>Find a freelancer</h2><div class="market-list provider-list">${m.providers.map(p =>
-      `<article class="panel" id="provider-${p.id}"><h2>${esc(p.name)}</h2>${privacy.link(p, esc, "View freelancer profile")}
-        ${p.showRating ? `<p><strong>${m.ratings.get(p.id) || "No ratings yet"}</strong></p>` : ""}
-        ${p.city ? `<p>${p.local ? "Recommended nearby · " : ""}${esc(p.city)}</p>` : ""}
-        <p>${esc(p.jobSkills || "")}</p>${request(p,true)}${request(p,false)}</article>`).join("") ||
-        "<p>No freelancers are accepting direct bookings yet.</p>"}</div>` : ""}
+  const { filters, pagination } = work.toolbar("bookings", m, esc);
+  const action = (id, key, text) => `<form method="post" action="/dashboard/jobs">
+    <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="job" value="${id}">
+    <button class="${key === "acceptBooking" ? "work-primary" : "work-secondary"}" name="action" value="${key}">${text}</button></form>`;
+  const card = row => {
+    const id = client ? row.invited : row.owner;
+    const person = m.profiles.get(id);
+    const actions = row.state === "Requested" ? client ? action(row._id,"withdrawBooking","Withdraw request") :
+      action(row._id,"acceptBooking","Accept booking") + action(row._id,"declineBooking","Decline") :
+      ["Withdrawn","Expired","Declined"].includes(row.state) ? "" : '<a href="/dashboard/contracts">Work &amp; milestones →</a>';
+    return `<article class="panel work-card">
+      ${work.heading(row, row.bookingType === "today" ? "Same-day" : "Scheduled", esc, config)}
+      <div class="work-meta"><span>${icon("Calendar")}<time datetime="${row.starts.toISOString()}">${when(row.starts)}</time></span>
+        <span>${icon("profile")}${person ? privacy.link(person, esc) : "Private profile"}</span>
+        ${person?.showRating ? m.ratings.get(id) || "No ratings yet" : ""}</div>
+      <p class="work-brief">${esc(row.brief)}</p>
+      ${actions ? `<div class="work-actions">${actions}</div>` : ""}</article>`;
+  };
+  const provider = p => `<article class="panel work-provider" id="provider-${p.id}">
+    <div class="work-person"><span aria-hidden="true">${esc(p.name.charAt(0).toUpperCase())}</span>
+      <div><h3>${esc(p.name)}</h3>${p.showRating ? m.ratings.get(p.id) || "No ratings yet" : ""}</div></div>
+    ${p.city ? `<p>${p.local ? "Recommended nearby · " : ""}${esc(p.city)}</p>` : ""}
+    ${p.jobSkills ? `<p>${esc(p.jobSkills)}</p>` : ""}
+    <div class="work-actions">${privacy.link(p, esc, "View freelancer profile")}
+      <button type="button" class="work-primary" data-provider="${p.id}" aria-haspopup="dialog">Request booking</button></div></article>`;
+  return `<section class="market work-page">
+    <div class="work-top"><p>${icon("clock")} All times are in Manila. Clients fund accepted bookings before work starts.</p>
+      <a href="/dashboard/preferences#location">${icon("settings")} Booking preferences</a></div>
+    ${filters}
+    <div class="market-list">${m.rows.map(card).join("") || work.empty("bookings",m,client,icon)}</div>${pagination}
+    ${client ? `<h2 id="freelancers">Find a freelancer</h2>
+      ${m.providers.length ? `<div class="market-list provider-list">${m.providers.map(provider).join("")}</div>
+      ${bookingDialog(config, csrf, icon)}` : '<div class="panel">No freelancers are accepting direct bookings yet.</div>'}` : ""}
     </section>`;
 }
-module.exports = { load, submit, render, scores, reputation, cityKey };
+
+function bookingDialog(config, csrf, icon) {
+  return `<dialog id="booking-request" aria-labelledby="booking-title">
+    <div class="work-heading"><h2 id="booking-title">Request booking</h2><button type="button" data-dismiss aria-label="Close">${icon("close")}</button></div>
+    <p id="booking-person"></p>
+    <form class="grant" method="post" action="/dashboard/jobs">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="worker">
+      <label>Project title<input name="title" type="text" required maxlength="90" autofocus></label>
+      <label>Deliverable and acceptance criteria<textarea name="note" required maxlength="1000" rows="3"></textarea></label>
+      <label>Budget in ${config.currency} · test credits<input type="number" name="budget" required min="${Math.max(1,config.minBudget,config.minimumDeposit)}" max="${config.maxBudget}"></label>
+      ${config.fee ? `<p>Service fee · ${config.fee}% of the freelancer’s award in test credits.</p>` : ""}
+      <label>Booking type<select name="mode"><option value="today">Same-day booking</option><option value="scheduled">Schedule for later</option></select></label>
+      <div class="work-time"><label hidden>Date<input type="date" name="date" required disabled min="${localDay(Date.now()+86400000)}"></label>
+      <label>Start time (Manila)<input type="time" name="time" required></label></div>
+      <div class="work-actions"><button type="button" data-dismiss>Cancel</button><button name="action" value="book">Request booking</button></div>
+    </form></dialog>`;
+}
+module.exports = { load, submit, render, scores, reputation, workHistory, cityKey };

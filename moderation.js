@@ -1,44 +1,45 @@
-const labels = require("./features").moderator;
+const caseKeys = ["credentials", "documents", "reportedUsers", "reportedProjects", "disputes", "evidence", "resolutions", "resolutionHistory"];
+const hasCases = permissions => permissions?.some(key => caseKeys.includes(key));
 
-// Each sample can be read and acted on independently of the other grants.
-const cases = new Map([
-  ["credentials", ["VG-209 · Web development certificate", "The portfolio lists a 2025 certificate. Issuer confirmation is outstanding.", ["Request confirmation", "Refer for verification"]]],
-  ["documents", ["VG-211 · Supporting document", "The certificate lists reference WD-1248. The issuer register lists WD-1248 for the same holder and date.", ["Verified", "Request replacement"]]],
-  ["reportedUsers", ["VG-216 · Reported client", "A freelancer reported a request to pay a deposit outside VeriGig before an interview.", ["Escalate account", "Dismiss report"]]],
-  ["reportedProjects", ["VG-217 · Duplicate listing", "Two listings share the same brief and budget but use different client profiles.", ["Request clarification", "Escalate listing", "Dismiss report"]]],
-  ["disputes", ["VG-205 · Delivery dispute", "The client says the final build is incomplete. The freelancer says the agreed booking flow was delivered.", ["Request client statement", "Request freelancer statement", "Refer for resolution"]]],
-  ["evidence", ["VG-205 · Milestone evidence", "Acceptance requires a booking and a cancellation. The recording shows a booking confirmation but no cancellation.", ["Evidence sufficient", "Request more evidence"]]],
-  ["resolutions", ["VG-205 · Resolution recommendation", "Record a proposed next step for the delivery dispute. No escrow or payment changes are made.", ["Request revision", "Recommend acceptance", "Refer to arbitration"]]],
-  ["resolutionHistory", ["VG-198 · Closed dispute", "Both parties accepted a revised milestone after mediation."]]
-]);
-
-function hasCases(permissions) {
-  return permissions?.some(key => cases.has(key));
-}
-
-function validDecision(key, decision) {
-  return cases.get(key)?.[2]?.includes(decision) === true;
-}
-
-function renderCases({ user, csrf, esc }) {
-  const panels = [];
-  for (const [key, [title, description, options]] of cases) {
-    if (!user.permissions.includes(key)) continue;
-    const records = (user.practiceReviews || []).filter(item =>
-      item.key === (key === "resolutionHistory" ? "resolutions" : key));
-    const results = (options ? records.slice(-1) : records).map(item =>
-      `<p><strong>${esc(item.decision)}</strong> · ${item.at.toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</p>`).join("");
-    panels.push(`<article class="panel"><small>${labels[key]}</small><h2>${title}</h2><p>${description}</p>
-      ${results ? `<h3>${options ? "Latest review" : "VG-205 recommendations"}</h3>${results}` : ""}
-      ${options ? `<form class="grant" action="/dashboard/cases" method="post">
-        <input type="hidden" name="csrf" value="${csrf}">
-        <input type="hidden" name="key" value="${key}">
-        <label>Review outcome<select name="decision" required><option value="">Choose an outcome</option>
-          ${options.map(value => `<option>${value}</option>`).join("")}</select></label>
-        <button>Save sample review</button></form>` : ""}</article>`);
+async function load(section, user, Job, Credential) {
+  if (["metrics", "reports"].includes(section)) {
+    const counts = await Job.aggregate([
+      { $match: { parent: null, invited: null } },
+      { $group: { _id: "$state", count: { $sum: 1 } } },
+      { $sort: { count: -1 } },
+    ]);
+    return { counts };
   }
-  return `<h2>VeriGig · Sample cases</h2><p>Only you can see your last 50 sample reviews. Times are shown in Manila time. No live accounts, credentials or payments are changed.</p>
-    <div class="panels">${panels.join("")}</div>`;
+  if (!["cases", "queue", "verification", "guidance"].includes(section)) return;
+  const has = key => user.permissions.includes(key);
+  const review = {};
+  if (has("queue") || has("credentials") || has("verification")) {
+    review.credentials = await Credential.find({ owner: { $ne: user.id } })
+      .select("kind status updatedAt").sort({ updatedAt: -1 }).limit(50).lean();
+  }
+  return review;
+}
+
+function render({ user, review, esc }) {
+  if (review.counts) return `<div class="intro"><h2>Published job metrics</h2><button id="print-report">Print or save as PDF</button></div>
+    <article class="panel"><h2>Findings</h2>${review.counts.map(row =>
+      `<p>${esc(row._id)} · ${row.count}</p>`).join("") || "<p>No published jobs yet.</p>"}</article>`;
+  const has = key => user.permissions.includes(key);
+  const panels = [];
+  if (review.credentials) {
+    const heading = [has("queue") && "Review queue", (has("verification") || has("credentials")) && "Verification records"].filter(Boolean).join(" · ");
+    const rows = review.credentials;
+    const statuses = [...new Set(rows.map(row => row.status))];
+    panels.push(`<article class="panel"><h2>${heading}</h2><p>Up to 50 recent credential submissions.</p>
+      ${rows.length ? `<label>Status<select><option value="">All records</option>${statuses.map(s => `<option>${esc(s)}</option>`).join("")}</select></label>
+      ${rows.map(row => `<p data-view="${esc(row.status)}">${esc(row.kind)} · ${esc(row.status)}</p>`).join("")}` : "<p>No credential submissions yet.</p>"}</article>`);
+  }
+  if (has("reportedProjects")) panels.push('<article class="panel"><a href="/dashboard/project-reports">Review project reports</a></article>');
+  if (has("reportedUsers")) panels.push('<article class="panel"><h2>Reported accounts</h2><p>No account reports available.</p></article>');
+  if (["disputes","evidence","resolutions","resolutionHistory"].some(has))
+    panels.push('<article class="panel"><a href="/dashboard/disputes">Escrow disputes and resolution history</a></article>');
+  if (has("guidance")) panels.push("<article class='panel'><h2>Review guidance</h2><p>Compare each credential with the issuing organization’s records. Verify the holder, issue date and expiry before approving a document.</p></article>");
+  return `<div class="proposal panels">${panels.join("")}</div>`;
 }
 
 async function signInAlerts(events, esc) {
@@ -56,4 +57,4 @@ async function signInAlerts(events, esc) {
     ${rows.map(row => `<p><strong>${esc(row.account.email)}</strong> · ${row.count} failures · ${row.last.toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })}</p>`).join("") || "<p>No recent alerts.</p>"}</article>`;
 }
 
-module.exports = { hasCases, validDecision, renderCases, signInAlerts };
+module.exports = { hasCases, load, render, signInAlerts };

@@ -164,26 +164,13 @@ async function run() {
     assert.match(dashboard, /VeriGig/);
     assert.match(dashboard, /id="category-board">Find work/);
     assert.match(dashboard, /Active projects/);
-    assert.match(await request("/dashboard/projects"), /Interactive booking flow/);
+    assert.doesNotMatch(dashboard, /Sample data|Paid in December/);
+    assert.match(await request("/dashboard/projects"), /No projects yet/);
     assert.match(await request("/dashboard/earnings"), /Payment history/);
     assert.match(await request("/dashboard/credentials"), /Skills and credentials/);
-    const gigs = "/dashboard/gigs";
-    const saved = gigs + "?saved=1";
-    assert.match(await request(saved), /No saved gigs/);
-    await request(gigs, { action: "save", gig: "invalid" }, 400);
-    await request(gigs, { action: "save", gig: "booking", csrf: "bad" }, 403);
-    await request(gigs, { action: "save", gig: "booking" }, 303);
-    const list = await request(saved);
-    assert.match(list, /Booking dashboard/);
-    for (const action of ["yes", "no", "clear"]) {
-      await request(gigs, { action, gig: "booking", saved: "1" }, 303);
-      const rated = await request(saved);
-      if (action === "clear") assert.doesNotMatch(rated, /aria-pressed="true"/);
-      else assert.match(rated, new RegExp('value="' + action + '" aria-pressed="true"'));
-    }
-    assert.doesNotMatch(list, /Portfolio refresh/);
-    await request(gigs, { action: "remove", gig: "booking", saved: "1" }, 303);
-    assert.match(await request(saved), /No saved gigs/);
+    assert.match(await request("/dashboard/gigs?saved=1"), /No saved gigs/);
+    await request("/dashboard/gigs", { action: "save", gig: "booking" }, 400);
+    await request("/dashboard/gigs", { action: "save", gig: "booking", csrf: "bad" }, 403);
   }
   const personal = await request("/dashboard/my-log");
   assert.match(personal, /data-event="signup"/);
@@ -371,8 +358,16 @@ async function testJobs(email, password) {
   const title = "Test " + randomUUID();
   try {
     await request("/dashboard/board", null, 403);
+    const emptyPostings = await request("/dashboard/postings");
+    assert.match(emptyPostings, /id="open-publish"[^>]*>Publish Work<\/button>/);
+    assert.match(emptyPostings, /<dialog id="publish-work"[\s\S]*name="action" value="publish"[\s\S]*<\/dialog>[\s\S]*No published jobs yet/);
     const handle = "vg" + randomUUID().slice(0, 8);
-    const profile = { username: handle, contactPhone: "09123456789" };
+    const github = "https://github.com/" + handle;
+    const instagram = "https://instagram.com/" + handle;
+    const profile = { username: handle, contactPhone: "09123456789", github, instagram };
+    for (const invalid of ["javascript:alert(1)", "http://github.com/user", "https://github.com.evil.invalid/me",
+      "https://github.com@evil.invalid/me", "https://github.com/user/repository", "https://instagram.com/me"])
+      await request("/dashboard/profile", { ...profile, github: invalid }, 422, { Accept: "application/json" });
     for (const username of ["ab", "a".repeat(31), "abc'", "ab cd", "abc_", "abc<", "abc ", "a;b"])
       await request("/dashboard/profile", { ...profile, username }, 422, { Accept: "application/json" });
     for (const contactPhone of ["0912345678", "091234567890", "09123456xyz", "09123-56789", "+639123456789"])
@@ -390,6 +385,11 @@ async function testJobs(email, password) {
     assert.ok(savedProfile.includes(photo));
     assert.ok(savedProfile.includes("@" + handle) && savedProfile.includes(email));
     assert.ok(savedProfile.includes(profile.contactPhone));
+    assert.match(savedProfile, /No completed projects, bookings or milestones yet/);
+    assert.match(savedProfile, /Shared with profile viewers/);
+    assert.equal((await request("/dashboard/preferences")).match(/name="history" checked/g)?.length, 2);
+    assert.ok(savedProfile.includes('href="' + github + '"'));
+    assert.ok(savedProfile.includes('href="' + instagram + '"'));
     assert.doesNotMatch(savedProfile, /Contact email|contactEmail|other@example\.com/i);
     assert.doesNotMatch(await request("/dashboard/preferences"), /Contact email/i);
     assert.match(savedProfile, /Juan Dela Cruz/i);
@@ -404,15 +404,52 @@ async function testJobs(email, password) {
     await request(privacyPath, { side: "client", audience: "everyone" }, 400);
     await request(clientPage, null, 404);
     assert.match(await request("/dashboard/postings"), /&lt;layout&gt;/);
+    const posted = await request("/dashboard/postings");
+    assert.ok(posted.includes(title) && posted.includes("Published jobs"));
+    const duplicate = { action: "publish", title, skills: "CSS", budget: "7500", note: "Close this listing" };
+    await request(path, duplicate, 303);
+    const closing = await jobs.findOne({ title, brief: duplicate.note });
+    await request(path, { action: "close", job: String(closing._id) }, 303);
+    assert.match(await request("/dashboard/postings"), />Closed<\/span>/);
     const worker = await signIn("freelancer");
+    await request("/dashboard/postings", null, 403);
+    const gigs = "/dashboard/gigs";
+    await request(gigs, { gig: job, action: "save" }, 303);
+    assert.ok((await request(gigs + "?saved=1")).includes(title));
+    for (const action of ["yes", "no", "clear"]) {
+      await request(gigs, { action, gig: job, saved: "1" }, 303);
+      const rated = await request(gigs + "?saved=1");
+      if (action === "clear") assert.doesNotMatch(rated, /aria-pressed="true"/);
+      else assert.ok(rated.includes('value="' + action + '" aria-pressed="true"'));
+    }
+    await request(gigs, { gig: job, action: "remove" }, 303);
+    assert.match(await request(gigs + "?saved=1"), /No saved gigs/);
     const freelancerPage = "/dashboard/member?role=freelancer&id=" + worker.id;
     const shared = await request(clientPage);
+    assert.ok(shared.includes('id="work-history"'));
     assert.match(shared, /Juan Dela Cruz/i);
-    for (const hidden of [handle, profile.contactPhone, email, 'id="profile-editor"'])
+    for (const hidden of [handle, profile.contactPhone, email, github, instagram, 'id="profile-editor"'])
       assert.ok(!shared.includes(hidden));
     ({ cookie, csrf } = client);
     await request(freelancerPage, null, 404);
-    await request(privacyPath, { side: "client", audience: "partners", username: "on", phone: "on", email: "on" }, 303);
+    await request(privacyPath, { side: "client", audience: "market", github: "on", phone: "on", shareSignInEmail: "on" }, 303);
+    ({ cookie, csrf } = worker);
+    const beforeWork = await request(clientPage);
+    assert.ok(beforeWork.includes(github));
+    for (const hidden of [instagram, profile.contactPhone, email]) assert.ok(!beforeWork.includes(hidden));
+    ({ cookie, csrf } = client);
+    await request(privacyPath, { side: "client", audience: "market", phone: "everyone" }, 400);
+    for (const [phone, shareSignInEmail] of [["profile","funded"], ["hidden","profile"], ["profile","profile"]]) {
+      await request(privacyPath, { side: "client", audience: "market", phone, shareSignInEmail }, 303);
+      ({ cookie, csrf } = worker);
+      const visible = await request(clientPage);
+      assert.equal(visible.includes(profile.contactPhone), phone === "profile");
+      assert.equal(visible.includes(email), shareSignInEmail === "profile");
+      ({ cookie, csrf } = client);
+    }
+    const partnerPrefs = { side: "client", audience: "partners", username: "on", phone: "on", email: "on", github: "on" };
+    await request(privacyPath, partnerPrefs, 303);
+    assert.match(await request("/dashboard/account"), /Only you · Edit privacy/);
     ({ cookie, csrf } = worker);
     await request(clientPage, null, 404);
     assert.ok(!(await request("/dashboard/board?q=" + encodeURIComponent(title))).includes(String(owner._id)));
@@ -454,28 +491,46 @@ async function testJobs(email, password) {
     await request(path, { action: "select", job, worker: worker.id }, 303);
     ({ cookie, csrf } = worker);
     const assignedProfile = await request(clientPage);
+    assert.ok(!assignedProfile.includes('id="work-history"'));
+    assert.match(await request("/dashboard/account"), /0 completed/);
     assert.ok(assignedProfile.includes("@" + handle) && !assignedProfile.includes(profile.contactPhone));
+    assert.ok(assignedProfile.includes(github));
     assert.doesNotMatch(assignedProfile, /Juan Dela Cruz/i);
     ({ cookie, csrf } = client);
     await request(path, { action: "accept", job }, 409);
     await request(path, { action: "fund", job, block: 0 }, 303);
+    await request(path, { action: "rate", job, rating: 5 }, 409);
     await request(path, { action: "fund", job, block: 0 }, 409);
     let block = 1;
     for (const action of ["revise", "accept"]) {
       ({ cookie, csrf } = worker);
       const activeProfile = await request(clientPage);
       assert.ok(activeProfile.includes(profile.contactPhone) && !activeProfile.includes(otherEmail));
-      assert.ok(!activeProfile.includes(email));
+      assert.ok(activeProfile.includes(github) && !activeProfile.includes(instagram));
+      assert.equal(activeProfile.includes(email), action === "accept");
       await request(path, { action: "deliver", job, block: block++, note: "Layout complete" }, 303);
       ({ cookie, csrf } = client);
       assert.match(await request("/dashboard/contracts"), /Layout complete/);
+      assert.match(await request("/dashboard/contracts?stage=review&q=" + encodeURIComponent(title)), /Layout complete/);
+      assert.doesNotMatch(await request("/dashboard/contracts?stage=finished"), /Layout complete/);
       await request(path, { action, job, block: block++, note: "Adjust spacing" }, 303);
+      if (action === "revise") await request(privacyPath, { ...partnerPrefs, shareSignInEmail: "on", fundedLinksOnly: "on" }, 303);
     }
     assert.equal((await jobs.findOne({ title })).state, "Completed");
     assert.equal((await jobs.findOne({ title })).chain.at(-1).released, 750000);
     ({ cookie, csrf } = worker);
-    assert.ok(!(await request(clientPage)).includes(profile.contactPhone));
+    const completedProfile = await request(clientPage);
+    assert.ok(!completedProfile.includes('id="work-history"'));
+    for (const hidden of [profile.contactPhone, email, github, instagram]) assert.ok(!completedProfile.includes(hidden));
     ({ cookie, csrf } = client);
+    assert.match(await request("/dashboard/preferences"), /name="fundedLinksOnly" checked/);
+    await request(privacyPath, partnerPrefs, 303);
+    ({ cookie, csrf } = worker);
+    const visibleLinks = await request(clientPage);
+    assert.ok(visibleLinks.includes(github) && !visibleLinks.includes(instagram) && !visibleLinks.includes(profile.contactPhone));
+    ({ cookie, csrf } = client);
+    await request("/dashboard/profile", { ...profile, github: "" }, 303);
+    assert.ok(!(await request("/dashboard/account")).includes(github));
     const disputeJob = { title, owner: String(owner._id), worker: worker.id, budget: 7500,
       state: "Awaiting deposit", brief: "Deliver design", skills: "CSS", applications: [], reports: [] };
     const disputed = String((await jobs.insertOne(disputeJob)).insertedId);
@@ -505,29 +560,67 @@ async function testJobs(email, password) {
     await request("/dashboard/board");
     await request("/dashboard/postings", null, 403);
     await request("/dashboard/switch", { role: "client" }, 303);
+    const toRate = "/dashboard/contracts?stage=rate";
+    assert.match(await request(toRate), /Final step · Rate the freelancer/);
     await request(path, { action: "rate", job, rating: 4 }, 303);
+    await request(path, { action: "rate", job, rating: 1 }, 409);
+    assert.doesNotMatch(await request(toRate), /name="rating"/);
+    assert.match(await request("/dashboard/contracts?stage=finished"), /Your rating · ★ 4\/5[\s\S]*Rating locked/);
     await request(path, { action: "preferences", city: "Baguio" }, 303);
     ({ cookie, csrf } = worker);
-    assert.match(await request("/dashboard/account"), /80\/100/);
+    const workerAccount = await request("/dashboard/account");
+    assert.match(workerAccount, /80\/100/);
+    assert.ok(workerAccount.includes(title) && workerAccount.includes("★ 4/5"));
+    assert.match(workerAccount, /Project · Completed /);
+    assert.match(await request(toRate), /Final step · Rate the client/);
     await request(path, { action: "rate", job, rating: 5 }, 303);
+    await request(path, { action: "rate", job, rating: 2 }, 409);
+    assert.match(await request("/dashboard/contracts?stage=finished"), /Your rating · ★ 5\/5/);
+    assert.doesNotMatch(await request(toRate), /name="rating"/);
     await request(path, { action: "preferences", city: "baguio", bookable: "on" }, 303);
     ({ cookie, csrf } = client);
-    assert.match(await request("/dashboard/account"), /100\/100/);
+    const clientAccount = await request("/dashboard/account");
+    assert.match(clientAccount, /100\/100/);
+    assert.ok(clientAccount.includes(title) && clientAccount.includes("★ 5/5"));
     assert.match(await request("/dashboard/bookings"), /Recommended nearby/);
     const booking = { action: "book", title, worker: worker.id, mode: "scheduled", time: "13:00",
       date: "2099-02-03", budget: "7500", note: "Booking test" };
     ({ cookie, csrf } = worker);
-    await request(privacyPath, { side: "freelancer", audience: "private" }, 204, { Accept: "application/json" });
+    const linkedin = "https://linkedin.com/in/" + handle;
+    await request("/dashboard/profile", { username: "", contactPhone: "", linkedin: linkedin + "?trk=profile" }, 303);
+    const freelancerLinks = { side: "freelancer", linkedin: "on", history: "on" };
+    await request(privacyPath, { ...freelancerLinks, audience: "private" }, 204, { Accept: "application/json" });
     ({ cookie, csrf } = client);
     await request(freelancerPage, null, 404);
     assert.ok(!(await request("/dashboard/bookings")).includes("provider-" + worker.id));
     await request(path, booking, 409);
     ({ cookie, csrf } = worker);
-    await request(privacyPath, { side: "freelancer", audience: "partners", name: "on" }, 303);
+    await request(privacyPath, { ...freelancerLinks, audience: "partners", name: "on" }, 303);
     ({ cookie, csrf } = client);
     const listing = (await request("/dashboard/bookings")).split('id="provider-' + worker.id + '"')[1].split("</article>")[0];
     assert.doesNotMatch(listing, /Recommended nearby|baguio|80\/100/i);
-    assert.doesNotMatch(await request(freelancerPage), /80\/100|baguio/i);
+    const partnerProfile = await request(freelancerPage);
+    const historySection = html => html.split('id="work-history">')[1].split("</section>")[0];
+    assert.ok(historySection(partnerProfile).includes(title) && !partnerProfile.includes("★ 4/5"));
+    assert.ok(!partnerProfile.includes("Layout complete"));
+    assert.doesNotMatch(partnerProfile, /80\/100|baguio/i);
+    assert.ok(partnerProfile.includes('href="' + linkedin + '"') && !listing.includes(linkedin));
+    const older = await jobs.insertMany(Array.from({ length: 5 }, (_, index) => ({
+      owner: String(owner._id), worker: worker.id, state: "Completed", title: "Older <gig> " + index,
+      ...(index === 4 ? { bookingType: "today" } : { parent: job }),
+      chain: [{ at: new Date(Date.UTC(2020, 0, index + 1)) }], updatedAt: new Date(),
+    })));
+    try {
+      const firstPage = historySection(await request(freelancerPage));
+      assert.ok(firstPage.includes("6 completed") && firstPage.includes("Booking · Completed"));
+      assert.ok(firstPage.includes("Older &lt;gig&gt; 4") && !firstPage.includes("Older &lt;gig&gt; 0"));
+      assert.ok(firstPage.includes("historyPage=2#work-history"));
+      const lastPage = historySection(await request(freelancerPage + "&historyPage=2"));
+      assert.ok(lastPage.includes("Older &lt;gig&gt; 0") && lastPage.includes("Milestone · Completed"));
+      assert.ok(!lastPage.includes("Older &lt;gig&gt; 4") && !lastPage.includes(title));
+    } finally {
+      await jobs.deleteMany({ _id: { $in: Object.values(older.insertedIds) } });
+    }
     await request(path, { ...booking, date: "2025-02-30" }, 400);
     if (new Date(Date.now() + 8 * 3600000).toISOString().slice(11,16) < "23:58") {
       await request(path, { ...booking, mode: "today", time: "23:59" }, 303);
@@ -540,9 +633,12 @@ async function testJobs(email, password) {
     await request(path, { action: "acceptBooking", job: invited }, 403);
     ({ cookie, csrf } = worker);
     assert.match(await request("/dashboard/bookings?mode=scheduled"), /Booking test/);
+    assert.match(await request("/dashboard/bookings?mode=scheduled&q=" + encodeURIComponent(title)), /Booking test/);
+    assert.match(await request("/dashboard/bookings?mode=scheduled&q=nomatch"), /No matching results/);
     await request(path, { action: "acceptBooking", job: invited }, 303);
     await request(path, { action: "acceptBooking", job: invited }, 409);
     assert.match(await request("/dashboard/contracts"), /Booking test/);
+    assert.match(await request("/dashboard/contracts?stage=active"), /Booking test/);
     const change = { currentPassword: password, password: "Changed.12345", confirm: "Changed.12345" };
     await request("/dashboard/password", { ...change, currentPassword: "Invalid.12345" }, 401);
     assert.equal(await request("/dashboard/password", change), "/login");
@@ -576,8 +672,6 @@ async function testJobs(email, password) {
 
 async function testAccess(email, password) {
   const mongoose = require("mongoose");
-  const { proposals } = require("./dashboard");
-  const items = proposals();
   const target = randomUUID() + "@example.com";
   const unknown = "Missing-" + randomUUID() + "@example.com";
   const path = "/dashboard/access";
@@ -588,7 +682,6 @@ async function testAccess(email, password) {
   const groups = permissionGroups(keys);
   assert.deepEqual(groups.flatMap(group => group.keys).sort(), keys.sort());
   assert.equal(groups.length, 8);
-  assert.deepEqual(items.map(item => item.name), ["VeriGig"]);
   assert.deepEqual(permissionGroups(["metrics"]).flatMap(group => group.keys), ["metrics"]);
   const future = manilaInput(new Date(Date.now() + 86400000));
   const grant = { reason: "Project assignment", until: "", currentPassword: password, action: "grant", role: "moderator", email: target, permissions: ["metrics", "guidance"] };
@@ -628,12 +721,8 @@ async function testAccess(email, password) {
     await request("/dashboard/alerts", null, 403);
     await users.updateOne({ email }, { $set: { permissions: ["documents"] } });
     const documents = await request("/dashboard/cases");
-    assert.match(documents, /WD-1248/);
-    assert.doesNotMatch(documents, /VG-205|VG-209|VG-216|VG-217|VG-198/);
-    await request("/dashboard/cases", { key: "resolutions", decision: "Recommend acceptance" }, 403);
-    await request("/dashboard/cases", { key: "documents", decision: "Invalid" }, 400);
-    await request("/dashboard/cases", { key: "documents", decision: "Verified" }, 303);
-    assert.match(await request("/dashboard/cases"), /Latest review/);
+    assert.match(documents, /Pending credential documents/);
+    assert.doesNotMatch(documents, /WD-1248|VG-205|Save sample review/);
     await users.updateOne({ email }, { $set: { permissions: ["alerts"] } });
     await users.updateOne({ _id: insertedId }, { $set: { role: "client" } });
     await events.insertMany(Array.from({ length: 3 }, () => ({
@@ -656,17 +745,17 @@ async function testAccess(email, password) {
     const logsPage = await request("/dashboard/auth-logs");
     assert.match(logsPage, /Sign-in alerts/);
     const cases = await request("/dashboard/cases");
-    for (const id of [205, 209, 211, 216, 217, 198]) assert.ok(cases.includes("VG-" + id));
-    await request("/dashboard/cases", { key: "resolutions", decision: "Recommend acceptance" }, 303);
+    assert.match(cases, /Review project reports/);
+    assert.doesNotMatch(cases, /VG-205|Sample cases/);
     await users.updateOne({ email }, { $set: { permissions: ["resolutionHistory"] } });
     const historyOnly = await request("/dashboard/cases");
-    assert.match(historyOnly, /Recommend acceptance/);
+    assert.match(historyOnly, /Escrow disputes and resolution history/);
     assert.doesNotMatch(historyOnly, /Save sample review|Milestone evidence/);
     assert.match(logsPage, /Separate account fixture[\s\S]*id="activity"/);
     assert.doesNotMatch(logsPage, /Privileged fixture/);
     assert.doesNotMatch(await request("/dashboard/my-log"), /fixture/);
     // Switch the test fixture's role directly to exercise live authorization.
-    await users.updateOne({ email }, { $set: { role: "moderator", permissions: [], proposal: items[0].name } });
+    await users.updateOne({ email }, { $set: { role: "moderator", permissions: [], proposal: "VeriGig" } });
     assert.match(await request("/dashboard"), /No features enabled/);
     await request("/dashboard/gigs", null, 403);
     await request("/dashboard/gigs", { action: "save", gig: "booking" }, 403);
@@ -682,10 +771,10 @@ async function testAccess(email, password) {
       const guidance = permissions.includes("guidance") ? await request("/dashboard/guidance") : "";
       for (const key of ["metrics", "queue", "guidance"])
         await request("/dashboard/" + key, null, permissions.includes(key) ? 200 : 403);
-      for (const { admin } of items) {
-        assert.equal(page.includes(admin.metrics[0][0]), permissions.includes("metrics"));
-        assert.equal(queue.includes(admin.records[0][2]), permissions.includes("queue"));
-        assert.equal(guidance.includes(admin.guidance), permissions.includes("guidance"));
+      {
+        assert.equal(page.includes('href="/dashboard/metrics"'), permissions.includes("metrics"));
+        assert.equal(queue.includes("Review queue"), permissions.includes("queue"));
+        assert.equal(guidance.includes("Review guidance"), permissions.includes("guidance"));
       }
     }
     await request(path, grant, 403);
@@ -701,10 +790,10 @@ async function testAccess(email, password) {
       const verification = permissions.includes("verification") ? await request("/dashboard/verification") : "";
       for (const key of ["verification", "reports", "activity"])
         await request("/dashboard/" + key, null, permissions.includes(key) ? 200 : 403);
-      for (const { admin } of items) {
-        assert.equal(page.includes(admin.metrics[0][0]), permissions.includes("reports"));
-        assert.equal(verification.includes(admin.verification[0][2]), permissions.includes("verification"));
-        assert.ok(!page.includes(admin.records[0][2]));
+      {
+        assert.equal(page.includes('href="/dashboard/reports"'), permissions.includes("reports"));
+        assert.equal(verification.includes("Verification records"), permissions.includes("verification"));
+        assert.doesNotMatch(page, /Sample data/);
       }
     }
     await request(path, grant, 403);
@@ -736,15 +825,18 @@ async function testAccess(email, password) {
     const ledger = await request("/dashboard/escrow?status=Locked");
     assert.match(ledger, /Escrow monitor/);
     assert.doesNotMatch(ledger, /Retail wireframes|Interactive booking flow/);
-    const votes = async () => {
-      const response = await request("/dashboard/matches");
-      assert.ok(!response.includes(target));
-      return Number(response.match(/Booking dashboard<\/td><td>97%<\/td><td>\d+<\/td><td>(\d+)/)[1]);
-    };
-    const beforeVotes = await votes();
-    await users.updateOne({ email: target }, { $set: { role: "freelancer", gigFeedback: { booking: "yes" } } });
-    assert.equal(await votes(), beforeVotes + 1);
-    await users.updateOne({ email: target }, { $unset: { gigFeedback: 1 } });
+    const submitted = mongoose.connection.collection("jobs");
+    const example = await submitted.insertOne({ owner: String(insertedId), title: "Live <job>", state: "Open" });
+    try {
+      const jobId = String(example.insertedId);
+      await users.updateOne({ email: target }, { $set: { role: "freelancer", gigFeedback: { [jobId]: "yes", booking: "yes" } } });
+      const feedback = await request("/dashboard/matches");
+      assert.match(feedback, /Live &lt;job&gt;<\/td><td>0<\/td><td>1<\/td>/);
+      assert.ok(!feedback.includes(target) && !feedback.includes("Booking dashboard"));
+    } finally {
+      await submitted.deleteOne({ _id: example.insertedId });
+      await users.updateOne({ email: target }, { $unset: { gigFeedback: 1 } });
+    }
     assert.match(overview, /Daily registrations/);
     assert.equal(overview.match(/class="column"/g).length, 7);
     assert.match(overview, /Moderator permissions/);

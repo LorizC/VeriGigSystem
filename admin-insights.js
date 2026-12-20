@@ -1,5 +1,4 @@
-// Only aggregate counts leave the database. Marketplace examples share the freelancer catalog.
-async function load(section, User, catalog) {
+async function load(section, User, Job, Credential) {
   if (section === "insights") {
     const rows = await User.aggregate([
       { $match: { role: { $in: ["freelancer", "client", "moderator", "systemadmin"] } } },
@@ -8,26 +7,28 @@ async function load(section, User, catalog) {
     return { rows };
   }
   if (section === "matches") {
-    const counts = {};
-    for (const { id } of catalog.gigs) {
-      for (const value of ["yes", "no"]) {
-        counts[id + value] = { $sum: { $cond: [{ $eq: ["$gigFeedback." + id, value] }, 1, 0] } };
-      }
-      counts[id + "saved"] = { $sum: { $cond: [
-        { $in: [id, { $ifNull: ["$savedGigs", []] }] }, 1, 0,
-      ] } };
-    }
-    const [result = {}] = await User.aggregate([
-      { $match: { role: "freelancer" } }, { $group: { _id: null, ...counts } },
+    // Join feedback to existing jobs only. Old catalog identifiers are not job IDs.
+    const rows = await User.aggregate([
+      { $project: { votes: { $objectToArray: { $ifNull: ["$gigFeedback", {}] } }, saved: { $ifNull: ["$savedGigs", []] } } },
+      { $project: { entries: { $concatArrays: ["$votes", { $map: { input: "$saved", as: "id", in: { k: "$$id", v: "saved" } } }] } } },
+      { $unwind: "$entries" },
+      { $match: { "entries.k": /^[a-f0-9]{24}$/ } },
+      { $group: { _id: { $toObjectId: "$entries.k" },
+        yes: { $sum: { $cond: [{ $eq: ["$entries.v","yes"] },1,0] } },
+        no: { $sum: { $cond: [{ $eq: ["$entries.v","no"] },1,0] } },
+        saved: { $sum: { $cond: [{ $eq: ["$entries.v","saved"] },1,0] } },
+      } },
+      { $lookup: { from: Job.collection.name, localField: "_id", foreignField: "_id",
+        pipeline: [{ $match: { parent: null, invited: null } }, { $project: { title: 1 } }], as: "job" } },
+      { $unwind: "$job" }, { $sort: { _id: -1 } },
     ]);
-    return { rows: catalog.gigs.map(({ id, title, score }) => ({
-      title, score, yes: result[id + "yes"] || 0, no: result[id + "no"] || 0, saved: result[id + "saved"] || 0,
-    })) };
+    return { rows };
   }
   if (section === "credential-review") {
     const coverage = await Promise.all(["credentials", "documents", "verification"].map(key =>
       User.countDocuments({ role: "moderator", suspended: { $ne: true }, permissions: key })));
-    return { coverage, rows: catalog.credentials };
+    const rows = await Credential.aggregate([{ $group: { _id: "$status", count: { $sum: 1 } } }]);
+    return { coverage, rows };
   }
 }
 
@@ -41,7 +42,7 @@ function tabs(section, key, choices, selected) {
     `<a href="/dashboard/${section}?${key}=${encodeURIComponent(value)}" ${value === selected ? 'aria-current="page"' : ""}>${value}${key === "days" ? " days" : ""}</a>`).join("")}</div>`;
 }
 
-function render({ insights, stats, section }, { cards, bars, registrations }) {
+function render({ insights, stats, section, esc }, { cards, bars, registrations }) {
   const { rows, coverage } = insights;
   const heading = (title, source) => `<div class="intro"><div><small>VeriGig · ${source}</small><h2>${title}</h2></div>
     <button id="print-report">Print or save as PDF</button></div>`;
@@ -58,21 +59,21 @@ function render({ insights, stats, section }, { cards, bars, registrations }) {
   }
   if (section === "matches") {
     const rate = (yes, no) => yes + no ? Math.round(100 * yes / (yes + no)) + "%" : "Unrated";
-    return heading("Recommendation feedback", "Live ratings on sample gigs") +
+    return heading("Recommendation feedback", "Published jobs") +
       cards([["Ratings", sum("yes") + sum("no"), "Reports"], ["Good match", rate(sum("yes"), sum("no")), "check"],
         ["Saved gigs", sum("saved"), "bookmark"]]) +
       `<article class="panel monitor"><h2>Freelancer feedback</h2>
-      <p>Each freelancer’s latest rating counts once per gig. Good match is the share of Yes ratings. Sample scores are illustrative and do not measure model accuracy.</p>
-      ${table(["Gig", "Sample score", "Saved", "Yes", "No", "Good match"],
-        rows.map(r => [r.title, r.score + "%", r.saved, r.yes, r.no, rate(r.yes, r.no)]))}</article>`;
+      <p>Each account’s latest vote counts once per job. Good match is the share of Yes votes.</p>
+      ${rows.length ? table(["Job", "Saved", "Yes", "No", "Good match"],
+        rows.map(r => [esc(r.job.title), r.saved, r.yes, r.no, rate(r.yes, r.no)])) : "<p>No feedback yet.</p>"}</article>`;
   }
   return heading("Credential oversight", "Live moderator access") +
     `<div class="panels"><article class="panel monitor"><h2>Review coverage</h2>
       <p>Active moderators with each permission. A moderator may cover more than one task.</p>
       ${table(["Task", "Moderators"], ["Review credentials", "Verify documents", "View verification records"].map((task, i) => [task, coverage[i]]))}
       <a href="/dashboard/access">Manage moderator access →</a></article>
-      <article class="panel monitor"><small>Sample data</small><h2>Credential records</h2>
-      ${table(["Skill", "Course", "Status"], rows)}</article></div>`;
+      <article class="panel monitor"><h2>Credential records</h2>
+      ${rows.length ? table(["Status", "Count"], rows.map(row => [esc(row._id), row.count])) : "<p>No credential submissions yet.</p>"}</article></div>`;
 }
 
 module.exports = { load, render };

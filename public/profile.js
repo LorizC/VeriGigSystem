@@ -68,14 +68,39 @@
     preview.hidden = remove.hidden = !src;
   }
 
+  const details = form.querySelector("#profile-details");
+  const links = form.querySelector("#profile-links");
+  function switchView(showLinks) {
+    if (!links) return;
+    details.hidden = showLinks;
+    links.hidden = !showLinks;
+    form.querySelector("#profile-edit-title").textContent = showLinks ? "Edit social links" : "Edit profile";
+    dialog.scrollTop = 0;
+  }
+  if (links) {
+    form.querySelector("#edit-links").onclick = () => {
+      switchView(true);
+      links.querySelector("input").focus({ preventScroll: true });
+    };
+    form.querySelector("#edit-details").onclick = () => {
+      switchView(false);
+      form.elements.username.focus({ preventScroll: true });
+    };
+    // Reveal the first invalid field before the browser tries to focus it.
+    form.addEventListener("invalid", event => {
+      if (form.querySelector("input:invalid") === event.target) switchView(links.contains(event.target));
+    }, true);
+  }
+
   for (const button of document.querySelectorAll("[data-edit]")) {
     button.addEventListener("click", () => {
       form.reset();
       photo.value = removePhoto.value = "";
       message("");
       showPhoto(previous);
-      dialog.showModal();
       const field = button.dataset.edit;
+      switchView(form.elements[field]?.type === "url");
+      dialog.showModal();
       if (field === "photo") {
         choose.focus();
         picker.click();

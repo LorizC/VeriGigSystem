@@ -1,4 +1,39 @@
 const { usernamePattern, phonePattern } = require("./input-rules");
+const { networks, profileUrl } = require("./social-links");
+const { preferences } = require("./market-privacy");
+
+function socialList(values, esc) {
+  const items = Object.entries(networks).map(([key, network]) => {
+    const url = profileUrl(key, values?.[key]);
+    if (!url) return "";
+    return `<li><a href="${esc(url)}" target="_blank" rel="noopener noreferrer nofollow ugc">
+      <strong>${network.label}</strong><span>${esc(url.slice(8))}</span><span aria-hidden="true">↗</span>
+    </a></li>`;
+  }).join("");
+  return items ? `<ul class="social-list">${items}</ul>` : "";
+}
+
+function historyPanel(history, side, esc, memberId, prefs) {
+  if (!history) return "";
+  const { rows, total, page, pages } = history;
+  const base = memberId ? `/dashboard/member?role=${side}&amp;id=${memberId}&amp;` : "/dashboard/account?";
+  const link = (number, label) => `<a href="${base}historyPage=${number}#work-history">${label}</a>`;
+  const shared = prefs?.history && prefs.audience !== "private";
+  const date = value => value.toLocaleDateString("en-PH", { dateStyle: "medium", timeZone: "Asia/Manila" });
+  return `<section class="profile-card work-history" id="work-history">
+    <div class="profile-heading"><h2>Work history</h2><span>${total} completed</span></div>
+    ${memberId ? "" : `<p class="profile-hint">${side === "client" ? "Work you hired freelancers for." : "Work you delivered."}
+      <a href="/dashboard/preferences#privacy-${side}">${shared ? "Shared with profile viewers" : "Only you"} · Edit privacy</a></p>`}
+    ${rows.length ? `<ol>${rows.map(item => `<li>
+      <div><strong>${esc(item.title)}</strong>
+      <small>${item.kind}${item.completed ? " · Completed " + date(item.completed) : ""}</small></div>
+      ${item.stars >= 1 && item.stars <= 5 ? `<span aria-label="Rating received: ${item.stars} out of 5">★ ${item.stars}/5</span>` : ""}
+    </li>`).join("")}</ol>` : `<p class="profile-hint">${total ? "No work on this page." : "No completed projects, bookings or milestones yet."}</p>`}
+    ${page > pages && page > 1 ? link(1, "Back to latest") : pages > 1 ? `<div class="history-pages">
+      ${page > 1 ? link(page - 1, "Newer") : ""}<span>Page ${page} of ${pages}</span>${page < pages ? link(page + 1, "Older") : ""}
+    </div>` : ""}
+  </section>`;
+}
 
 function reputationPanel(rating, role, icon) {
   const score = rating ? Math.round(rating.stars * 20) : 0;
@@ -21,6 +56,7 @@ function reputationPanel(rating, role, icon) {
 function render({ user, csrf, esc, market }, icon, role) {
   const client = user.role === "client";
   const member = client || user.role === "freelancer";
+  const social = member ? socialList(user.socialLinks, esc) : "";
   const label = user.role === "freelancer" ? "Freelancer" : role;
   const audience = user.privacy?.freelancer?.audience;
   const bookingStatus = !user.bookable ? "Direct booking requests are off." :
@@ -70,8 +106,15 @@ function render({ user, csrf, esc, market }, icon, role) {
         </div>
         ${row("phone","Contact number",user.contactPhone,"contactPhone","Add phone number")}
       </dl>
-      <p class="profile-hint">${icon("shield")}Your sign-in email stays private and cannot be changed here.</p>
+      <p class="profile-hint">${icon("shield")}Your sign-in email cannot be changed here.</p>
     </section>
+    ${member ? `<section class="profile-card profile-social">
+      <div class="profile-heading"><h2>Social links</h2>
+        <button class="profile-add" ${openEditor("facebook")}>${social ? "Edit links" : "Add links"}</button>
+      </div>
+      ${social || "<p>Add a social profile to show your work or stay in touch.</p>"}
+      <p class="profile-hint">Choose who can see your contact details and links in <a href="/dashboard/preferences#privacy-${user.role}">Privacy settings</a>.</p>
+    </section>` : ""}
     ${member ? `<section class="profile-card profile-market">
       <div class="profile-heading"><h2>Location and bookings</h2>
         <a href="/dashboard/preferences#location">Manage${icon("chevron")}</a>
@@ -79,7 +122,8 @@ function render({ user, csrf, esc, market }, icon, role) {
       <div class="profile-location">${icon("pin")}${esc(user.city || "No city added")}</div>
       ${client ? "" : `<p>${bookingStatus}</p>`}
     </section>
-    ${reputationPanel(market?.reputation, label, icon)}` : shortcuts}
+    ${reputationPanel(market?.reputation, label, icon)}
+    ${historyPanel(market?.history, user.role, esc, null, preferences(user, user.role))}` : shortcuts}
     </div>
     <dialog id="profile-dialog" aria-labelledby="profile-edit-title">
       <form id="profile-editor" action="/dashboard/profile" method="post">
@@ -90,6 +134,7 @@ function render({ user, csrf, esc, market }, icon, role) {
         <input type="hidden" name="csrf" value="${csrf}">
         <input type="hidden" name="photo">
         <input type="hidden" name="removePhoto">
+        <div id="profile-details">
         <div class="photo-controls">
           <div class="avatar" aria-hidden="true">${initials}<img hidden alt=""></div>
           <div>
@@ -111,6 +156,17 @@ function render({ user, csrf, esc, market }, icon, role) {
           <input id="profile-phone" type="tel" name="contactPhone" inputmode="numeric" autocomplete="tel-national" minlength="11" maxlength="11" pattern="${phonePattern.source}" placeholder="09123456789" value="${esc(user.contactPhone || "")}" aria-describedby="phone-help">
           <p id="phone-help" class="profile-hint">Enter exactly 11 digits without spaces or symbols.</p>
         </div>
+        ${member ? `<button type="button" class="editor-switch" id="edit-links" aria-controls="profile-links">Edit links ${icon("chevron")}</button>` : ""}
+        </div>
+        ${member ? `<fieldset class="social-editor" id="profile-links" aria-label="Social links" hidden>
+          <button type="button" class="editor-switch" id="edit-details" aria-controls="profile-details">${icon("chevron")} Back to profile details</button>
+          <p class="profile-hint">Paste full HTTPS profile links. Clear a field to remove it. Sharing is controlled in Privacy settings.</p>
+          ${Object.entries(networks).map(([key, network]) => `<div>
+            <label for="social-${key}">${network.label}</label>
+            <input type="url" name="${key}" id="social-${key}" maxlength="500" spellcheck="false" autocapitalize="none"
+              placeholder="https://${network.example}" value="${esc(user.socialLinks?.[key] || "")}">
+          </div>`).join("")}
+        </fieldset>` : ""}
         <p role="status"></p>
         <div class="profile-actions"><button type="button" data-cancel>Cancel</button>
           <button class="profile-primary" type="submit">Save changes</button>
@@ -122,10 +178,12 @@ function render({ user, csrf, esc, market }, icon, role) {
 
 function member(view, esc, icon) {
   const role = view.side === "client" ? "Client" : "Freelancer";
+  const social = socialList(view.socialLinks, esc);
   const details = [
     ["pin", "City or municipality", view.city],
     ["Projects", "Skills", view.jobSkills],
     ["phone", "Contact number", view.phone],
+    ["mail", "Email", view.email],
   ].filter(([, , value]) => value);
   return `<div class="profile-page">
     <section class="profile-card profile-identity">
@@ -138,14 +196,15 @@ function member(view, esc, icon) {
       ${view.bookable ? `<a class="profile-primary" href="/dashboard/bookings#provider-${view.id}">${icon("Calendar")}Request a booking</a>` : ""}
     </section>
     <div class="profile-column">
-      ${details.length || !view.showRating ? `<section class="profile-card profile-contact">
+      ${details.length || (!view.showRating && !social && !view.history) ? `<section class="profile-card profile-contact">
         <h2>Shared details</h2>
         ${details.length ? `<dl>${details.map(([glyph,title,value]) =>
           `<div class="profile-row"><dt>${icon(glyph)}${title}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>`
         : "<p>No other details shared.</p>"}
-        ${view.phone ? '<p class="profile-hint">Contact number shared for your active project.</p>' : ""}
       </section>` : ""}
+      ${social ? `<section class="profile-card profile-social"><h2>Social links</h2>${social}</section>` : ""}
       ${view.showRating ? reputationPanel(view.reputation, role, icon) : ""}
+      ${historyPanel(view.history, view.side, esc, view.id)}
     </div>
   </div>`;
 }
