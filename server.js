@@ -9,6 +9,11 @@ const bcrypt = require("bcrypt"),
 const nodemailer = require("nodemailer"),
   { rateLimit } = require("express-rate-limit");
 const app = express();
+module.exports = app;
+app.use(async (req, res, next) => {
+  if (!(await ready)) return res.sendStatus(503);
+  next();
+});
 const { sessionPolicy } = require("./session-policy");
 const policy = require("./system-settings");
 const operations = require("./operations");
@@ -1089,7 +1094,7 @@ app.use((err, req, res, next) => {
   console.error("Request failed:", err.name);
   res.status(500).send("Something went wrong.");
 });
-(async () => {
+const ready = (async () => {
   await mongoose.connect(MONGODB_URI);
   await User.init();
   await AuthEvent.init();
@@ -1108,10 +1113,14 @@ app.use((err, req, res, next) => {
   setInterval(maintenance, 60000).unref();
   await maintenance();
   dummyHash = await bcrypt.hash(token(), 12);
-  app.listen(Number(process.env.PORT || 3000), "127.0.0.1", () =>
-    console.log("Server ready"),
-  );
+  if (!process.env.VERCEL && require.main === module) {
+    app.listen(Number(process.env.PORT || 3000), "127.0.0.1", () =>
+      console.log("Server ready"),
+    );
+  }
+  return true;
 })().catch((err) => {
   console.error("Startup failed:", err.name);
-  process.exit(1);
+  if (!process.env.VERCEL && require.main === module) process.exit(1);
+  return false;
 });
