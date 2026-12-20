@@ -32,7 +32,7 @@ const { deadline, expireAccess } = require("./access-policy");
 const { validReason } = require("./action-reasons");
 const grantable = require("./grantable");
 const { AuthEvent, recordAuth, authEvents } = require("./auth-events");
-const User = mongoose.model(
+const User = mongoose.models.User || mongoose.model(
   "User",
   new mongoose.Schema(
     {
@@ -70,7 +70,7 @@ const User = mongoose.model(
     { timestamps: true },
   ),
 );
-const Settings = mongoose.model("Settings", new mongoose.Schema({
+const Settings = mongoose.models.Settings || mongoose.model("Settings", new mongoose.Schema({
   _id: String,
   workspace: { type: String, required: true, maxlength: 24 },
   options: mongoose.Schema.Types.Mixed, revision: Number,
@@ -318,7 +318,7 @@ app.get("/login", (req, res) => {
 });
 app.get("/signup", (req, res) => signup(req, res));
 app.get("/forgot-password", (req, res) => forgot(req, res));
-const Pending = mongoose.model(
+const Pending = mongoose.models.Pending || mongoose.model(
   "Pending",
   new mongoose.Schema({
     _id: String,
