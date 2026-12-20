@@ -4,17 +4,25 @@
   "private": true,
   "scripts": {
     "start": "node server.js",
-    "test": "node test.js"
+    "test": "node test.js",
+    "test:escrow": "node --test escrow-chain.test.js"
   },
   "dependencies": {
+    "@ethereumjs/block": "^10.2.0",
+    "@ethereumjs/common": "^10.2.0",
+    "@ethereumjs/tx": "^10.2.0",
+    "@ethereumjs/util": "^10.2.0",
+    "@ethereumjs/vm": "^10.2.0",
     "bcrypt": "^6.0.0",
     "connect-mongo": "^5.1.0",
     "dotenv": "^16.0.0",
+    "ethers": "^6.18.0",
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "express-session": "^1.18.0",
     "helmet": "^8.0.0",
     "mongoose": "^8.0.0",
-    "nodemailer": "^7.0.0"
+    "nodemailer": "^7.0.0",
+    "solc": "^0.8.30"
   }
 }

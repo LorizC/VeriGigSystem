@@ -9,6 +9,11 @@ const bcrypt = require("bcrypt"),
 const nodemailer = require("nodemailer"),
   { rateLimit } = require("express-rate-limit");
 const app = express();
+const { sessionPolicy } = require("./session-policy");
+const policy = require("./system-settings");
+const operations = require("./operations");
+const sessionCollection = mongoose.connection.collection("sessions");
+const sessions = sessionPolicy(sessionCollection);
 const { MONGODB_URI, SESSION_SECRET, BASE_URL } = process.env;
 const production = process.env.NODE_ENV === "production";
 if (
@@ -21,41 +26,73 @@ if (
   throw Error("Configure .env first");
 if (production && !BASE_URL.startsWith("https://"))
   throw Error("HTTPS required");
+const features = require("./features");
+const moderation = require("./moderation");
+const { deadline, expireAccess } = require("./access-policy");
+const { validReason } = require("./action-reasons");
+const grantable = require("./grantable");
+const { AuthEvent, recordAuth, authEvents } = require("./auth-events");
 const User = mongoose.model(
   "User",
   new mongoose.Schema(
     {
       firstName: String,
       lastName: String,
+      username: String,
+      usernameKey: { type: String, unique: true, sparse: true },
+      privacy: mongoose.Schema.Types.Mixed,
+      contactPhone: String,
+      profilePhoto: { type: String, select: false },
       name: { type: String, required: true, maxlength: 101 },
       email: { type: String, required: true, unique: true },
       passwordHash: { type: String, required: true },
       resetHash: String,
       resetExpires: Date,
       sessionVersion: { type: Number, default: 0 },
+      emailVerified: { type: Boolean, default: true },
+      suspendedUntil: Date, passwordFailures: Number, failureSince: Date, lockedUntil: Date,
+      jobSkills: String, matchCache: mongoose.Schema.Types.Mixed, city: String, bookable: Boolean,
+      role: { type: String, enum: ["freelancer", "client", "moderator", "systemadmin"], default: "freelancer" },
+      originalRole: { type: String, enum: ["freelancer", "client"] },
+      suspended: { type: Boolean, default: false },
+      lastLoginAt: Date,
+      savedGigs: { type: [String], default: undefined },
+      gigFeedback: { type: Map, of: { type: String, enum: ["yes", "no"] } },
+      practiceReviews: { type: [{ _id: false, key: String, decision: String, at: Date }], default: undefined },
+      accessUntil: { type: Date, index: true, sparse: true },
+      accessHistory: { type: [{
+        _id: false, at: Date, actor: String, action: String, role: String, permissions: [String],
+        reason: String, before: { type: [String], default: undefined }, previousUntil: Date, until: Date,
+      }], select: false, default: undefined },
+      proposal: String, // Legacy field cleared on access changes.
+      permissions: { type: [{ type: String, enum: Object.values(features).flatMap(Object.keys) }], default: [] },
     },
     { timestamps: true },
   ),
 );
+const Settings = mongoose.model("Settings", new mongoose.Schema({
+  _id: String,
+  workspace: { type: String, required: true, maxlength: 24 },
+  options: mongoose.Schema.Types.Mixed, revision: Number,
+  changes: { type: [mongoose.Schema.Types.Mixed], default: undefined },
+  allowedGrants: { type: [{ type: String, enum: Object.keys(features.moderator) }], default: undefined },
+}));
 const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const token = () => crypto.randomBytes(32).toString("hex");
 const email = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
-const validEmail = (v) =>
-  v.length <= 254 &&
-  /^[a-z0-9_+%-]+(?:\.[a-z0-9_+%-]+)*@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(
-    v,
-  );
+const { emailPattern, workspacePattern, searchPattern, passwordCharacters, usernamePattern, phonePattern } = require("./input-rules");
+const validEmail = (v) => typeof v === "string" && v.length <= 254 && emailPattern.test(v);
 const validLoginPassword = (v) =>
   typeof v === "string" &&
   v.length >= 8 &&
   v.length <= 50 &&
-  /^[\p{L}0-9!@^~]+$/u.test(v);
+  passwordCharacters.test(v);
 
 const validPassword = (v) =>
   validLoginPassword(v) &&
   /\p{L}/u.test(v) &&
   /[0-9]/.test(v) &&
-  /[!@^~]/.test(v);
+  /[!@^~.]/.test(v);
 
 // Encode long UTF-8 passwords before bcrypt so no bytes are discarded.
 const encoded = (value) =>
@@ -89,7 +126,9 @@ app.use(
     },
   }),
 );
+app.post("/dashboard/profile", express.urlencoded({ extended: false, limit: "512kb" }));
 app.use(express.urlencoded({ extended: false, limit: "10kb" }));
+app.use("/dashboard/documents", express.json({ limit: "7mb" }));
 app.use("/assets", express.static("public"));
 app.use(
   session({
@@ -97,25 +136,25 @@ app.use(
     secret: SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
-    store: MongoStore.create({ mongoUrl: MONGODB_URI }),
+    store: MongoStore.create({ mongoUrl: MONGODB_URI, collectionName: "sessions", ttl: 7200 }),
     cookie: {
       httpOnly: true,
       sameSite: "lax",
       secure: production,
-      maxAge: 3600000,
     },
   }),
 );
 app.use((req, res, next) => {
   res.set("Cache-Control", "no-store");
   res.set("Referrer-Policy", "no-referrer");
+  if (req.path.startsWith("/session/") && !req.session.userId) return res.sendStatus(401);
   req.session.csrf ||= token();
   next();
 });
 app.use((req, res, next) => {
   if (
     req.method === "POST" &&
-    (typeof req.body.csrf !== "string" ||
+    (typeof req.body?.csrf !== "string" ||
       req.body.csrf.length !== 64 ||
       !crypto.timingSafeEqual(
         Buffer.from(hash(req.body.csrf)),
@@ -123,6 +162,13 @@ app.use((req, res, next) => {
       ))
   )
     return res.status(403).send("Invalid form. Reload and try again.");
+  next();
+});
+app.use(async (req, res, next) => {
+  req.settings = await Settings.findById("dashboard").select("-changes").lean();
+  req.config = { ...policy.defaults, ...req.settings?.options };
+  req.idleMs = req.config.idleMinutes * 60000;
+  req.notify = (account, type, message) => operations.notify(req.config, account, type, message, preview ? null : transport);
   next();
 });
 const limit = rateLimit({
@@ -136,7 +182,7 @@ const placeholders = {
   firstName: "e.g. Juan",
   lastName: "e.g. Dela Cruz",
   email: "juan@example.com",
-  password: "8–50: letter, digit, ! @ ^ ~",
+  password: "8–50: letter, digit, . ! @ ^ ~",
   confirm: "Repeat your new password",
 };
 const field = (label, name, type = "text", extra = "") =>
@@ -149,6 +195,8 @@ function notification(message, success = false) {
   return `<dialog aria-label="${success ? "Account created" : "Account error"}" class="${style}"><span role="${role}">${esc(message)}</span><button type="button" class="dismiss-card">OK</button></dialog>`;
 }
 function page(req, res, title, body, msg = "") {
+  body = body.replaceAll('autocomplete="new-password" minlength="8"', `autocomplete="new-password" minlength="${req.config.passwordMin}"`).replace(/8.50: letter/g, req.config.passwordMin + "-50: letter");
+  msg = msg.replace(/8.50 characters/g, req.config.passwordMin + "-50 characters");
   if (msg === duplicateEmail || msg === invalidCredentials) {
     body = notification(msg) + body;
     msg = "";
@@ -201,7 +249,30 @@ const login = (req, res, msg = "", created = false) =>
       '<a href="/forgot-password">Forgot password?</a><a href="/signup">Create account</a>',
     msg,
   );
+const canRegister = (config, role) => !config.maintenance && config.registration &&
+  (role === "client" ? config.clients : config.freelancers);
+function accountChoices(req) {
+  const roles = [
+    ["freelancer", "Freelancer", req.config.freelancerDescription],
+    ["client", "Client", req.config.clientDescription],
+  ].filter(([role]) => canRegister(req.config, role));
+  const selected = roles.find(([role]) => role === req.body?.role)?.[0];
+  return `<button type="button" id="change-account" aria-haspopup="dialog" hidden>Choose account type</button>
+    <dialog open id="account-picker" aria-labelledby="account-heading">
+    <fieldset class="account-choices"><legend id="account-heading">Choose your account type</legend>
+    ${roles.map(([role, title, description]) => `<button type="button" class="account-choice" value="${role}"
+        aria-pressed="${role === selected}" aria-labelledby="${role}-title" aria-describedby="${role}-description">
+      <span><strong id="${role}-title">${title}</strong>
+        <small id="${role}-description">${esc(description)}</small></span>
+    </button>`).join("")}</fieldset>
+    <input type="hidden" name="role" disabled value="${selected || ""}">
+    <noscript><label>Account type<select required name="role"><option value="">Choose account type</option>
+      ${roles.map(([role, title]) => `<option value="${role}">${title}</option>`).join("")}</select></label></noscript>
+    <a href="/login">Back to login</a></dialog>`;
+}
 const signup = (req, res, msg = "") =>
+  !canRegister(req.config, "freelancer") && !canRegister(req.config, "client")
+    ? page(req, res, "Sign Up", '<a href="/login">Back to login</a>', "Registration is currently closed.") :
   page(
     req,
     res,
@@ -209,6 +280,7 @@ const signup = (req, res, msg = "") =>
     form(
       req,
       "/signup",
+      accountChoices(req) +
       '<div class="names">' +
         field(
           "First name",
@@ -251,8 +323,11 @@ const Pending = mongoose.model(
   new mongoose.Schema({
     _id: String,
     purpose: { type: String, enum: ["signup", "login"], required: true },
+    deliveryKey: { type: String, unique: true, sparse: true },
+    retryAt: Date,
     userId: mongoose.Schema.Types.ObjectId,
     sessionVersion: Number,
+    role: { type: String, enum: ["freelancer", "client"] },
     email: String,
     firstName: String,
     lastName: String,
@@ -285,9 +360,11 @@ const transport = preview
       requireTLS: port !== 465,
       auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
     });
-async function send(to, subject, text) {
+const accountEmail = require("./account-email");
+async function send(to, purpose, value, minutes) {
+  const { subject, text, html } = accountEmail(purpose, value, minutes);
   if (preview) return console.log(subject, to, text);
-  await transport.sendMail({ from: process.env.SMTP_FROM, to, subject, text });
+  await transport.sendMail({ from: process.env.SMTP_FROM, to, subject, text, html });
 }
 const validName = (s) =>
   typeof s === "string" &&
@@ -296,6 +373,8 @@ const validName = (s) =>
   /^\p{L}[\p{L}\p{M}]*(?:[ ’'-]\p{L}[\p{L}\p{M}]*)*$/u.test(s);
 app.post("/signup", limit, async (req, res) => {
   const { password, confirm } = req.body;
+  const role = req.body.role === "client" ? "client" : "freelancer";
+  if (!canRegister(req.config, role)) return res.status(403).send("Registration is closed for this account type.");
   const firstName = capitalize(req.body.firstName);
   const lastName = capitalize(req.body.lastName);
   const e = email(req.body.email);
@@ -303,13 +382,13 @@ app.post("/signup", limit, async (req, res) => {
     !validName(firstName) ||
     !validName(lastName) ||
     !validEmail(e) ||
-    !validPassword(password) ||
+    !validPassword(password) || password.length < req.config.passwordMin ||
     password !== confirm
   )
     return signup(
       req,
       res,
-      "Check your names and email. Both passwords must match and contain 8–50 characters with a letter, digit and symbol (! @ ^ ~).",
+      "Check your names and email. Both passwords must match and contain 8–50 characters with a letter, digit and symbol (. ! @ ^ ~).",
     );
   if (await User.exists({ email: e }))
     return signup(
@@ -317,7 +396,19 @@ app.post("/signup", limit, async (req, res) => {
       res,
       duplicateEmail,
     );
+  if (!req.config.verifyEmail) {
+    try {
+      await User.create({ role, email: e, firstName, lastName, name: firstName + " " + lastName,
+        passwordHash: await hashPassword(password), emailVerified: false });
+    } catch (error) {
+      if (error.code === 11000) return signup(req, res, duplicateEmail);
+      throw error;
+    }
+    req.session.accountCreated = true;
+    return res.redirect(303, "/login");
+  }
   return issueCode(req, res, "signup", {
+    role,
     email: e,
     firstName,
     lastName,
@@ -325,31 +416,37 @@ app.post("/signup", limit, async (req, res) => {
   });
 });
 
+const mailCooldown = 30000;
 async function issueCode(req, res, purpose, details) {
   const signingIn = purpose === "login";
-  const id = token();
+  const deliveryKey = hash(JSON.stringify([req.sessionID, purpose, details.email,
+    details.userId, details.sessionVersion, details.firstName, details.lastName, details.role]));
+  // Release only the delivery lock. The original code keeps its normal lifetime.
+  await Pending.updateOne({ deliveryKey, $or: [{ retryAt: { $lte: new Date() } }, { tries: 0 }] },
+    { $unset: { deliveryKey: 1 } });
+  const candidate = token();
   const code = String(crypto.randomInt(1000000)).padStart(6, "0");
-  await Pending.create({
-    _id: id,
+  const pending = await Pending.findOneAndUpdate({ deliveryKey }, { $setOnInsert: {
+    _id: candidate,
+    retryAt: new Date(Date.now() + mailCooldown),
     purpose,
     ...details,
-    digest: otpHash(id, code),
+    digest: otpHash(candidate, code),
     tries: 5,
-    expires: new Date(Date.now() + 300000),
-  });
+    expires: new Date(Date.now() + req.config.otpMinutes * 60000),
+  } }, { upsert: true, returnDocument: "after" });
+  const id = pending._id;
+  if (id !== candidate && !signingIn && !await checkPassword(req.body.password, pending.passwordHash))
+    return signup(req, res, "Please wait 30 seconds before registering with a different password.");
   try {
-    await send(
-      details.email,
-      signingIn ? "Verify your login" : "Verify your email",
-      "Your " + purpose + " code is " + code +
-        ". It expires in 5 minutes. Ignore this if you did not request it.",
-    );
+    if (id === candidate) await send(details.email, purpose, code, req.config.otpMinutes);
   } catch {
     await Pending.deleteOne({ _id: id });
     const retry = signingIn ? login : signup;
     return retry(req, res, "Email delivery failed. Please try again later.");
   }
-  req.session.pending = { id, purpose };
+  req.session.pending = { id, purpose, userId: details.userId,
+    submittedEmail: signingIn ? req.body.email.trim() : undefined };
   res.redirect(303, "/verify");
 }
 function verify(req, res, msg = "") {
@@ -365,16 +462,23 @@ function verify(req, res, msg = "") {
     req,
     res,
     signingIn ? "Login" : "Sign up",
-    `<dialog aria-labelledby="heading"><h2 id="heading">${signingIn ? "Verify your login" : "Verify your email"}</h2><p>Enter the six-digit code ${preview ? "from the server terminal" : "sent to your email"}. It expires in 5 minutes.</p><p role="alert">${esc(msg)}</p>${form(req, "/verify", '<div class="digits">' + boxes + "</div>", "Verify code")}<a href="${start}">Start over</a></dialog><a href="${start}">Back to ${signingIn ? "login" : "signup"}</a>`,
+    `<dialog aria-labelledby="heading"><h2 id="heading">${signingIn ? "Verify your login" : "Verify your email"}</h2><p>Enter the six-digit code ${preview ? "from the server terminal" : "sent to your email"}. It expires in ${req.config.otpMinutes} minutes.</p><p role="alert">${esc(msg)}</p>${form(req, "/verify", '<div class="digits">' + boxes + "</div>", "Verify code")}<a href="${start}">Start over</a></dialog><a href="${start}">Back to ${signingIn ? "login" : "signup"}</a>`,
   );
 }
 app.get("/verify", (req, res) => verify(req, res));
 app.post("/verify", limit, async (req, res) => {
-  const { id, purpose } = req.session.pending || {};
+  const { id, purpose, submittedEmail } = req.session.pending || {};
   if (!id) return res.redirect("/login");
+  const failedCode = async detail => {
+    if (purpose !== "login") return;
+    const account = await User.findOne({ _id: req.session.pending.userId, role: { $ne: "deleted" } }).select("role");
+    await recordAuth(account, "failed", detail, submittedEmail);
+  };
   const digits = Array.from({ length: 6 }, (_, i) => req.body["digit" + i]);
-  if (!digits.every((d) => typeof d === "string" && /^[0-9]$/.test(d)))
+  if (!digits.every((d) => typeof d === "string" && /^[0-9]$/.test(d))) {
+    await failedCode("Incomplete verification code");
     return verify(req, res, "Enter all six digits.");
+  }
   const active = { _id: id, purpose, expires: { $gt: new Date() }, tries: { $gt: 0 } };
   const data = await Pending.findOneAndDelete({
     ...active,
@@ -386,6 +490,7 @@ app.post("/verify", limit, async (req, res) => {
       { $inc: { tries: -1 } },
       { new: true },
     );
+    await failedCode(attempt ? "Incorrect verification code" : "Verification expired or no longer valid");
     if (attempt?.tries)
       return verify(
         req,
@@ -403,20 +508,26 @@ app.post("/verify", limit, async (req, res) => {
   }
   delete req.session.pending;
   if (purpose === "login") {
-    const user = await User.findById(data.userId);
-    if (!user || user.sessionVersion !== data.sessionVersion)
+    const user = await User.findOne({ _id: data.userId, role: { $ne: "deleted" } });
+    if (!user || user.suspended || user.sessionVersion !== data.sessionVersion) {
+      await recordAuth(user, "failed", "Sign-in session invalidated", submittedEmail);
       return login(req, res, "Please log in again.");
+    }
     return finishLogin(req, res, user);
   }
+  if (!canRegister(req.config, data.role)) return res.sendStatus(403);
   const { firstName, lastName, email, passwordHash } = data;
   try {
-    await User.create({
+    const registered = await User.create({
       firstName,
       lastName,
       name: firstName + " " + lastName,
       email,
       passwordHash,
+      role: data.role === "client" ? "client" : "freelancer",
+      permissions: [],
     });
+    await recordAuth(registered, "signup", "Email verified");
   } catch (err) {
     if (err.code !== 11000) throw err;
     return login(
@@ -432,13 +543,32 @@ let dummyHash;
 app.post("/login", limit, async (req, res) => {
   const e = email(req.body.email),
     p = req.body.password;
+  await expireAccess(User.collection);
   const u = validEmail(e) ? await User.findOne({ email: e }) : null;
   const ok = await checkPassword(
     validLoginPassword(p) ? p : "",
     u?.passwordHash || dummyHash,
   );
-  if (!u || !ok || !validLoginPassword(p))
+  if (!u || u.suspended || u.lockedUntil > new Date() || !ok || !validLoginPassword(p)) {
+    if (u && !u.suspended && !(u.lockedUntil > new Date())) {
+      const period = req.config.lockMinutes * 60000;
+      const cutoff = new Date(Date.now() - period);
+      const fresh = { $gt: [{ $ifNull: ["$failureSince", new Date(0)] }, cutoff] };
+      const updated = await User.collection.findOneAndUpdate({ _id: u._id, sessionVersion: u.sessionVersion,
+        $or: [{ lockedUntil: null }, { lockedUntil: { $lte: new Date() } }] }, [
+        { $set: { failureSince: { $cond: [fresh, "$failureSince", "$$NOW"] },
+          passwordFailures: { $cond: [fresh, { $add: ["$passwordFailures", 1] }, 1] } } },
+        { $set: { lockedUntil: { $cond: [{ $gte: ["$passwordFailures", req.config.loginAttempts] },
+          { $add: ["$$NOW", period] }, "$$REMOVE"] } } },
+      ], { returnDocument: "after" });
+      if (updated?.lockedUntil) req.notify(u.id, "securityAlerts", "Sign-in temporarily locked after repeated failed password attempts.");
+    }
+    await recordAuth(u, "failed", "Invalid credentials", validEmail(e) ? req.body.email.trim() : undefined);
     return login(req, res, invalidCredentials);
+  }
+  if (req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress.");
+  if (!req.config.loginOtp && u.emailVerified && ["client", "freelancer"].includes(u.role))
+    return finishLogin(req, res, u, false);
   return issueCode(req, res, "login", {
     email: u.email,
     userId: u._id,
@@ -446,23 +576,41 @@ app.post("/login", limit, async (req, res) => {
   });
 });
 
-function finishLogin(req, res, u) {
-  req.session.regenerate((err) => {
-    if (err) return res.sendStatus(500);
-    req.session.userId = String(u._id);
-    req.session.version = u.sessionVersion;
-    req.session.save((err) =>
-      err ? res.sendStatus(500) : res.redirect("/dashboard"),
-    );
+async function finishLogin(req, res, u, verified = true) {
+  if (req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress.");
+  if (u.lockedUntil > new Date()) return login(req, res, invalidCredentials);
+  if (req.config.singleSession) {
+    const current = await User.findOneAndUpdate({ _id: u._id, sessionVersion: u.sessionVersion },
+      { $inc: { sessionVersion: 1 } }, { returnDocument: "after" });
+    if (!current) return res.redirect("/login");
+    u = current;
+  }
+  if (req.session.userId) await sessions.beforeLogin(req.sessionID);
+  await sessionAction(req, "regenerate");
+  req.session.userId = String(u._id);
+  req.session.version = u.sessionVersion;
+  req.session.csrf = token();
+  await sessionAction(req, "save");
+  await sessions.start(req.sessionID, u, req.idleMs);
+  await recordAuth(u, "login", verified ? "Password and email code verified" : "Password verified");
+  await User.updateOne({ _id: u._id, sessionVersion: u.sessionVersion },
+    { $set: { lastLoginAt: new Date(), emailVerified: true },
+      $unset: { passwordFailures: 1, failureSince: 1, lockedUntil: 1 } }, { timestamps: false });
+  res.redirect("/dashboard");
+}
+function sessionAction(req, method) {
+  return new Promise((resolve, reject) => {
+    req.session[method](err => err ? reject(err) : resolve());
   });
 }
 app.post("/forgot-password", limit, async (req, res) => {
   const e = email(req.body.email);
   const u = validEmail(e) ? await User.findOne({ email: e }) : null;
-  if (u) {
+  if (u && !u.suspended) {
     const t = token();
-    await User.updateOne(
-      { _id: u._id },
+    const claimed = await User.updateOne(
+      { _id: u._id, sessionVersion: u.sessionVersion, suspended: { $ne: true },
+        $or: [{ resetExpires: null }, { resetExpires: { $lte: new Date(Date.now() + 900000 - mailCooldown) } }] },
       {
         $set: {
           resetHash: hash(t),
@@ -470,13 +618,11 @@ app.post("/forgot-password", limit, async (req, res) => {
         },
       },
     );
-    const link = new URL("/reset-password", BASE_URL);
-    link.searchParams.set("token", t);
-    send(
-      e,
-      "Password reset",
-      "Reset your password within 15 minutes: " + link,
-    ).catch(() => console.error("Reset email delivery failed"));
+    if (claimed.modifiedCount) {
+      const link = new URL("/reset-password", BASE_URL);
+      link.searchParams.set("token", t);
+      send(e, "reset", link.href).catch(() => console.error("Reset email delivery failed"));
+    }
   }
   forgot(req, res, "If the account exists, a reset link will be sent.");
 });
@@ -499,7 +645,7 @@ app.get("/reset-password", async (req, res) => {
   if (
     !validToken(t) ||
     !(await User.exists({
-      resetHash: hash(t),
+      suspended: { $ne: true }, resetHash: hash(t),
       resetExpires: { $gt: new Date() },
     }))
   )
@@ -509,49 +655,458 @@ app.get("/reset-password", async (req, res) => {
 app.post("/reset-password", limit, async (req, res) => {
   const { token: t, password: p, confirm } = req.body;
   if (!validToken(t)) return res.sendStatus(400);
-  if (!validPassword(p) || p !== confirm)
+  if (!validPassword(p) || p.length < req.config.passwordMin || p !== confirm)
     return resetPage(
       req,
       res,
       t,
-      "Use 8–50 characters with a letter, digit and symbol (! @ ^ ~). Both passwords must match.",
+      "Use 8–50 characters with a letter, digit and symbol (. ! @ ^ ~). Both passwords must match.",
     );
   const u = await User.findOneAndUpdate(
-    { resetHash: hash(t), resetExpires: { $gt: new Date() } },
+    { suspended: { $ne: true }, resetHash: hash(t), resetExpires: { $gt: new Date() } },
     {
       $set: { passwordHash: await hashPassword(p) },
-      $unset: { resetHash: 1, resetExpires: 1 },
+      $unset: { resetHash: 1, resetExpires: 1, lockedUntil: 1, failureSince: 1, passwordFailures: 1 },
       $inc: { sessionVersion: 1 },
     },
   );
   if (!u) return res.status(400).send("Invalid or expired link.");
+  await recordAuth(u, "password", "Password reset completed");
   req.session.destroy(() => {
     res.clearCookie("auth.sid");
     res.redirect("/login");
   });
 });
-const renderDashboard = require("./dashboard");
-app.get("/dashboard", async (req, res) => {
-  const u = req.session.userId ? await User.findById(req.session.userId) : null;
-  if (!u || u.sessionVersion !== req.session.version)
+const { navigation, moderatorPages, accountStats, userWorkspace } = require("./dashboard-pages");
+const { renderDashboard } = require("./dashboard");
+const marketplace = require("./marketplace");
+const privacy = require("./market-privacy");
+const credentials = require("./credentials");
+credentials.install(app, authenticated, rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => req.user.id }));
+async function authenticated(req, res, next) {
+  if (req.session.userId) await expireAccess(User.collection);
+  const u = req.session.userId ? await User.findById(req.session.userId)
+    .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback practiceReviews jobSkills matchCache city bookable privacy" +
+      (req.method === "GET" ? " +profilePhoto" : "")) : null;
+  if (u && req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress. Please try again later.");
+  if (u?.role === "moderator" && !req.config.delegation) u.permissions = u.permissions.filter(k => k !== "assignAdmins");
+  if (!u || u.suspended || u.role === "deleted" || u.sessionVersion !== req.session.version || (u.accessUntil && u.accessUntil <= new Date()))
     return res.redirect("/login");
-  res.send(renderDashboard(esc(u.name), esc(u.email), req.session.csrf));
-});
-app.post("/logout", (req, res) =>
-  req.session.destroy((err) => {
-    if (err) return res.sendStatus(500);
+  if (req.method === "GET" && req.params.section === "admins" && u.role === "systemadmin")
+    return res.redirect("/dashboard/access" + req.originalUrl.slice(req.path.length));
+  req.baseRole = u.role;
+  if (["client", "freelancer"].includes(u.role) && ["client", "freelancer"].includes(req.session.workspaceRole))
+    u.role = req.session.workspaceRole;
+  req.pages = navigation(u);
+  if (req.params.section === "member" && privacy.roles.includes(u.role))
+    req.pages.push(["member", [privacy.labels[privacy.other(u.role)] + " profile", "profile"]]);
+  if (req.method === "GET" && req.params.section === "activity" && u.role === "systemadmin") {
+    const page = typeof req.query.page === "string" && /^[1-9]\d{0,5}$/.test(req.query.page) ? req.query.page : 1;
+    return res.redirect("/dashboard/access?history=" + page + "#activity");
+  }
+  if (req.method === "GET" && !req.pages.some(([key]) => key === (req.params.section || "overview")))
+    return res.sendStatus(403);
+  req.pageId = req.method === "GET" && /^\/dashboard(?:\/[^/]+)?\/?$/.test(req.path) ? token() : undefined;
+  if (!await sessions.check(req, req.pageId)) {
+    await sessions.expire({ _id: req.sessionID });
+    await sessionAction(req, "destroy");
     res.clearCookie("auth.sid");
-    res.redirect("/login");
-  }),
-);
+    return res.redirect("/login");
+  }
+  req.user = u;
+  next();
+}
+app.post("/session/:mode", async (req, res) => {
+  const { mode } = req.params;
+  const { page } = req.body;
+  if (!["activity", "status", "close"].includes(mode) || !validToken(page)) return res.sendStatus(400);
+  if (mode !== "close" && !await User.exists({
+    _id: req.session.userId, sessionVersion: req.session.version, suspended: { $ne: true },
+    $or: [{ accessUntil: null }, { accessUntil: { $gt: new Date() } }],
+  })) return res.sendStatus(401);
+  const state = await sessions.check(req, page, mode);
+  if (mode === "close") {
+    req.session = null; // Never touch or recreate the session on a late beacon.
+    return res.sendStatus(204);
+  }
+  if (!state) {
+    await sessions.expire({ _id: req.sessionID });
+    req.session = null; // A closed page must not disturb other open tabs.
+    return res.sendStatus(401);
+  }
+  return res.json({ remaining: Math.max(0, state.endAt.getTime() - Date.now()) });
+});
+
+app.post("/dashboard/privacy", authenticated, privacy.save);
+app.post("/dashboard/jobs", authenticated, rateLimit({
+  windowMs: 60000, limit: 30, keyGenerator: req => req.user.id,
+}), marketplace.submit);
+app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) => {
+  const u = req.user;
+  const requested = req.params.section || "overview";
+  const { section, pages } = u.role === "moderator" ? moderatorPages(req.pages, requested)
+    : { section: requested, pages: req.pages };
+  const viewingLogs = ["my-log", "auth-logs"].includes(section);
+  const alerts = u.role === "moderator" && u.permissions.includes("alerts") &&
+    ["alerts", "activity", "auth-logs"].includes(section)
+    ? await moderation.signInAlerts(AuthEvent, esc) : "";
+  if (viewingLogs) await sessions.expire(section === "my-log" ? { loginAccount: u._id } : {});
+  const events = viewingLogs ? await authEvents(u, section, requested === "activity" ? {} : req.query) : null;
+  const overview = section === "overview";
+  const market = await marketplace.load(u, section, req.query, req.config);
+  if (section === "member" && !market?.member)
+    return res.status(404).send("This profile is unavailable in your current workspace.");
+  const owner = u.role === "systemadmin";
+  const insights = owner ? await require("./admin-insights").load(section, User, userWorkspace(), req.query) : null;
+  const stats = (overview || section === "insights") && (owner || (u.role === "moderator" && u.permissions?.includes("monitor")))
+    ? await accountStats(User, owner, req.query.days === "30" ? 30 : 7) : null;
+  const admins = owner && overview
+    ? await User.find({ role: { $in: Object.keys(features) } }).select("email role permissions sessionVersion accessUntil").sort({ email: 1 })
+    : [];
+  const canAudit = u.role === "systemadmin" || (u.role === "moderator" && u.permissions?.includes("activity"));
+  const showHistory = owner ? section === "access" : ["activity", "auth-logs"].includes(section);
+  const requestedPage = requested === "activity" ? req.query.page : req.query.history;
+  const historyPage = showHistory && typeof requestedPage === "string" &&
+    /^[1-9]\d{0,5}$/.test(requestedPage) ? Number(requestedPage) : 1;
+  const history = canAudit && (overview || showHistory) ? await User.aggregate([
+    { $project: { accessHistory: 1 } },
+    { $unwind: { path: "$accessHistory", includeArrayIndex: "entry" } },
+    { $sort: { "accessHistory.at": -1, _id: -1, entry: -1 } },
+    { $skip: (historyPage - 1) * 30 },
+    { $limit: overview ? 30 : 31 },
+  ]) : [];
+  let monitoring;
+  const adminView = owner && section === "access";
+  if (section === "users" || adminView) {
+    const rawQuery = req.query.q ?? "";
+    if (typeof rawQuery !== "string" || rawQuery.length > 100 || !searchPattern.test(rawQuery))
+      return res.status(400).send("Use a name, email or account ID without special operators.");
+    const query = rawQuery.trim();
+    const size = 20;
+    const filter = adminView ? { role: "moderator" } : { $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }] };
+    if (query) {
+      const literal = new RegExp(query.replace(/[^a-zA-Z0-9 ]/g, char => "\\" + char), "i");
+      const matches = [{ name: literal }, { email: literal }];
+      if (adminView && /^[a-f0-9]{24}$/i.test(query)) matches.push({ _id: query });
+      filter.$and = [{ $or: matches }];
+    }
+    const total = await User.countDocuments(filter);
+    const pages = Math.max(1, Math.ceil(total / size));
+    const page = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
+    const canManage = !adminView && (u.permissions.includes("suspendUsers") || u.permissions.includes("deleteUsers"));
+    const fields = adminView ? "name email createdAt lastLoginAt permissions accessUntil role sessionVersion _id" :
+      "name email role suspended " + (u.permissions.includes("monitor") ? "createdAt lastLoginAt " : "") +
+      (canManage ? "_id sessionVersion" : "-_id");
+    const rows = await User.find(filter).select(fields)
+      .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean();
+    monitoring = { rows, total, query, page, pages };
+  }
+  const notice = req.session.notice;
+  delete req.session.notice;
+  const settings = req.settings;
+  const settingsView = section === "settings" ? await operations.view(req, esc, preview) : null;
+  const notifications = req.config.inApp ? await operations.Notice.find({ account: u.id }).sort({ at: -1 }).limit(12).lean() : [];
+  const grantsPaused = settings?.allowedGrants?.length === 0;
+  const available = grantable(u, settings?.allowedGrants);
+  const credentialPanel = await credentials.panel(req, section, esc);
+  res.send(renderDashboard({ pageId: req.pageId, idleMs: req.idleMs, notifications, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, events, alerts, insights, market, savedOnly: req.query.saved === "1" }));
+});
+app.post("/dashboard/cases", authenticated, async (req, res) => {
+  const { key, decision } = req.body;
+  if (req.user.role !== "moderator" || !req.user.permissions.includes(key)) return res.sendStatus(403);
+  if (!moderation.validDecision(key, decision)) return res.sendStatus(400);
+  const at = new Date();
+  const result = await User.updateOne({
+    _id: req.user._id, role: "moderator", permissions: key, sessionVersion: req.session.version,
+    suspended: { $ne: true }, $or: [{ accessUntil: null }, { accessUntil: { $gt: at } }],
+  }, { $push: { practiceReviews: { $each: [{ key, decision, at }], $slice: -50 } } });
+  if (!result.matchedCount) return res.sendStatus(403);
+  req.session.notice = "Sample review saved.";
+  res.redirect(303, "/dashboard/cases");
+});
+app.post("/dashboard/gigs", authenticated, async (req, res) => {
+  const workspace = userWorkspace();
+  if (req.user.role !== "freelancer" || !workspace) return res.sendStatus(403);
+  const { gig, action, saved } = req.body;
+  if (!workspace.gigIds.includes(gig) || !["save", "remove", "yes", "no", "clear"].includes(action))
+    return res.sendStatus(400);
+  const update = action === "save" ? { $addToSet: { savedGigs: gig } }
+    : action === "remove" ? { $pull: { savedGigs: gig } }
+    : action === "clear" ? { $unset: { ["gigFeedback." + gig]: 1 } }
+    : { $set: { ["gigFeedback." + gig]: action } };
+  const result = await User.updateOne({
+    _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole, suspended: { $ne: true },
+  }, update, { runValidators: true });
+  if (!result.matchedCount) return res.sendStatus(403);
+  res.redirect(303, "/dashboard/gigs" + (saved === "1" ? "?saved=1" : ""));
+});
+app.post("/dashboard/settings", authenticated, async (req, res) => {
+  if (req.user.role !== "systemadmin") return res.sendStatus(403);
+  const workspace = typeof req.body.workspace === "string" ? req.body.workspace.trim() : "";
+  if (workspace.length > 24 || !workspacePattern.test(workspace))
+    return res.status(400).send("Use a workspace name with letters or numbers and simple punctuation.");
+  if (!await policy.save(Settings, req, { workspace })) return res.sendStatus(409);
+  req.session.notice = "Workspace name saved.";
+  res.redirect(303, "/dashboard/settings");
+});
+const confirmationLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  keyGenerator: req => req.user.id,
+  skipSuccessfulRequests: true,
+  requestWasSuccessful: (_req, res) => !res.locals.passwordFailed,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: "Too many password attempts. Try again in 15 minutes.",
+});
+async function confirmActor(req, res) {
+  const password = req.body.currentPassword;
+  const actor = await User.findOne({
+    _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole,
+  }).select("passwordHash");
+  if (!actor) { res.sendStatus(403); return false; }
+  if (!validLoginPassword(password) || !(await checkPassword(password, actor.passwordHash))) {
+    res.locals.passwordFailed = true;
+    res.status(401).send("Enter your current password to confirm this change.");
+    return false;
+  }
+  // A reset or role change during password verification invalidates the request.
+  if (!await User.exists({ _id: actor._id, sessionVersion: req.session.version, role: req.baseRole }) ||
+      (req.user.accessUntil && req.user.accessUntil <= new Date())) {
+    res.sendStatus(403);
+    return false;
+  }
+  return true;
+}
+
+app.post("/dashboard/profile", authenticated, async (req, res) => {
+  const finish = (message, saved = false) => {
+    const inline = req.get("Accept") === "application/json";
+    if (inline && !saved) return res.status(422).json({ message });
+    req.session.notice = message;
+    if (inline) return res.sendStatus(204);
+    return res.redirect(303, "/dashboard/account");
+  };
+  const { username, contactPhone } = req.body;
+  if (typeof username !== "string" || typeof contactPhone !== "string") return res.sendStatus(400);
+  if (username && !usernamePattern.test(username)) return finish("Use 3–30 letters or digits for your username.");
+  if (contactPhone && !phonePattern.test(contactPhone)) return finish("Enter exactly 11 digits for your contact number.");
+  const fields = { username, contactPhone };
+  const unset = {};
+  if (username) fields.usernameKey = username.toLowerCase();
+  else unset.usernameKey = 1;
+  const { photo, removePhoto } = req.body;
+  if (removePhoto === "on") unset.profilePhoto = 1;
+  else if (photo) {
+    if (typeof photo !== "string" || photo.length > 150000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(photo) ||
+        !Buffer.from(photo.slice(23), "base64").subarray(-2).equals(Buffer.from([255,217])))
+      return finish("Choose a valid profile photo and try again.");
+    fields.profilePhoto = photo;
+  }
+  try {
+    const result = await User.updateOne({ _id: req.user._id, sessionVersion: req.session.version,
+      role: req.baseRole, suspended: { $ne: true } }, { $set: fields, $unset: unset });
+    if (!result.matchedCount) return res.sendStatus(409);
+  } catch (err) {
+    if (err.code === 11000) return finish("That username is taken. Choose another username.");
+    throw err;
+  }
+  return finish("Account profile updated.", true);
+});
+app.post("/dashboard/switch", authenticated, (req, res) => {
+  const roles = ["freelancer", "client"];
+  if (!roles.includes(req.baseRole) || !roles.includes(req.body.role)) return res.sendStatus(403);
+  req.session.workspaceRole = req.body.role;
+  res.redirect(303, "/dashboard");
+});
+app.post("/dashboard/password", authenticated, confirmationLimit, async (req, res) => {
+  if (!await confirmActor(req, res)) return;
+  const { password, confirm, currentPassword } = req.body;
+  if (!validPassword(password) || password.length < req.config.passwordMin || password !== confirm || password === currentPassword) {
+    req.session.notice = "Choose a different password that meets the requirements and enter it twice.";
+    return res.redirect(303, "/dashboard/preferences#password");
+  }
+  const changed = await User.findOneAndUpdate({
+    _id: req.user._id, role: req.baseRole, sessionVersion: req.session.version, suspended: { $ne: true },
+  }, {
+    $set: { passwordHash: await hashPassword(password) },
+    $unset: { resetHash: 1, resetExpires: 1, lockedUntil: 1, failureSince: 1, passwordFailures: 1 },
+    $inc: { sessionVersion: 1 },
+  });
+  if (!changed) return res.sendStatus(409);
+  await recordAuth(changed, "password", "Password changed in account settings");
+  await sessionAction(req, "destroy");
+  res.clearCookie("auth.sid");
+  res.redirect(303, "/login");
+});
+operations.install(app, authenticated, confirmationLimit, confirmActor, Settings);
+app.post("/dashboard/settings/grants", authenticated, confirmationLimit, async (req, res) => {
+  if (req.user.role !== "systemadmin") return res.sendStatus(403);
+  const allowedGrants = [req.body.permissions ?? []].flat();
+  if (allowedGrants.some(key => typeof key !== "string" || !Object.hasOwn(features.moderator, key))
+      || new Set(allowedGrants).size !== allowedGrants.length) return res.sendStatus(400);
+  if (!await confirmActor(req, res)) return;
+  if (!await policy.save(Settings, req, { allowedGrants })) return res.sendStatus(409);
+  req.session.notice = "Access grant settings saved. Existing permissions are unchanged.";
+  res.redirect(303, "/dashboard/settings?tab=access");
+});
+
+app.post("/dashboard/users", authenticated, confirmationLimit, async (req, res) => {
+  const { action, id, version } = req.body;
+  const deleting = action === "delete";
+  if (!["delete", "suspend", "reactivate"].includes(action)) return res.sendStatus(400);
+  const required = deleting ? "deleteUsers" : "suspendUsers";
+  if (req.user.role !== "moderator" || !req.user.permissions.includes(required) || req.user.id === id)
+    return res.sendStatus(403);
+  const reason = req.body.reason;
+  if (typeof id !== "string" || !/^[a-f\d]{24}$/.test(id) ||
+      typeof version !== "string" || !/^\d{1,12}$/.test(version) ||
+      !validReason(action, reason)) return res.sendStatus(400);
+  const filter = {
+    _id: new mongoose.Types.ObjectId(id),
+    $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }],
+    sessionVersion: version === "0" ? { $in: [0, null] } : Number(version),
+  };
+  if (deleting) {
+    filter.email = email(req.body.confirmEmail);
+    if (!validEmail(filter.email)) return res.sendStatus(400);
+  } else {
+    filter.suspended = action === "reactivate" ? true : { $ne: true };
+  }
+  if (!await confirmActor(req, res)) return;
+  const subject = await User.findOne(filter).select("role");
+  if (!subject) return res.sendStatus(409);
+  filter.role = subject.role;
+  const event = { at: new Date(), actor: req.user.id, action, role: subject.role, reason, permissions: [] };
+  // Keep the existing audit trail but remove every profile and login field atomically.
+  // The non-login marker satisfies the unique email index.
+  if (deleting && req.config.reviewDeletion) {
+    await operations.Removal.updateOne({ account: id }, { $set: { requestedBy: req.user.id, reason, version: Number(version), at: new Date() } }, { upsert: true });
+    req.session.notice = "Deletion submitted for System Admin approval.";
+    return res.status(204).end();
+  }
+  const update = deleting ? operations.deletionUpdate(event) : {
+    $set: { suspended: action === "suspend", suspendedUntil: action === "suspend" && req.config.suspensionDays ? new Date(Date.now() + req.config.suspensionDays * policy.day) : null, updatedAt: event.at },
+    $unset: { resetHash: 1, resetExpires: 1 },
+    $inc: { sessionVersion: 1 },
+    $push: { accessHistory: { $each: [event], $slice: -50 } },
+  };
+  const result = await User.collection.updateOne(filter, update);
+  if (!result.modifiedCount) return res.sendStatus(409);
+  if (deleting) await credentials.Credential.deleteMany({ owner: id });
+  req.session.notice = { delete: "Account deleted.", suspend: "Account suspended.",
+    reactivate: "Account reactivated." }[action];
+  return res.status(204).end();
+});
+
+app.post("/dashboard/access", authenticated, confirmationLimit, async (req, res) => {
+  const { action, id, version, role, permissions: submitted } = req.body;
+  const settings = await Settings.findById("dashboard").lean();
+  const available = grantable(req.user, settings?.allowedGrants);
+  if (!available || (req.user.role !== "systemadmin" && action !== "grant"))
+    return res.sendStatus(403);
+  if (typeof role !== "string" || !Object.hasOwn(features, role)) return res.sendStatus(400);
+  const permissions = [submitted ?? []].flat();
+  if (permissions.some(key => typeof key !== "string" || !Object.hasOwn(features[role], key))
+      || new Set(permissions).size !== permissions.length || "proposal" in req.body)
+    return res.sendStatus(400);
+
+  if (action === "grant" && (settings?.allowedGrants?.length === 0 ||
+      permissions.some(key => !available.includes(key)))) return res.sendStatus(403);
+
+  let filter;
+  if (action === "grant") {
+    const target = email(req.body.email);
+    if (!validEmail(target)) return res.sendStatus(400);
+    if (req.config.maxModerators && await User.countDocuments({ role: "moderator" }) >= req.config.maxModerators) return res.status(409).send("Moderator limit reached.");
+    filter = { email: target, emailVerified: { $ne: false }, suspended: { $ne: true }, $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }] };
+  } else if (["update", "revoke"].includes(action) && typeof id === "string"
+      && /^[a-f\d]{24}$/.test(id) && typeof version === "string" && /^\d{1,12}$/.test(version)) {
+    filter = { _id: id, role, sessionVersion: Number(version) };
+  } else return res.sendStatus(400);
+
+  const reason = req.body.reason;
+  if (!validReason(action, reason))
+    return res.status(400).send("Select a reason for this action.");
+  let until = action === "revoke" ? null : deadline(req.body.until, req.user.accessUntil);
+  if (action === "grant" && until === null && req.config.grantDays) until = new Date(Date.now() + req.config.grantDays * policy.day);
+  if (until === undefined) return res.status(400).send("Invalid access deadline.");
+
+  if (!await confirmActor(req, res)) return;
+  const now = new Date();
+  if ((req.user.accessUntil && req.user.accessUntil <= now) || (until && until <= now))
+    return res.sendStatus(403);
+  const target = await User.findOne(filter).select("role originalRole permissions accessUntil sessionVersion");
+  if (action !== "revoke") {
+    // Recheck the shared policy after password verification, including stale forms.
+    const current = await Settings.findById("dashboard").lean();
+    const enabled = grantable(req.user, current?.allowedGrants);
+    if (action === "grant" && current?.allowedGrants?.length === 0)
+      return res.sendStatus(403);
+    const restricted = permissions.filter(key => !enabled.includes(key));
+    if (restricted.length && (action !== "update" || restricted.some(key => !target?.permissions.includes(key))
+        || (target?.accessUntil && (!until || until > target.accessUntil)))) return res.sendStatus(403);
+  }
+  const access = action === "revoke" ? { role: target?.originalRole === "client" ? "client" : "freelancer", permissions: [] } : { role, permissions };
+  if (action === "grant") access.originalRole = target?.role;
+  if (until) access.accessUntil = until;
+  const event = { at: now, actor: req.user.id, action, role, reason, until,
+    before: target?.permissions || [], previousUntil: target?.accessUntil || null,
+    permissions: access.permissions };
+  // Require the same account version used for the before/after history.
+  const result = target && await User.updateOne({
+    ...filter, _id: target._id,
+    sessionVersion: target.sessionVersion === 0 ? { $in: [null, 0] } : target.sessionVersion,
+  }, {
+    $set: access,
+    $push: { accessHistory: { $each: [event], $slice: -50 } },
+    $inc: { sessionVersion: 1 },
+    $unset: { proposal: 1, resetHash: 1, resetExpires: 1, ...(action === "revoke" && { originalRole: 1 }), ...(!until && { accessUntil: 1 }) },
+  }, { runValidators: true });
+  const messages = {
+    grant: "Role granted. The account must sign in again.",
+    update: "Permissions saved. The account must sign in again.",
+    revoke: "Access revoked. Original account role restored.",
+  };
+  req.session.notice = result?.modifiedCount ? messages[action]
+    : "No changes saved. Check the account or refresh its permissions.";
+  if (req.get("Accept") === "application/json") return res.status(204).end();
+  res.redirect(303, "/dashboard/access");
+});
+app.post("/logout", async (req, res) => {
+  const { userId, version } = req.session;
+  await sessionAction(req, "destroy");
+  res.clearCookie("auth.sid");
+  if (userId) {
+    const account = await User.findById(userId).select("role sessionVersion");
+    if (account && account.sessionVersion === version)
+      await recordAuth(account, "logout", "Signed out");
+  }
+  res.redirect("/login");
+});
 app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
   console.error("Request failed:", err.name);
   res.status(500).send("Something went wrong.");
 });
 (async () => {
   await mongoose.connect(MONGODB_URI);
   await User.init();
+  await AuthEvent.init();
+  await sessionCollection.createIndex({ endAt: 1 }, { sparse: true });
+  setInterval(() => {
+    sessions.expire().catch(err => console.error("Session cleanup failed", err.name));
+  }, 5000).unref();
+  await require("./migrate-roles")(User.collection);
+  await require("./migrate-auditors")(User.collection);
+  await expireAccess(User.collection);
+  setInterval(() => {
+    expireAccess(User.collection).catch(err => console.error("Access expiry failed", err.name));
+  }, 60000).unref();
   await Pending.init();
+  const maintenance = () => operations.cleanup(Settings, preview ? null : transport).catch(err => console.error("Retention update failed", err.name));
+  setInterval(maintenance, 60000).unref();
+  await maintenance();
   dummyHash = await bcrypt.hash(token(), 12);
   app.listen(Number(process.env.PORT || 3000), "127.0.0.1", () =>
     console.log("Server ready"),

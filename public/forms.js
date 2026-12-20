@@ -1,6 +1,6 @@
 // Reject the entire edit so a pasted password is never silently rewritten.
 for (const input of document.querySelectorAll('input[type="password"]')) {
-  const blocked = /[^\p{L}0-9!@^~]/u;
+  const blocked = /[^\p{L}0-9!@^~.]/u;
   let previous = "";
   input.addEventListener("beforeinput", (event) => {
     if (event.data && blocked.test(event.data)) event.preventDefault();
@@ -19,8 +19,37 @@ for (const input of document.querySelectorAll('input[type="password"]')) {
   });
 }
 
-const dialog = document.querySelector("dialog");
+const dialog = document.querySelector("dialog:not(#account-picker)");
 if (dialog) dialog.showModal();
+const picker = document.getElementById("account-picker");
+if (picker && picker.showModal) {
+  picker.removeAttribute("open");
+  const change = document.getElementById("change-account");
+  const signup = picker.closest("form");
+  const role = picker.querySelector("input[name=role]");
+  const choices = picker.querySelectorAll(".account-choice");
+  role.disabled = false;
+  change.hidden = false;
+  function updateChoice() {
+    signup.classList.toggle("choosing-account", !role.value);
+    for (const button of choices) {
+      const selected = button.value === role.value;
+      button.setAttribute("aria-pressed", String(selected));
+      if (selected) change.textContent = button.querySelector("strong").textContent + " \u00b7 Change account type";
+    }
+  }
+  change.addEventListener("click", () => picker.showModal());
+  for (const button of choices) {
+    button.addEventListener("click", () => {
+      role.value = button.value;
+      updateChoice();
+      picker.close();
+      signup.elements.firstName.focus();
+    });
+  }
+  updateChoice();
+  if (!role.value) picker.showModal();
+}
 for (const field of document.querySelectorAll("input")) {
   const invalid = {
     firstName: /[^\p{L}\p{M} ’'-]/gu,
@@ -108,20 +137,28 @@ function warningFor(input) {
     case "password":
       if (
         input.autocomplete === "new-password" &&
-        (!/^[\p{L}0-9!@^~]{8,50}$/u.test(value) ||
+        (value.length < input.minLength || !/^[\p{L}0-9!@^~.]{8,50}$/u.test(value) ||
           !/\p{L}/u.test(value) ||
           !/[0-9]/.test(value) ||
-          !/[!@^~]/.test(value))
+          !/[!@^~.]/.test(value))
       )
-        return "Use 8–50 characters with a letter, a number and at least one symbol from ! @ ^ ~.";
+        return "Use " + Math.max(8, input.minLength) + "–50 characters with a letter, a number and at least one symbol from . ! @ ^ ~.";
   }
   return "";
 }
 
 for (const form of document.forms) {
+  if (["/login", "/signup", "/forgot-password"].includes(form.getAttribute("action"))) {
+    const submit = form.querySelector("button:not([type]), button[type=submit]");
+    form.addEventListener("submit", event => {
+      if (submit.disabled) return event.preventDefault();
+      submit.disabled = true;
+    });
+    window.addEventListener("pageshow", () => { submit.disabled = false; });
+  }
   const checks = [];
   for (const input of form.querySelectorAll("label input")) {
-    if (input.autocomplete === "current-password") continue;
+    if (input.type === "radio" || input.autocomplete === "current-password") continue;
     const label = input.closest("label");
     let wrapper = label.closest(".password-field");
     if (!wrapper) {
@@ -166,6 +203,6 @@ if (toast) {
   toast.addEventListener("close", () => {
     clearTimeout(timer);
     toast.remove();
-    document.querySelector("form input:not([type=hidden])")?.focus();
+    document.querySelector("form input:not([type=hidden],[type=radio])")?.focus();
   });
 }

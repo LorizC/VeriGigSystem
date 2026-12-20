@@ -6,7 +6,7 @@ function toggleSidebar(open) {
   menu.setAttribute("aria-expanded", String(open));
   document.body.classList.toggle("drawer", mobile.matches && open);
   document.querySelector("#workspace").inert = mobile.matches && open;
-  if (mobile.matches && open) sidebar.querySelector("button").focus();
+  if (mobile.matches && open) sidebar.querySelector("nav a").focus();
 }
 toggleSidebar(!mobile.matches);
 mobile.onchange = () => toggleSidebar(!mobile.matches);
@@ -17,29 +17,320 @@ function closeDrawer() {
 }
 document.querySelector("#shade").onclick = closeDrawer;
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape" && document.body.classList.contains("drawer")) closeDrawer();
+  if (event.key === "Escape" && !confirmation.open && document.body.classList.contains("drawer")) closeDrawer();
 });
-const links = document.querySelectorAll("[data-page]");
-function showPage(page) {
-  const home = page === "Dashboard";
-  document.querySelector("h1").textContent = page;
-  document.querySelector("#home").hidden = !home;
-  document.querySelector("#placeholder").hidden = home;
-  document.querySelector("#placeholder h2").textContent = page;
-  links.forEach(link => {
-    if (link.closest("nav") && link.dataset.page === page) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
+document.querySelectorAll(".proposal select").forEach(select => {
+  select.onchange = () => {
+    select.closest("article").querySelectorAll("[data-view]").forEach(view => {
+      view.hidden = select.value !== "" && view.dataset.view !== select.value;
+    });
+  };
+});
+const deviceTheme = matchMedia("(prefers-color-scheme: dark)");
+const themeOptions = document.querySelectorAll('input[name="dashboard-theme"]');
+function applyTheme(theme) {
+  document.body.classList.toggle("dark", theme === "dark" || (theme === "system" && deviceTheme.matches));
+  for (const option of themeOptions) option.checked = option.value === theme;
+}
+function loadTheme() {
+  const saved = localStorage.getItem("dashboard-theme");
+  applyTheme(saved === "dark" || saved === "system" ? saved : "light");
+}
+loadTheme();
+deviceTheme.addEventListener("change", loadTheme);
+window.addEventListener("storage", event => {
+  if (event.key === "dashboard-theme") loadTheme();
+});
+for (const option of themeOptions) option.addEventListener("change", () => {
+  localStorage.setItem("dashboard-theme", option.value);
+  applyTheme(option.value);
+});
+document.querySelector("#print-report")?.addEventListener("click", () => window.print());
+function closeEntryMenu(menu) {
+  menu.open = false;
+  menu.querySelector("summary").focus({ preventScroll: true });
+}
+
+for (const menu of document.querySelectorAll(".entry-menu")) {
+  menu.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeEntryMenu(menu);
+  });
+  const editor = menu.closest(".access-entry").querySelector(".permission-editor");
+  if (!editor) continue;
+  const form = editor.querySelector("form");
+  menu.querySelector(".open-edit").onclick = () => {
+    closeEntryMenu(menu);
+    form.reset();
+    syncGroups(form);
+    form.elements.until.setCustomValidity("");
+    editor.showModal();
+    editor.scrollTop = 0;
+  };
+  menu.querySelector('[value="revoke"]').onclick = () => closeEntryMenu(menu);
+  editor.querySelector(".cancel-edit").onclick = () => editor.close();
+}
+
+for (const event of ["click", "focusin"]) {
+  document.addEventListener(event, e => {
+    const menu = document.querySelector(".entry-menu[open]");
+    if (menu && !menu.contains(e.target)) menu.open = false;
   });
 }
-links.forEach(link => link.onclick = () => {
-  showPage(link.dataset.page);
-  if (mobile.matches) closeDrawer();
+
+function openAdminEntry() {
+  const entry = document.querySelector(".access-entry:target");
+  if (entry) {
+    entry.scrollIntoView({ block: "center" });
+    entry.querySelector(".open-edit")?.click();
+  }
+}
+window.addEventListener("hashchange", openAdminEntry);
+openAdminEntry();
+
+function syncGroups(form) {
+  for (const group of form.querySelectorAll(".permission-group")) {
+    const boxes = group.querySelectorAll('input[name="permissions"]');
+    const count = [...boxes].filter(box => box.checked).length;
+    group.querySelector(".group-count").textContent = count + " / " + boxes.length;
+    const toggle = group.querySelector(".group-toggle");
+    if (toggle) {
+      toggle.checked = count === boxes.length;
+      toggle.indeterminate = count > 0 && count < boxes.length;
+    }
+    group.querySelector(".category-description").textContent = [...boxes].map(box =>
+      toggle.indeterminate ? (box.checked ? "✓ " : "○ ") + box.dataset.label : box.dataset.label
+    ).join(" · ");
+  }
+}
+
+for (const form of document.querySelectorAll("form.grant")) {
+  if (!form.querySelector(".permission-group")) continue;
+  const preset = form.querySelector(".preset");
+  const boxes = [...form.querySelectorAll('.permission-groups input[name="permissions"]')];
+  for (const button of form.querySelectorAll("[data-permissions]")) {
+    button.addEventListener("click", () => {
+      for (const box of boxes) box.checked = button.dataset.permissions === "all";
+      if (preset) preset.value = "";
+      syncGroups(form);
+    });
+  }
+  if (preset) preset.onchange = () => {
+    if (!preset.value) return;
+    const keys = preset.value.split(",");
+    for (const box of boxes) box.checked = keys.includes(box.value);
+    syncGroups(form);
+  };
+  form.addEventListener("change", event => {
+    const input = event.target;
+    if (input.classList.contains("group-toggle")) {
+      const group = input.closest(".permission-group");
+      for (const box of group.querySelectorAll('input[name="permissions"]')) box.checked = input.checked;
+    } else if (input.name !== "permissions") return;
+    if (preset) preset.value = "";
+    syncGroups(form);
+  });
+  syncGroups(form);
+}
+
+const confirmation = document.querySelector("#confirm-action");
+const accept = document.querySelector("#accept-action");
+const cancel = document.querySelector("#cancel-action");
+const featureList = document.querySelector("#confirm-features");
+const confirmForm = document.querySelector("#confirmation-form");
+const reason = confirmForm.elements.reason;
+const actionReasons = JSON.parse(reason.dataset.options);
+const deleteEmail = confirmForm.elements.confirmEmail;
+deleteEmail.addEventListener("input", () => deleteEmail.setCustomValidity(""));
+const passwordLabel = document.querySelector("#confirm-password");
+const password = confirmForm.elements.currentPassword;
+const confirmError = document.querySelector("#confirm-error");
+let pendingAction = null;
+let approvedForm = null;
+
+for (const form of document.querySelectorAll('form[action="/logout"], form[action="/dashboard/access"], form.user-controls')) {
+  form.addEventListener("submit", event => {
+    if (approvedForm === form) return;
+    event.preventDefault();
+    if (confirmation.open) return;
+    if (form.classList.contains("user-controls")) closeEntryMenu(form.closest(".entry-menu"));
+    const action = form.getAttribute("action") === "/logout" ? "logout" : event.submitter?.value;
+    const email = form.elements.namedItem("email")?.value.trim() || form.dataset.account;
+    const until = form.elements.namedItem("until");
+    if (until && action !== "revoke") {
+      until.setCustomValidity("");
+      if (until.value && new Date(until.value + "+08:00") <= new Date()) {
+        until.setCustomValidity("Choose a future date and time in Manila.");
+        until.oninput = () => until.setCustomValidity("");
+        until.reportValidity();
+        return;
+      }
+    }
+    const choices = {
+      suspend: ["Suspend account?", "Sign " + email + " out and block access until reactivation?", "Suspend account"],
+      reactivate: ["Reactivate account?", "Allow " + email + " to sign in again?", "Reactivate account"],
+      delete: ["Delete account?", "Permanently remove the profile and credentials for " + email + "? This cannot be undone. Audit logs will remain.", "Delete account"],
+      logout: ["Log out?", "You will need to sign in again to continue.", "Log out"],
+      grant: ["Grant Moderator access?", "Promote " + email + " to Moderator with the permissions below?", "Grant access"],
+      update: ["Save permissions?", "Replace the permissions for " + email + " with the list below?", "Save permissions"],
+      revoke: ["Remove Moderator access?", "Return " + email + " to their original role and remove all Moderator permissions?", "Remove access"],
+    };
+    const [title, message, button] = choices[action];
+    confirmation.querySelector("h2").textContent = title;
+    confirmation.querySelector("p").textContent = message;
+    accept.textContent = button;
+    accept.classList.toggle("danger", ["logout", "revoke", "suspend", "delete"].includes(action));
+    featureList.replaceChildren();
+    featureList.hidden = !["grant", "update", "revoke"].includes(action);
+    if (!featureList.hidden) {
+      const boxes = [...form.querySelectorAll('input[name="permissions"]')];
+      const labels = list => list.map(input => input.dataset.label).join(", ") || "None";
+      const lines = [];
+      if (action !== "grant") lines.push("Before: " + labels(boxes.filter(box => box.defaultChecked)));
+      if (action !== "revoke") {
+        lines.push("Enabled: " + labels(boxes.filter(box => box.checked)));
+        lines.push(until.value ? "Ends: " + until.value.replace("T", " ") + " (Manila)" : Number(until.dataset.days) ? until.dataset.days + " days of access" : "Permanent access");
+      }
+      for (const text of lines) {
+        const item = document.createElement("li");
+        item.textContent = text;
+        featureList.append(item);
+      }
+    }
+    password.value = "";
+    deleteEmail.value = "";
+    deleteEmail.setCustomValidity("");
+    deleteEmail.disabled = deleteEmail.closest("label").hidden = action !== "delete";
+    reason.options.length = 1;
+    for (const label of actionReasons[action] || []) reason.add(new Option(label, label));
+    reason.selectedIndex = 0;
+    reason.disabled = reason.closest("label").hidden = action === "logout";
+    password.disabled = passwordLabel.hidden = action === "logout";
+    confirmError.textContent = "";
+    pendingAction = { form, submitter: event.submitter, action };
+    confirmation.showModal();
+    (action === "delete" ? deleteEmail : password.disabled ? cancel : reason).focus();
+  });
+}
+cancel.onclick = () => confirmation.close();
+confirmation.addEventListener("cancel", event => {
+  if (accept.disabled) event.preventDefault();
 });
-showPage("Dashboard");
-const dark = document.querySelector("#dark");
-dark.checked = localStorage.getItem("dashboard-theme") === "dark";
-document.body.classList.toggle("dark", dark.checked);
-dark.onchange = () => {
-  document.body.classList.toggle("dark", dark.checked);
-  localStorage.setItem("dashboard-theme", dark.checked ? "dark" : "light");
-};
+confirmation.addEventListener("close", () => {
+  if (confirmation.open) return;
+  pendingAction = null;
+  password.value = "";
+  reason.value = "";
+  deleteEmail.value = "";
+  deleteEmail.disabled = password.disabled = reason.disabled = true;
+  confirmError.textContent = "";
+});
+confirmForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!pendingAction || !confirmation.open || accept.disabled) return;
+  const { form, submitter, action } = pendingAction;
+  if (action === "logout") {
+    confirmation.close();
+    approvedForm = form;
+    try {
+      form.requestSubmit(submitter || undefined);
+    } finally {
+      approvedForm = null;
+    }
+    return;
+  }
+
+  const body = new URLSearchParams(new FormData(form, submitter));
+  if (action === "delete") {
+    if (deleteEmail.value.trim().toLowerCase() !== form.dataset.account.toLowerCase()) {
+      deleteEmail.setCustomValidity("The email must match the selected account.");
+      deleteEmail.reportValidity();
+      return;
+    }
+    body.set("confirmEmail", deleteEmail.value);
+  }
+  body.set("currentPassword", password.value);
+  body.set("reason", reason.value.trim());
+  password.value = "";
+  confirmError.textContent = "";
+  deleteEmail.disabled = reason.disabled = password.disabled = cancel.disabled = accept.disabled = true;
+  try {
+    const response = await fetch(form.getAttribute("action"), {
+      method: "POST", body, headers: { Accept: "application/json" },
+    });
+    if (response.status === 204 || response.redirected) {
+      if (form.classList.contains("user-controls")) location.reload();
+      else location.assign("/dashboard/access" + location.search);
+      return;
+    }
+    confirmError.textContent = response.status === 409
+      ? "The account changed or is no longer available. Refresh the page."
+      : response.status === 400
+      ? "Check the reason and access deadline before confirming."
+      : response.status === 401
+      ? "Incorrect password. Enter your own current password."
+      : response.status === 429
+        ? "Too many attempts. Try again in 15 minutes."
+        : "Unable to confirm access. Reload the page and try again.";
+  } catch {
+    confirmError.textContent = "Could not verify the result. Reload to check access before trying again.";
+  }
+  deleteEmail.disabled = action !== "delete";
+  reason.disabled = password.disabled = cancel.disabled = accept.disabled = false;
+  password.focus();
+});
+
+// Apply the server-rendered field rules to the proposed edit, including replacements.
+for (const input of document.querySelectorAll('input[name="q"], input[name="currentPassword"]')) {
+  const allowed = new RegExp(input.pattern, "u");
+  function accepts(text) {
+    const next = input.value.slice(0, input.selectionStart) + text +
+      input.value.slice(input.selectionEnd);
+    return next.length <= input.maxLength && allowed.test(next);
+  }
+  input.addEventListener("beforeinput", event => {
+    if (event.data && !event.isComposing && !accepts(event.data)) event.preventDefault();
+  });
+  for (const type of ["paste", "drop"]) {
+    input.addEventListener(type, event => {
+      const text = (event.clipboardData || event.dataTransfer)?.getData("text/plain");
+      if (text && !accepts(text)) event.preventDefault();
+    });
+  }
+  // Some keyboards and autofill changes cannot be cancelled before insertion.
+  function validateEdit() {
+    if (!allowed.test(input.value)) input.value = "";
+  }
+  input.addEventListener("input", event => {
+    if (!event.isComposing) validateEdit();
+  });
+  input.addEventListener("compositionend", validateEdit);
+}
+const upload = document.getElementById("credential-upload");
+upload?.addEventListener("submit", async event => {
+  event.preventDefault();
+  const data = new FormData(upload);
+  const file = data.get("file");
+  const status = upload.querySelector('[role="status"]');
+  const format = { "application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPEG" }[file.type];
+  if (!format || file.size > Number(upload.dataset.limit) * 1048576) {
+    status.textContent = "Check the selected file type and size.";
+    return;
+  }
+  upload.querySelector("button").disabled = true;
+  try {
+    const encoded = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(",")[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+    const response = await fetch(upload.action, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...Object.fromEntries(data), format, file: encoded }) });
+    if (response.status === 201) location.reload();
+    else status.textContent = response.status === 409 ? "Remove an older credential first." : "Upload failed. Check the document or sign in again.";
+  } catch {
+    status.textContent = "Unable to upload this file.";
+  } finally {
+    upload.querySelector("button").disabled = false;
+  }
+});

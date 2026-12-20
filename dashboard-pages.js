@@ -1,0 +1,107 @@
+﻿const pages = {
+  overview: ["Overview", "Dashboard"],
+  insights: ["Platform analytics", "Reports"],
+  matches: ["Recommendations", "search"],
+  escrow: ["Projects & escrow", "wallet"],
+  "credential-review": ["Credential oversight", "shield"],
+  access: ["Moderators", "people", "assignAdmins"],
+  "project-reports": ["Project reports", "shield", "reportedProjects"],
+  disputes: ["Escrow disputes", "wallet"],
+  users: ["User monitoring", "people", "monitor"],
+  metrics: ["Metrics", "Reports", "metrics"],
+  queue: ["Review queue", "list", "queue"],
+  cases: ["VeriGig cases", "list"],
+  alerts: ["Sign-in alerts", "shield", "alerts"],
+  verification: ["Verification", "shield", "verification"],
+  reports: ["Reports", "Projects", "reports"],
+  guidance: ["Review guidance", "book", "guidance"],
+  activity: ["Access activity", "clock", "activity"],
+  settings: ["System settings", "settings"],
+  "auth-logs": ["Authentication logs", "shield", "authLogs"],
+  "my-log": ["My activity", "clock"],
+  account: ["Account Profile", "profile"],
+  preferences: ["Settings", "settings"],
+};
+
+function userWorkspace() {
+  if (require("node:fs").existsSync(__dirname + "/proposals/VeriGig.js"))
+    return require("./proposals/VeriGig").freelancer;
+}
+
+function navigation(user) {
+  const contracts = ["Work & milestones", "Projects"];
+  const bookings = ["Bookings", "clock"];
+  if (user.role === "client") return Object.entries({
+    overview: pages.overview, postings: ["My job postings", "list"], applicants: ["Applicants", "people"],
+    contracts, bookings, "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
+  });
+  const workspace = user.role === "freelancer" && userWorkspace();
+  if (workspace) return Object.entries({
+    overview: pages.overview, board: ["Job board", "search"], applications: ["My applications", "list"],
+    contracts, bookings, ...workspace.pages, "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
+  });
+  return Object.entries(pages).filter(([key]) => {
+    if (key === "overview" || key === "account" || key === "preferences" || key === "my-log") return true;
+    if (user.role === "systemadmin") return ["access", "settings", "auth-logs", "insights"].includes(key) ||
+      (["matches", "escrow", "credential-review"].includes(key) && !!userWorkspace());
+    if (key === "cases") return user.role === "moderator" && require("./moderation").hasCases(user.permissions);
+    if (key === "disputes") return user.role === "moderator" &&
+      ["disputes", "evidence", "resolutions", "authorizeEscrow", "resolutionHistory"].some(k => user.permissions?.includes(k));
+    if (key === "users" && user.role === "moderator" &&
+        ["suspendUsers", "deleteUsers"].some(key => user.permissions?.includes(key))) return true;
+    const permission = pages[key][2];
+    return user.role === "moderator" && permission && user.permissions?.includes(permission);
+  });
+}
+
+const day = 86400000;
+async function accountStats(User, allAccounts, days) {
+  // Calendar days start at midnight in Manila (UTC+8).
+  const today = Math.floor((Date.now() + 8 * 3600000) / day) * day;
+  const start = today - (days - 1) * day;
+  const since = new Date(start - 8 * 3600000);
+  const scope = allAccounts ? { role: { $ne: "deleted" } } : { $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }] };
+  const [result] = await User.aggregate([
+    { $match: scope },
+    { $facet: {
+      total: [{ $count: "count" }],
+      active: [{ $match: { lastLoginAt: { $gte: since } } }, { $count: "count" }],
+      registrations: [
+        { $match: { createdAt: { $gte: since } } },
+        { $group: { _id: { $dateToString: { date: "$createdAt", format: "%Y-%m-%d", timezone: "Asia/Manila" } }, count: { $sum: 1 } } },
+      ],
+    } },
+  ]);
+  const counts = new Map(result.registrations.map(row => [row._id, row.count]));
+  const series = Array.from({ length: days }, (_, index) => {
+    const date = new Date(start + index * day);
+    const label = date.toLocaleDateString("en-PH", { month: "short", day: "numeric", timeZone: "UTC" });
+    return [label, counts.get(date.toISOString().slice(0, 10)) || 0];
+  });
+  return { total: result.total[0]?.count || 0, active: result.active[0]?.count || 0, series };
+}
+
+// Group only routes that have already passed the individual permission checks.
+function moderatorPages(allowed, requested) {
+  const groups = [
+    ["Account management", "people", ["users", "access"]],
+    ["Analytics", "Reports", ["reports", "metrics"]],
+    ["Reviews", "list", ["cases", "queue", "verification", "guidance"]],
+    ["Project reports", "shield", ["project-reports"]],
+    ["Escrow disputes", "wallet", ["disputes"]],
+    ["Security logs", "shield", ["auth-logs", "activity", "alerts"]],
+  ];
+  const permitted = new Map(allowed);
+  let section = requested;
+  const pages = [allowed[0]];
+  for (const [title, icon, routes] of groups) {
+    const keys = routes.filter(key => permitted.has(key));
+    if (!keys.length) continue;
+    if (keys.includes(requested)) section = keys[0];
+    pages.push([keys[0], keys.length === 1 ? permitted.get(keys[0]) : [title, icon]]);
+  }
+  pages.push(...allowed.filter(([key]) => key === "my-log" || key === "account" || key === "preferences"));
+  return { pages, section };
+}
+
+module.exports = { navigation, moderatorPages, accountStats, userWorkspace };

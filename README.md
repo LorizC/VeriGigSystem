@@ -67,7 +67,7 @@ Restart the app and try signing up with an inbox you can check. Production disab
 | --- | --- |
 | First and last names | 2–50 characters each. Letters, combining marks, spaces, apostrophes, and hyphens are allowed. The form capitalizes the initial letter. |
 | Email | An address matching the app's restricted ASCII format |
-| New password | 8–50 characters by HTML input length rules. Include at least one letter, one digit (`0–9`), and one of `!`, `@`, `^`, or `~`. Spaces and other symbols are blocked. |
+| New password | 8–50 characters by HTML input length rules. Include at least one letter, one digit (`0–9`), and one of `.`, `!`, `@`, `^`, or `~`. Spaces and other symbols are blocked. |
 | Repeat password | Must match the new password exactly |
 
 Login also filters unsupported characters. If an older password contains blocked characters or exceeds 50 characters, use **Forgot password**.
@@ -136,3 +136,139 @@ These ideas are unimplemented.
 
 - **Login anomaly detection** — Collect minimal login outcomes and timing data. Evaluate a model on later events and measure false alarms before requiring an additional check for unusual activity.
 - **Verifiable audit history** — If independent parties need to verify events, store them privately and have a background worker periodically commit a batch Merkle root to a permissioned ledger. Keep details and proofs off-chain. Never publish emails, passwords, verification codes, or session tokens.
+
+## Dashboard access
+
+All accounts use /dashboard after login. New and legacy accounts start with account access only. The server checks the current database role and session version on each dashboard request.
+
+Choose Freelancer User or Client at signup. Clients have a separate overview, account settings and personal activity. Startup migrates existing roles. Moderator access restores the previous account type on expiry or revocation.
+
+### First System Admin
+
+System Admins have four printable VeriGig reports. **Platform analytics** shows live account counts and registrations over 7 or 30 days. **Recommendations** aggregates saves and the latest Yes or No rating per freelancer and sample gig. Freelancers can change or clear ratings in Find gigs. Ratings measure perceived relevance, and the displayed match scores are examples. **Projects & escrow** shows job contracts, transaction hashes, execution failures and test credit balances. **Credential oversight** shows live moderator permission counts alongside sample credential records. These pages cannot be delegated.
+
+Register and verify the intended owner's email. From the project directory, run the following once with the actual account email and the intended MongoDB configuration in .env.
+
+```powershell
+node bootstrap-systemadmin.js owner@example.com
+```
+
+Sign in again. A unique partial index allows one System Admin. Only the local bootstrap command can grant that role.
+
+### VeriGig freelancer pages
+
+Clients publish jobs with one or more milestones in **My job postings**, then select a freelancer in **Applicants**. Freelancers search the **Job board**, send a proposal and follow **My applications**. Both parties use **Work & milestones** for text submissions, revisions and acceptance. Budgets are estimates. Acceptance does not transfer funds. Find gigs, My projects, Earnings and Credentials still show illustrative data.
+
+Moderators with **Review reported projects** can filter live **Project reports** and record an outcome without removing the listing or viewing private proposals. Run `node test.js --client` against the dedicated test database to exercise the three-role workflow.
+
+### Dashboard pages
+
+The overview at /dashboard shows the last 7 or 30 calendar days in Manila. Registrations use account creation dates. Signed-in accounts count each account once based on its most recent successful login. System Admin totals cover all accounts. Moderator totals require monitoring permission and cover current standard users only.
+
+Moderators, activity, settings, account and enabled features have separate routes under /dashboard. Each request checks the current role and permissions. Proposal metrics and printable reports use sample data.
+
+### Session lifetime
+
+All roles use a browser-session cookie. MongoDB enforces a five-minute idle deadline for each signed-in session. Dashboard interactions renew it, while background status checks do not. Tabs sharing the same session share the deadline. An idle tab checks the server before returning to login so it can stay open if another tab is in use.
+
+Leaving the last dashboard page sends a close signal. A new dashboard request within 1.5 seconds keeps the session alive for navigation or refresh. Signing in again with the same session finalizes a pending last-tab logout before replacing the session. Closing one of several tabs does not end the others. Browser crashes, forced app termination, offline devices and blocked beacons can prevent the signal. In that case the server still enforces the idle deadline. Browsers with session restore may retain session cookies.
+
+The server uses the existing MongoStore sessions collection, with a separate endAt deadline and a ten-minute storage cleanup fallback. Sessions created before this update must sign in again. Run `node test.js --sessions` with a dedicated test database to verify cookie lifetime, refresh, multiple tabs, last-tab closure and idle expiry.
+
+### Authentication logs
+
+All signed-in accounts can open **My activity** at /dashboard/my-log. The server scopes this page to the authenticated account ID. The filter and pagination never select another account.
+
+**Authentication logs** at /dashboard/auth-logs shows all roles to the System Admin. Moderators need the separate **View standard users? authentication logs** permission. They can review events recorded for freelancers and clients whose accounts still have either role. The monitoring and access activity permissions do not grant this visibility.
+
+The authevents collection records verified signups, successful sign-ins, rejected credentials and login verification codes, explicit logouts and completed password resets. Failed logins retain the submitted email when it matches the email format. Unknown accounts have no account ID and appear only in the System Admin log. Earlier events cannot recover missing email addresses. Automatic idle and last-tab sign-outs are recorded as logout events. Rate-limit responses are not authentication events. Logs start when this version is deployed and have no automatic expiry. Log writes are best effort. Write errors are reported to the server console.
+
+Run `node test.js --logs`, `node test.js --access` and `npm test` against a dedicated test database.
+
+### Roles and permissions
+
+Signup accepts Client or Freelancer User and ignores elevated roles and permissions.
+
+| Role | Access |
+| --- | --- |
+| Client | Client overview, personal activity and account settings |
+| Freelancer User | VeriGig freelancer pages, personal profile and account settings |
+| Moderator | Individually enabled monitoring, metrics, queues, guidance, reports, verification and access activity |
+| System Admin | Manage Moderator permissions, review access activity and set the workspace name |
+
+Use **Assign a Moderator** for a verified freelancer or client. All permissions start unchecked. Open **Actions** beside an account in **Access directory**. Choose **Edit permissions** to update the preset, features or deadline in a popup, or **Restore original role** to revoke access. Access changes invalidate existing sessions.
+
+### Permission presets and expiry
+
+Grant and edit forms group permissions under Analytics, Reviews, Account management and Security logs. Analytics and Reviews have group checkboxes. Expand a category to change individual permissions. Account actions and log access require individual selection unless included in a preset. Group counts show selected permissions out of those you can grant.
+
+Under **System settings → Access grants**, the System Admin can choose the permissions available to both assignment forms. Confirm with the current password. Clearing all permissions pauses new assignments. Existing permissions stay active until removed or expired. Restricted permissions can be retained or removed when editing a Moderator, but their deadline cannot be extended. Select all and save to restore all grant options.
+
+Choose categories to grant all listed permissions together. A dash indicates a partial selection from a preset or existing grant. Leaving a category untouched preserves its selection. Delegated Moderators see only presets they can grant.
+
+| Preset | Features |
+| --- | --- |
+| Monitoring | User monitoring, dashboard metrics and access activity |
+| Security | Standard user authentication logs and access activity |
+| Operations | Review queue, verification records and review guidance |
+| Reporting | Dashboard metrics and summary reports |
+| Read-only | Dashboard metrics and review guidance |
+| Credential Officer | Freelancer credentials, supporting documents and verification records |
+| Dispute Officer | Dispute investigation, milestone evidence, recommendations and resolution history |
+| Trust and Safety Moderator | Reported accounts, reported projects and repeated sign-in failures |
+
+**VeriGig cases** uses sample records. The app keeps the last 50 practice decisions per moderator. The resolution history grant shows past recommendations without granting permission to submit them. No practice outcome changes live accounts, credentials, contracts or escrow balances.
+
+**Sign-in alerts** shows the 20 most recent qualifying freelancer or client accounts with three or more failed sign-in events in 15 minutes. It works independently of full authentication log access. Existing moderators receive no new grants automatically.
+
+Set a future **Access ends** date and time in Manila time or leave it blank for the configured default duration (initially permanent). The deadline applies to the entire Moderator role. Temporary Moderators cannot grant permanent access or delegate beyond their own deadline. The server checks expiration at startup, every minute, at login and on authenticated requests. Expiry restores the original account type, clears permissions, invalidates sessions and creates a history entry.
+
+Select a reason in the confirmation dialog. Each action has its own list of reasons. The chosen label is saved in the activity log. New events include the prior and resulting permissions and expiration dates. Older entries retain only the information originally recorded.
+
+Granting Moderator access, editing permissions and revoking access require the signed-in administrator's current password. Five incorrect or missing confirmations in 15 minutes temporarily block access changes for that account. Logout needs only a confirmation.
+
+**Promote users to Moderator** lets a Moderator promote a verified freelancer or client by email. Only the System Admin can enable this permission. The assigning Moderator may grant a subset of their own features and cannot pass on promotion rights, change existing Moderators or revoke access. Promotions are logged and invalidate the promoted account's sessions. Removing promotion rights leaves prior promotions in place.
+
+On **Moderators** at /dashboard/access, the System Admin can search by name, email or full account ID. Each result shows registration, last sign-in and access expiry in Manila time. Expand **Permissions** to review enabled features or use **Actions** to change access. Old /dashboard/admins links redirect here. Moderators with promotion rights see only the assignment form.
+
+### Standard account management
+
+In **Moderators**, grant **Suspend and reactivate standard users** and **Delete standard user accounts** independently. Both are off by default. Each enables the **User monitoring** page with names, emails, status and only the selected controls. To display registration and sign-in dates, also grant **Monitor users and sign-in dates**. No preset enables deletion or suspension.
+
+Every action requires a reason and the acting Moderator's current password. Moderators cannot act on other Moderators, System Admins or themselves. All actions invalidate sessions, outstanding login codes and password reset links and are recorded under **Access activity**.
+
+- Suspension blocks login, password recovery and promotion. Reactivation restores the ability to sign in.
+- Deletion requires retyping the target email. It permanently removes the profile and credentials and releases the email for a new signup. The database keeps an audit-only record with the account ID, a unique non-login email marker and access history. Existing authentication logs, including previously submitted emails, are retained. This is not a full data erasure service.
+
+Run `node test.js --accounts` against a dedicated test database to check these workflows.
+
+**Monitor users and sign-in dates** grants read-only access to standard accounts. Search by name or email. Registration and last successful sign-in times are displayed in Manila time. Sign-ins before tracking began appear as "Not recorded".
+
+On server startup, legacy Auditor accounts become Moderators with only their previously enabled reports, verification and activity permissions. The migration logs the change and invalidates previous sessions. Existing Moderators receive no new permissions automatically.
+
+Proposal data is illustrative. User monitoring uses real account data. Access activity shows 30 changes per page, drawn from the last 50 events per affected account. It excludes bootstrap, sign-ins and workspace name changes.
+
+## Local escrow demonstration
+
+The app runs Solidity in a separate EthereumJS VM for each funded job on local chain ID 31337. The server signs with reproducible test identities and replays the signed transactions stored with the job in MongoDB. This is a local simulation with no independent validators or user-controlled wallets. Never send real assets to these addresses. There is no public blockchain deployment.
+
+1. The client selects a freelancer and deposits the listed budget in **Work & milestones**. One PHP of budget represents one simulated credit. Older unfinished jobs must be funded before a new submission.
+2. The freelancer submits work. A revision keeps the balance locked. Acceptance releases it to the freelancer's test address.
+3. Either party can open a dispute and submit text evidence. A moderator with **Disputes** can review the evidence and recommend the freelancer's percentage. Zero refunds the client, 100 releases everything, and intermediate percentages split the balance. New evidence invalidates a pending recommendation.
+4. Only the System Admin can grant **Escrow authorization**. Enable it under **System settings → Access grants** if your saved policy omits it. Grant it separately in **Moderators**. An authorized moderator confirms the recommendation under **Escrow disputes**. One moderator can hold both permissions. The System Admin has read-only monitoring.
+
+Run `npm run test:escrow` for isolated contract checks and `node test.js --client` for the MongoDB workflow using a dedicated test database. Only VeriGig examples are loaded.
+
+Run `node test.js --access` with a dedicated test database (default auth_test) to check access controls.
+
+## System settings and backup recovery
+
+System Admins can manage branding, accounts, security, moderator access, projects, escrow, recommendations, verification and disputes, notifications, and data management at /dashboard/settings. Under Accounts, edit the Freelancer and Client descriptions shown at /signup. Closing registration hides the corresponding choice.
+
+New postings capture the service fee in effect at publication (default 0%). Local test contracts deduct it from the freelancer award, rounded down to whole credit cents. Refunds are exempt. Previously funded contracts keep their original terms.
+
+Use Data management to download an encrypted .vgb archive. Keep its passphrase separately. Pause writes during export for consistency. The export covers application collections and excludes sessions and password reset tokens. Use a database snapshot for data over 128 MiB.
+
+1. Prepare an empty MongoDB database. Set RESTORE_URI, RESTORE_DATABASE and BACKUP_PASSPHRASE in the shell environment. Use the original archive passphrase.
+2. Run `node backup.js "path/to/archive.vgb"`. The command refuses a target that already contains collections. If an interrupted import leaves partial data, retry in a fresh database.
+3. Start an isolated app instance against the restored database to recreate indexes. Verify accounts, settings and milestone histories before switching the main instance over. Clear the passphrase from the shell.
