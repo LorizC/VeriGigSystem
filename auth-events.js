@@ -30,6 +30,23 @@ async function recordAuth(user, type, detail, submittedEmail) {
   }
 }
 
+const pageSize = 10;
+function manilaDay(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const midnight = new Date(value + "T00:00:00Z");
+  if (!Number.isFinite(+midnight) || midnight.toISOString().slice(0, 10) !== value) return null;
+  return new Date(value + "T00:00:00+08:00");
+}
+
+function logUrl(events, page, history) {
+  const path = events.personal ? "/dashboard/my-log" : "/dashboard/auth-logs";
+  const params = new URLSearchParams();
+  for (const key of ["q", "type", "from", "to"]) if (events[key]) params.set(key, events[key]);
+  params.set("page", page);
+  if (history) params.set("history", history);
+  return path + "?" + params.toString().replaceAll("&", "&amp;");
+}
+
 async function authEvents(user, section, query) {
   const personal = section === "my-log";
   const filter = {};
@@ -39,7 +56,16 @@ async function authEvents(user, section, query) {
   const type = typeof query.type === "string" && Object.hasOwn(labels, query.type) ? query.type : "";
   if (type) filter.type = type;
   const page = typeof query.page === "string" && /^[1-9]\d{0,5}$/.test(query.page) ? Number(query.page) : 1;
-  const size = 20;
+  const q = typeof query.q === "string" ? query.q.trim().slice(0, 254) : "";
+  const start = manilaDay(query.from), end = manilaDay(query.to);
+  const events = { personal, type, page, q, from: start ? query.from : "", to: end ? query.to : "" };
+  if ((query.from && !start) || (query.to && !end) || (start && end && start > end))
+    return { ...events, rows: [], error: "Choose valid dates with the start date on or before the end date." };
+  if (start || end) {
+    filter.at = {};
+    if (start) filter.at.$gte = start;
+    if (end) filter.at.$lt = new Date(+end + 86400000);
+  }
   const pipeline = [{ $match: filter }, { $sort: { at: -1, _id: -1 } }];
   if (!personal) {
     pipeline.push({ $lookup: {
@@ -47,32 +73,48 @@ async function authEvents(user, section, query) {
       pipeline: [{ $project: { email: 1, role: { $ifNull: ["$role", "freelancer"] } } }],
     } });
     if (user.role === "moderator") pipeline.push({ $match: { "owner.role": { $in: ["freelancer", "client"] } } });
+    pipeline.push({ $set: { displayEmail: { $ifNull: ["$submittedEmail", {
+      $cond: [{ $eq: [{ $first: "$owner.role" }, "deleted"] }, "Deleted account",
+        { $ifNull: [{ $first: "$owner.email" }, "Unknown account"] }]
+    }] } } });
   }
-  const rows = await AuthEvent.aggregate([...pipeline, { $skip: (page - 1) * size }, { $limit: size + 1 }]);
-  return { personal, type, page, rows: rows.slice(0, size), more: rows.length > size };
+  if (q) {
+    const pattern = new RegExp(q.replace(/[^a-zA-Z0-9 ]/g, char => "\\" + char), "i");
+    const types = Object.keys(labels).filter(key => pattern.test(labels[key]));
+    const fields = personal ? ["detail", "submittedEmail"] : ["detail", "displayEmail", "role"];
+    pipeline.push({ $match: { $or: [{ type: { $in: types } }, ...fields.map(key => ({ [key]: pattern }))] } });
+  }
+  const rows = await AuthEvent.aggregate([...pipeline, { $skip: (page - 1) * pageSize }, { $limit: pageSize + 1 }]);
+  return { ...events, rows: rows.slice(0, pageSize), more: rows.length > pageSize };
 }
 
-function renderAuthLog({ personal, type, page, rows, more }, esc, role) {
+function renderAuthLog(events, esc, role) {
+  const { personal, type, page, rows, more, q, from, to, error } = events;
   const path = personal ? "/dashboard/my-log" : "/dashboard/auth-logs";
   const scope = personal ? "Your account" : role === "moderator" ? "Freelancers and clients only" : "All accounts";
-  const link = (number, label) => `<a href="${path}?type=${type}&amp;page=${number}">${label}</a>`;
+  const link = (number, label) => `<a href="${logUrl(events, number)}">${label}</a>`;
   return `<article class="panel monitor auth-log">
-    <h2>${scope}</h2><p>Most recent first · Manila time</p>
-    <form method="get" action="${path}" class="search-users">
+    <h2>${scope}</h2><p>Most recent first · Manila time · ${pageSize} records per page</p>
+    <form method="get" action="${path}" class="search-users" role="search">
+      <label class="log-query">Search<input type="search" name="q" maxlength="254" value="${esc(q)}"
+        placeholder="${personal ? "Event or details" : "Email, role, event or details"}"></label>
       <label>Event <select name="type"><option value="">All events</option>
         ${Object.entries(labels).map(([key, label]) =>
           `<option value="${key}" ${key === type ? "selected" : ""}>${label}</option>`).join("")}
-      </select></label><button>Filter</button>
+      </select></label>
+      <label>From<input type="date" name="from" value="${from}"></label>
+      <label>To<input type="date" name="to" value="${to}"></label>
+      <button>Apply filters</button><a href="${path}">Clear</a>
     </form>
-    ${rows.length ? `<div class="table-wrap"><table>
+    ${error ? `<p role="alert">${error}</p>` : rows.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Date and time</th>${personal ? "" : "<th>Account</th>"}<th>Event</th><th>Details</th></tr></thead>
       <tbody>${rows.map(row => `<tr data-event="${row.type}">
         <td><time datetime="${row.at.toISOString()}">${row.at.toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</time></td>
-        ${personal ? "" : `<td>${esc(row.submittedEmail || (row.owner[0]?.role === "deleted" ? "Deleted account" : row.owner[0]?.email) || "Unknown account")}<p>${esc(row.role || "No matching account")}</p></td>`}
+        ${personal ? "" : `<td>${esc(row.displayEmail)}<p>${esc(row.role || "No matching account")}</p></td>`}
         <td><strong>${labels[row.type]}</strong></td><td>${esc(row.detail)}${personal && row.submittedEmail ? `<p>${esc(row.submittedEmail)}</p>` : ""}</td></tr>`).join("")}
       </tbody></table></div>` : "<p>No matching events.</p>"}
     <div class="results">${page > 1 ? link(page - 1, "Previous") : ""} Page ${page} ${more ? link(page + 1, "Next") : ""}</div>
   </article>`;
 }
 
-module.exports = { AuthEvent, recordAuth, authEvents, renderAuthLog };
+module.exports = { AuthEvent, recordAuth, authEvents, renderAuthLog, logUrl };

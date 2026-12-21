@@ -131,6 +131,9 @@ main > * + .personal-settings { margin-top: 16px }
 .pref-side h2 svg { color:var(--pref-link) }
 .pref-side a { margin-top:15px }
 .panel.pref-side { gap:0 }
+.pref-side hr { width:100%; border:0; border-top:1px solid var(--line); margin:24px 0 }
+.pref-side form { margin-top:0 }
+.pref-side .request-deletion { background:#ac293c }
 .privacy-settings .panel { padding:clamp(16px,2vw,24px) }
 .privacy-actions { margin-top:4px }
 @container (max-width: 750px) {

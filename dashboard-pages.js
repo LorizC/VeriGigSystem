@@ -1,16 +1,17 @@
 ﻿const pages = {
   overview: ["Overview", "Dashboard"],
   insights: ["Platform analytics", "Reports"],
-  matches: ["Recommendations", "search"],
-  escrow: ["Projects & escrow", "wallet"],
-  "credential-review": ["Credential oversight", "shield"],
+  announcements: ["Announcements", "bell", "postNotices"],
+  matches: ["Recommendations", "search", "matches"],
+  escrow: ["Projects & escrow", "wallet", "escrowMonitor"],
+  "credential-review": ["Review credentials", "shield", "credentials"],
   access: ["Moderators", "people", "assignAdmins"],
   "project-reports": ["Project reports", "shield", "reportedProjects"],
   disputes: ["Escrow disputes", "wallet"],
   users: ["User monitoring", "people", "monitor"],
   metrics: ["Metrics", "Reports", "metrics"],
   queue: ["Review queue", "list", "queue"],
-  cases: ["VeriGig cases", "list"],
+  cases: ["Reviews", "list"],
   alerts: ["Sign-in alerts", "shield", "alerts"],
   verification: ["Verification", "shield", "verification"],
   reports: ["Reports", "Projects", "reports"],
@@ -42,8 +43,7 @@ function navigation(user) {
   });
   return Object.entries(pages).filter(([key]) => {
     if (key === "overview" || key === "account" || key === "preferences" || key === "my-log") return true;
-    if (user.role === "systemadmin") return ["access", "settings", "auth-logs", "insights"].includes(key) ||
-      (["matches", "escrow", "credential-review"].includes(key) && !!userWorkspace());
+    if (user.role === "systemadmin") return ["access", "settings", "auth-logs", "insights", "announcements"].includes(key);
     if (key === "cases") return user.role === "moderator" && require("./moderation").hasCases(user.permissions);
     if (key === "disputes") return user.role === "moderator" &&
       ["disputes", "evidence", "resolutions", "authorizeEscrow", "resolutionHistory"].some(k => user.permissions?.includes(k));
@@ -65,7 +65,9 @@ async function accountStats(User, allAccounts, days) {
     { $match: scope },
     { $facet: {
       total: [{ $count: "count" }],
-      active: [{ $match: { lastLoginAt: { $gte: since } } }, { $count: "count" }],
+      ...(allAccounts
+        ? { active: [{ $match: { lastLoginAt: { $gte: since } } }, { $count: "count" }] }
+        : { clients: [{ $match: { role: "client" } }, { $count: "count" }] }),
       registrations: [
         { $match: { createdAt: { $gte: since } } },
         { $group: { _id: { $dateToString: { date: "$createdAt", format: "%Y-%m-%d", timezone: "Asia/Manila" } }, count: { $sum: 1 } } },
@@ -78,15 +80,21 @@ async function accountStats(User, allAccounts, days) {
     const label = date.toLocaleDateString("en-PH", { month: "short", day: "numeric", timeZone: "UTC" });
     return [label, counts.get(date.toISOString().slice(0, 10)) || 0];
   });
-  return { total: result.total[0]?.count || 0, active: result.active[0]?.count || 0, series };
+  const total = result.total[0]?.count || 0;
+  if (allAccounts) return { total, active: result.active[0]?.count || 0, series };
+  // Legacy accounts without a role use the default freelancer role.
+  const clients = result.clients[0]?.count || 0;
+  return { total, clients, freelancers: total - clients, series };
 }
 
 // Group only routes that have already passed the individual permission checks.
 function moderatorPages(allowed, requested) {
   const groups = [
+    ["Projects & escrow", "wallet", ["escrow"]],
+    ["Recommendations", "search", ["matches"]],
+    ["Announcements", "bell", ["announcements"]],
     ["Account management", "people", ["users", "access"]],
-    ["Analytics", "Reports", ["reports", "metrics"]],
-    ["Reviews", "list", ["cases", "queue", "verification", "guidance"]],
+    ["Reviews", "list", ["cases", "queue", "verification", "guidance", "credential-review"]],
     ["Project reports", "shield", ["project-reports"]],
     ["Escrow disputes", "wallet", ["disputes"]],
     ["Security logs", "shield", ["auth-logs", "activity", "alerts"]],
@@ -100,7 +108,7 @@ function moderatorPages(allowed, requested) {
     if (keys.includes(requested)) section = keys[0];
     pages.push([keys[0], keys.length === 1 ? permitted.get(keys[0]) : [title, icon]]);
   }
-  pages.push(...allowed.filter(([key]) => key === "my-log" || key === "account" || key === "preferences"));
+  pages.push(...allowed.filter(([key]) => key === "my-log" || key === "account" || key === "preferences" || key === "notifications"));
   return { pages, section };
 }
 

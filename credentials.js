@@ -43,7 +43,7 @@ function install(app, authenticated, limit) {
       { $set: { status: decision, reviewer: req.user.id, expires } });
     if (!doc) return res.sendStatus(409);
     await req.notify(doc.owner, "securityAlerts", "Credential review completed. Check Credentials for the result.");
-    res.redirect(303, "/dashboard/cases");
+    res.redirect(303, "/dashboard/cases#credential-review");
   });
 }
 
@@ -60,7 +60,7 @@ async function panel(req, section, esc) {
       <label>Type<select name="kind">${list(config.credentialTypes).map(v => `<option>${esc(v)}</option>`).join("")}</select></label>
       <label>Credential title<input name="title" type="text" required maxlength="100"></label>
       <label>Document<input type="file" name="file" required accept="${list(config.formats).map(f => types[f]).join(",")}"></label>
-      <p role="status"></p><button>Submit for review</button></form>` : "<p>Review downloaded documents carefully. Files have not been scanned for malware.</p>"}
+      <p role="status"></p><button>Submit for review</button></form>` : "<p>Download each freelancer’s supporting document, then verify or reject it. Files have not been scanned for malware.</p>"}
     ${docs.map(doc => `<details><summary>${esc(doc.kind)} · ${esc(doc.title)} · ${doc.expires && doc.expires < new Date() ? "Expired" : doc.status}</summary>
       ${doc.expires ? `<p>Expires ${doc.expires.toLocaleDateString(config.language, { timeZone: config.zone })}</p>` : ""}
       <a href="/dashboard/documents/${doc._id}" download>Download ${doc.format}</a>

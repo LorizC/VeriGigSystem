@@ -26,9 +26,9 @@ const tabs = {
   }],
   security: ["Security", "Password and sign-in protection", {
     passwordMin: number("Minimum new password length", 8, 8, 50),
-    loginAttempts: number("Failed passwords before temporary lockout", 5, 3, 20),
-    lockMinutes: number("Failed attempt window and lockout in minutes", 15, 1, 120),
     idleMinutes: number("Session inactivity limit in minutes", 5, 1, 60),
+    loginAttempts: number("Maximum submissions per step (signup, login, recovery and codes) and failed passwords per account", 5, 1, 20),
+    lockMinutes: number("Attempt window and cooldown in minutes", 10, 1, 120),
     otpMinutes: number("Email code lifetime in minutes", 5, 1, 15),
     loginOtp: toggle("Require an email code for every login · always required for staff and unverified accounts", true),
     singleSession: toggle("End previous sessions on the next sign-in"),

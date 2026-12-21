@@ -2,11 +2,11 @@ const caseKeys = ["credentials", "documents", "reportedUsers", "reportedProjects
 const hasCases = permissions => permissions?.some(key => caseKeys.includes(key));
 
 async function load(section, user, Job, Credential) {
-  if (["metrics", "reports"].includes(section)) {
+  if (section === "overview" && user.permissions.some(key => key === "metrics" || key === "reports")) {
     const counts = await Job.aggregate([
       { $match: { parent: null, invited: null } },
       { $group: { _id: "$state", count: { $sum: 1 } } },
-      { $sort: { count: -1 } },
+      { $sort: { count: -1, _id: 1 } },
     ]);
     return { counts };
   }
@@ -21,25 +21,28 @@ async function load(section, user, Job, Credential) {
 }
 
 function render({ user, review, esc }) {
-  if (review.counts) return `<div class="intro"><h2>Published job metrics</h2><button id="print-report">Print or save as PDF</button></div>
-    <article class="panel"><h2>Findings</h2>${review.counts.map(row =>
-      `<p>${esc(row._id)} · ${row.count}</p>`).join("") || "<p>No published jobs yet.</p>"}</article>`;
   const has = key => user.permissions.includes(key);
   const panels = [];
+  let queue = "";
   if (review.credentials) {
-    const heading = [has("queue") && "Review queue", (has("verification") || has("credentials")) && "Verification records"].filter(Boolean).join(" · ");
+    const heading = has("queue") ? "Review queue" : "Verification records";
     const rows = review.credentials;
     const statuses = [...new Set(rows.map(row => row.status))];
-    panels.push(`<article class="panel"><h2>${heading}</h2><p>Up to 50 recent credential submissions.</p>
+    queue = `<article class="panel review-queue"><h2>${heading}</h2>
+      <p>Track the status of the 50 most recent credential submissions.</p>
       ${rows.length ? `<label>Status<select><option value="">All records</option>${statuses.map(s => `<option>${esc(s)}</option>`).join("")}</select></label>
-      ${rows.map(row => `<p data-view="${esc(row.status)}">${esc(row.kind)} · ${esc(row.status)}</p>`).join("")}` : "<p>No credential submissions yet.</p>"}</article>`);
+      <div class="review-records">${rows.map(row => `<div data-view="${esc(row.status)}"><span>${esc(row.kind)}</span><strong>${esc(row.status)}</strong></div>`).join("")}</div>` : "<p>No credential submissions yet.</p>"}</article>`;
   }
-  if (has("reportedProjects")) panels.push('<article class="panel"><a href="/dashboard/project-reports">Review project reports</a></article>');
+  if (has("reportedProjects")) panels.push('<article class="panel"><a href="/dashboard/project-reports">Review project reports</a><p>Check job postings that users have flagged.</p></article>');
   if (has("reportedUsers")) panels.push('<article class="panel"><h2>Reported accounts</h2><p>No account reports available.</p></article>');
   if (["disputes","evidence","resolutions","resolutionHistory"].some(has))
-    panels.push('<article class="panel"><a href="/dashboard/disputes">Escrow disputes and resolution history</a></article>');
-  if (has("guidance")) panels.push("<article class='panel'><h2>Review guidance</h2><p>Compare each credential with the issuing organization’s records. Verify the holder, issue date and expiry before approving a document.</p></article>");
-  return `<div class="proposal panels">${panels.join("")}</div>`;
+    panels.push('<article class="panel"><a href="/dashboard/disputes">Escrow disputes and resolution history</a><p>Follow disagreements over work, milestones, or payment between clients and freelancers.</p></article>');
+  const guidance = has("guidance") ? `<div class="review-actions"><article class="panel"><h2>Review guidance</h2>
+    <p>Compare the freelancer’s name, issue date, and expiry date with the issuer’s records before verifying a document.</p></article></div>` : "";
+  return {
+    cases: panels.length ? `<div class="review-actions">${panels.join("")}</div>` : "",
+    credentials: queue || guidance ? `<div class="proposal review-layout">${queue}${guidance}</div>` : "",
+  };
 }
 
 async function signInAlerts(events, esc) {
@@ -54,7 +57,10 @@ async function signInAlerts(events, esc) {
   ]);
   return `<article class="panel"><h2>Sign-in alerts</h2>
     <p>Up to 20 freelancer or client accounts with at least 3 failed sign-ins in the past 15 minutes. Times are shown in Manila time.</p>
-    ${rows.map(row => `<p><strong>${esc(row.account.email)}</strong> · ${row.count} failures · ${row.last.toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })}</p>`).join("") || "<p>No recent alerts.</p>"}</article>`;
+    ${rows.map(row => `<div class="signin-alert"><strong>${esc(row.account.email)}</strong>
+      <span>${row.count} failed attempts</span>
+      <time datetime="${row.last.toISOString()}">Last attempt · ${row.last.toLocaleTimeString("en-PH", { timeZone: "Asia/Manila" })}</time>
+    </div>`).join("") || "<p>No recent alerts.</p>"}</article>`;
 }
 
 module.exports = { hasCases, load, render, signInAlerts };

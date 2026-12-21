@@ -39,9 +39,8 @@ const roles = { systemadmin: "System Admin", moderator: "Moderator", freelancer:
 
 const sidebarCategories = [
   ["Platform", ["insights", "matches", "escrow", "credential-review"]],
-  ["Administration", ["access", "users", "settings"]],
+  ["Administration", ["access", "users", "settings", "announcements"]],
   ["Moderation", ["cases", "queue", "verification", "guidance", "project-reports", "disputes"]],
-  ["Reporting", ["reports", "metrics"]],
   ["Security", ["auth-logs", "activity", "alerts"]],
   ["Hiring", ["postings", "applicants"]],
   ["Find work", ["board", "applications"]],
@@ -76,6 +75,10 @@ function renderDashboard(context) {
   const freelancer = user.role === "freelancer" && userWorkspace();
   const title = pages.find(([key]) => key === section)[1][0];
   const links = sidebarLinks(pages, section);
+  const latest = context.notifications?.[0];
+  const seen = user.noticesSeen;
+  const unread = latest && (!seen?.at || latest.at > seen.at ||
+    (+latest.at === +seen.at && String(latest._id) > String(seen.id)));
   return `<!doctype html>
 <html lang="${config.language}"><head>
 <link rel="icon" href="/assets/${config.logo}.svg">
@@ -103,11 +106,15 @@ ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.
 <header>
   <button id="menu" aria-label="Toggle sidebar" aria-controls="sidebar">${icon("menu")}</button>
   <h1>${title}</h1>
-  <button popovertarget="notifications" aria-label="Notifications">${icon("bell")}</button>
+  <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"
+    ${unread ? `data-unread="${latest._id}"` : ""}>${icon("bell")}</button>
   <button popovertarget="settings" aria-label="Settings">${icon("settings")}</button>
   <a href="/dashboard/account" aria-label="Account Profile">${avatar}</a>
 </header>
-<section popover id="notifications"><h2>Notifications</h2>${context.notifications?.map(n => `<p>${esc(n.message)}<br><time>${n.at.toLocaleString(config.language, { timeZone: config.zone })}</time></p>`).join("") || "<p>No new notifications.</p>"}</section>
+<section popover id="notifications"><h2>Notifications</h2>
+  <div class="notice-preview">${noticeRows(context.notifications, config, esc)}</div>
+  <a class="notice-link" href="/dashboard/notifications">View all notifications ${icon("arrow")}</a>
+</section>
 <section popover id="settings"><h2>Settings</h2>
   <a href="/dashboard/preferences">Personal settings</a>
   <p><a href="/dashboard/preferences#password">Change password</a></p>
@@ -177,16 +184,28 @@ function featureFields(role, selected = [], available = Object.keys(features[rol
       <option value="">Custom</option>
       ${choices.map(p => `<option value="${p.keys.join(",")}" ${presetFor(selected) === p.name ? "selected" : ""}>${p.name}</option>`).join("")}
     </select></label>
-    <fieldset class="permission-groups">
-      <legend>Access categories</legend>
-      <p>Check a category to include all listed permissions. A dash means only some are selected.</p>
-      <p>Project reports and escrow disputes use actual job records. Only System Admins can grant settlement authorization. Escrow uses local test credits only.</p>
+    <button type="button" class="open-categories" aria-haspopup="dialog">
+      Access categories <span data-access-count>${selected.length} of ${available.length} permissions</span>
+    </button>
+    <dialog class="category-picker" aria-label="Access categories">
+      <div class="picker-heading"><h2>Access categories</h2>
+        <button type="button" data-cancel-categories aria-label="Close without applying">${icon("close")}</button>
+      </div>
+      <p>Select a category to include all its permissions. A dash indicates a partial selection.</p>
       <div class="permission-tools">
         <button type="button" data-permissions="all">Select all access</button>
         <button type="button" data-permissions="none">Clear</button>
       </div>
-      ${categoryRows(role, selected, available)}
-    </fieldset>`;
+      <fieldset class="permission-groups" aria-label="Available categories">
+        ${categoryRows(role, selected, available)}
+        <p>Only System Admins can grant settlement authorization. Escrow uses local test credits only.</p>
+      </fieldset>
+      <div class="picker-footer">
+        <span data-access-count role="status"></span>
+        <button type="button" data-cancel-categories>Cancel</button>
+        <button type="button" data-apply-categories>Apply selection</button>
+      </div>
+    </dialog>`;
 }
 
 function durationField(current, ceiling, days = 0) {
@@ -212,11 +231,47 @@ function promotionForm(csrf, available, delegated, ceiling, paused, days) {
     </article>`;
 }
 
-function accessPanel(monitoring, csrf, esc, available, days) {
-  return `<div class="panels access-grid">
-    ${monitorPanel(monitoring, esc, "access", csrf, [], available)}
-    ${promotionForm(csrf, available, false, null, !available.length, days)}
-  </div>`;
+function accessPanel({ monitoring, csrf, esc, available, config, history, historyPage }) {
+  const categories = [
+    ["directory", "Directory", "people", monitorPanel(monitoring, esc, "access", csrf, [], available)],
+    ["assign", "Assign moderator", "shield", promotionForm(csrf, available, false, null, !available.length, config?.grantDays)],
+    ["activity", "Access activity", "clock", activityPanel(history, esc, historyPage, monitoring)],
+  ];
+  return categoryPanels(categories, "Moderator categories");
+}
+
+function accountManagement(ctx) {
+  const { user, section, monitoring, csrf, esc, available } = ctx;
+  const categories = [];
+  if (section === "users") categories.push(["users", "User monitoring", "people",
+    monitorPanel(monitoring, esc, section, csrf, user.permissions || [])]);
+  if (available) categories.push(["assign", "Assign moderator", "shield",
+    promotionForm(csrf, available, true, user.accessUntil, ctx.grantsPaused, ctx.config?.grantDays)]);
+  return categoryPanels(categories, "Account management", ctx.requested === "access" ? "assign" : "users");
+}
+
+function securityLogs({ user, events, alerts, history, historyPage, requested, esc }) {
+  const categories = [];
+  if (user.permissions.includes("authLogs")) categories.push(["auth-logs", "Authentication logs", "shield",
+    require("./auth-events").renderAuthLog(events, esc, user.role)]);
+  if (user.permissions.includes("activity")) categories.push(["activity", "Access activity", "clock",
+    activityPanel(history, esc, historyPage, null, events)]);
+  if (user.permissions.includes("alerts")) categories.push(["alerts", "Sign-in alerts", "bell", alerts]);
+  return categoryPanels(categories, "Security logs", requested);
+}
+
+function categoryPanels(categories, title, initial = categories[0][0]) {
+  if (!categories.some(([key]) => key === initial)) initial = categories[0][0];
+  const multiple = categories.length > 1;
+  return `<section class="moderator-hub">
+    ${multiple ? `<div role="tablist" aria-label="${title}" class="moderator-tabs" data-initial="${initial}">
+      ${categories.map(([key, label, glyph]) => `<button type="button" role="tab"
+        id="moderator-tab-${key}" aria-controls="moderator-panel-${key}" data-category="${key}"
+        aria-selected="${key === initial}" tabindex="${key === initial ? 0 : -1}">${icon(glyph)}${label}</button>`).join("")}
+    </div>` : ""}
+    ${categories.map(([key,,,content]) => `<div id="moderator-panel-${key}"
+      ${multiple ? `role="tabpanel" aria-labelledby="moderator-tab-${key}" tabindex="0" ${key === initial ? "" : "hidden"}` : ""}>${content}</div>`).join("")}
+  </section>`;
 }
 
 function settingsPanel(ctx, workspace) {
@@ -249,7 +304,7 @@ const verbs = { suspend: "Suspended", reactivate: "Reactivated", delete: "Delete
 function activityPanel(history, esc, page = 1, directory, events) {
   const link = number => directory
     ? `/dashboard/access?q=${encodeURIComponent(directory.query)}&amp;page=${directory.page}&amp;history=${number}#activity`
-    : events ? `/dashboard/auth-logs?type=${encodeURIComponent(events.type)}&amp;page=${events.page}&amp;history=${number}#activity`
+    : events ? require("./auth-events").logUrl(events, events.page, number) + "#activity"
     : "/dashboard/activity?page=" + number;
   return `<article class="panel" id="activity"><h2>Access activity</h2>
     <p>Role, permission and account changes · Manila time</p>
@@ -378,7 +433,41 @@ function adminAccounts(rows, date, esc, csrf, available) {
 
 const url = key => key === "overview" ? "/dashboard" : "/dashboard/" + key;
 
+function announcements({ posts, user, csrf, esc, config }) {
+  const audiences = { all: "Everyone", client: "Clients", freelancer: "Freelancers", moderator: "Moderators" };
+  return `<div class="panels announcement-board"><article class="panel"><h2>Post a notification</h2>
+    ${config.inApp ? `<p>Posts appear in the notification bell for up to 30 days. Targeted posts use the registered account type.</p>
+    <form method="post" action="/dashboard/announcements" class="grant">
+      <input type="hidden" name="csrf" value="${csrf}">
+      <fieldset class="audience-options"><legend>Audience</legend>
+      ${Object.entries(audiences).map(([key,label]) => `<label><input type="checkbox" name="audience" value="${key}">${label}</label>`).join("")}</fieldset>
+      <label>Message<textarea name="message" rows="5" maxlength="500" required placeholder="Write up to 500 characters"></textarea></label>
+      <button>Post notification</button>
+    </form>` : "<p>In-app notifications are disabled in System Settings.</p>"}</article>
+    <article class="panel"><h2>${user.role === "moderator" ? "My recent posts" : "Recent posts"}</h2>
+    ${posts.map(post => `<div><strong>${[].concat(post.audience).map(key => audiences[key]).join(", ")}</strong><p>${esc(post.message)}</p>
+      <small>${roles[post.authorRole]} · ${post.at.toLocaleString(config.language, { timeZone: config.zone })}</small></div>`).join("") || "<p>No announcements yet.</p>"}</article></div>`;
+}
+
+function noticeRows(rows, config, esc) {
+  if (!config.inApp) return "<p>In-app notifications are disabled.</p>";
+  return rows?.map(n => `<article class="notice-item">
+    <strong>${roles[n.authorRole] || "VeriGig"}</strong>
+    <time datetime="${n.at.toISOString()}">${n.at.toLocaleString(config.language, { timeZone: config.zone })}</time>
+    <p>${esc(n.message)}</p></article>`).join("") || "<p>No notifications yet.</p>";
+}
+
 function pageContent(ctx) {
+  if (ctx.section === "notifications") {
+    const { page, pages, rows } = ctx.inbox;
+    return `<section class="panel notice-inbox"><h2>All notifications</h2>
+      ${noticeRows(rows, ctx.config, ctx.esc)}
+      ${pages > 1 ? `<nav aria-label="Notification pages">
+        ${page > 1 ? `<a href="?page=${page - 1}">Previous</a>` : ""}
+        <span>Page ${page} of ${pages}</span>
+        ${page < pages ? `<a href="?page=${page + 1}">Next</a>` : ""}
+      </nav>` : ""}</section>`;
+  }
   if (ctx.section === "member") return require("./profile").member(ctx.market.member, ctx.esc, icon);
   if (ctx.market) return require("./marketplace").render(ctx, cards, icon);
   if (ctx.insights) return require("./admin-insights").render(ctx, { cards, bars, registrations });
@@ -392,24 +481,31 @@ function pageContent(ctx) {
         <h2>Welcome, ${esc(user.name)}!</h2><p>Your email is verified. Open Account Profile to see your details.</p>
         <div class="planet" aria-hidden="true"><i></i></div></section>`;
       return overview(ctx);
-    case "access": return user.role === "systemadmin"
-      ? accessPanel(monitoring, csrf, esc, ctx.available, ctx.config?.grantDays) + activityPanel(history, esc, ctx.historyPage, monitoring)
-      : promotionForm(csrf, ctx.available, true, user.accessUntil, ctx.grantsPaused, ctx.config?.grantDays);
+    case "access": return user.role === "systemadmin" ? accessPanel(ctx) : accountManagement(ctx);
     case "preferences": return require("./preferences").render(ctx, icon, roles[user.role]);
     case "settings": return settingsPanel(ctx, workspace);
-    case "my-log":
-    case "auth-logs": {
-      const log = require("./auth-events").renderAuthLog(ctx.events, esc, user.role);
-      return (ctx.alerts || "") + (section === "auth-logs" && user.role === "moderator" && user.permissions.includes("activity")
-        ? log + activityPanel(history, esc, ctx.historyPage, null, ctx.events) : log);
+    case "my-log": return require("./auth-events").renderAuthLog(ctx.events, esc, user.role);
+    case "auth-logs":
+    case "alerts":
+    case "activity": return user.role === "moderator" ? securityLogs(ctx) :
+      require("./auth-events").renderAuthLog(ctx.events, esc, user.role);
+    case "users": return accountManagement(ctx);
+    case "announcements": return announcements(ctx);
+    case "queue":
+    case "verification":
+    case "guidance":
+    case "cases": {
+      const { cases, credentials } = require("./moderation").render(ctx);
+      const summary = ctx.review.credentialInsights ? require("./admin-insights").render({
+        ...ctx, section: "credential-review", insights: ctx.review.credentialInsights,
+      }, { cards, bars, registrations }) : "";
+      const tabs = [];
+      if (cases) tabs.push(["cases", "Reports &amp; disputes", "list", cases]);
+      const verification = (ctx.review.documents || "") + credentials + summary;
+      if (verification) tabs.push(["credential-review", "Credential verification", "shield", verification]);
+      return categoryPanels(tabs, "Reviews", ctx.requested === "cases" ? "cases" : "credential-review");
     }
-    case "alerts": return ctx.alerts;
-    case "activity": return (ctx.alerts || "") + activityPanel(history, esc, ctx.historyPage);
-    case "users": {
-      const directory = monitorPanel(monitoring, esc, section, csrf, user.permissions || []);
-      return ctx.available ? `<div class="panels access-grid">${directory}${promotionForm(csrf, ctx.available, true, user.accessUntil, ctx.grantsPaused, ctx.config?.grantDays)}</div>` : directory;
-    }
-    default: return ctx.review ? require("./moderation").render(ctx) : "";
+    default: return "";
   }
 }
 
@@ -418,9 +514,11 @@ function cards(items) {
     <article class="panel"><span>${icon(glyph)}</span>${label}<strong>${value.toLocaleString("en-PH")}</strong></article>`).join("")}</div>`;
 }
 
-function bars(title, description, rows, max) {
+function bars(title, description, rows, max, report = false) {
   const ceiling = max || Math.max(1, ...rows.map(row => row[1]));
-  return `<article class="panel breakdown"><h2>${title}</h2><p>${description}</p>
+  return `<article class="panel breakdown" ${report ? 'id="analytics" aria-label="Moderator analytics"' : ""}>
+    ${report ? '<div class="report-heading"><span>Analytics</span><button id="print-report" type="button">Print or save as PDF</button></div>' : ""}
+    <h2>${title}</h2><p>${description}</p>
     ${rows.map(([label, count]) => `<div class="bar"><span>${label}</span><strong>${count.toLocaleString("en-PH")}</strong>
       <progress aria-label="${label}" value="${count}" max="${ceiling}"></progress></div>`).join("")}</article>`;
 }
@@ -452,38 +550,52 @@ function moderatorCoverage(admins) {
     }).join("")}</article>`;
 }
 
-function overview({user, pages, admins, stats, history}) {
+function overview({user, pages, admins, stats, history, review, esc}) {
   const owner = user.role === "systemadmin";
   const has = key => owner ? key === "activity" : user.permissions.includes(key);
   const work = pages.filter(([key]) => !["overview","account","my-log","preferences"].includes(key));
   const days = stats?.series.length;
   const summary = [], charts = [];
+  const counts = review?.counts;
+  const published = counts?.reduce((total, row) => total + row.count, 0);
+  if (counts) {
+    const total = published.toLocaleString("en-PH");
+    charts.push(bars("Published jobs by status",
+      published ? total + (published === 1 ? " job" : " jobs") + " · All time" : "No published jobs yet.",
+      counts.map(row => [esc(row._id), row.count]), published, true));
+  }
   if (stats) {
     summary.push([owner ? "Total accounts" : "Standard users", stats.total, "people"],
-      ["New registrations", stats.series.reduce((n, row) => n + row[1], 0), "profile"],
-      ["Signed in during period", stats.active, "clock"]);
+      owner ? ["New registrations", stats.series.reduce((n, row) => n + row[1], 0), "profile"] : ["Clients", stats.clients, "profile"],
+      owner ? ["Signed in during period", stats.active, "clock"] : ["Freelancers", stats.freelancers, "people"]);
     charts.push(registrations(stats));
   }
   if (owner) {
     summary.push(["Moderators", admins.length, "shield"]);
     charts.push(moderatorCoverage(admins));
-  } else if (work.length) {
-    summary.push(["Enabled features", user.permissions.length, "Dashboard"]);
-    if (has("activity") && !stats) summary.push(["Recent changes shown", history.length, "clock"]);
+  } else if (work.length || counts) {
+    if (counts) summary.push(["Published jobs", published, "Projects"]);
+    if (!stats) summary.push(["Enabled features", user.permissions.length, "Dashboard"]);
   }
   if (has("activity")) {
     const actions = {suspend:"Suspensions", reactivate:"Reactivations", delete:"Deletions", expire:"Expirations", grant:"New grants", update:"Permission edits", revoke:"Revocations", migrate:"Migrations"};
-    charts.push(bars("Access changes", "Up to 30 latest events", Object.entries(actions).map(([key,label]) =>
-      [label, history.filter(row => row.accessHistory.action === key).length])));
+    const changes = Object.entries(actions).map(([key,label]) =>
+      [label, history.filter(row => row.accessHistory.action === key).length]);
+    if (owner || history.length) charts.push(bars("Access changes", "Up to 30 latest events",
+      owner ? changes : changes.filter(([, count]) => count > 0)));
   }
-  const intro = `<div class="intro"><div><small>${roles[user.role]}</small>
+  const intro = `<div class="intro"><div>${owner ? `<small>${roles[user.role]}</small>` : ""}
     <h2>${owner ? "Workspace overview" : "Moderator overview"}</h2></div>
+    ${!owner && stats ? '<span class="period-label">Registrations</span>' : ""}
     ${stats ? `<div class="period">${[7,30].map(n => `<a href="/dashboard?days=${n}" ${days === n ? 'aria-current="true"' : ""}>${n} days</a>`).join("")}</div>` : ""}</div>`;
-  if (!work.length) return intro + '<article class="panel"><h2>No features enabled</h2><p>Contact your System Admin to request access.</p></article>';
+  if (!work.length && !counts) return intro + '<article class="panel"><h2>No features enabled</h2><p>Contact your System Admin to request access.</p></article>';
   const shortcuts = `<div class="shortcuts">${work.map(([key,[label,glyph]]) => `<a href="${url(key)}">${icon(glyph)}${label}${icon("arrow")}</a>`).join("")}</div>`;
   const recent = has("activity") ? `<article class="panel recent"><h2>Recent activity</h2>
     ${history.slice(0,4).map(({accessHistory:e}) => `<div class="row"><strong>${verbs[e.action]} ${e.role === "auditor" ? "Auditor" : roles[e.role]}</strong>
       <time>${e.at.toLocaleString("en-PH", {timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"short"})}</time></div>`).join("") || "<p>No changes recorded yet.</p>"}
     <a href="${owner ? "/dashboard/access#activity" : has("authLogs") ? "/dashboard/auth-logs#activity" : "/dashboard/activity"}">View activity log →</a></article>` : "";
-  return intro + cards(summary) + `<div class="analytics">${charts.join("")}${recent}</div>` + "<h2>Quick access</h2>" + shortcuts;
+  const panels = charts.length || recent ? `<div class="analytics">${charts.join("")}${recent}</div>` : "";
+  const links = work.length ? "<h2>Quick access</h2>" + shortcuts : "";
+  if (owner) return intro + cards(summary) + panels + links;
+  return `<section class="moderator-overview">${intro}${cards(summary)}${panels}${links}</section>`;
 }

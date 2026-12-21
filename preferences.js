@@ -1,6 +1,6 @@
 const privacy = require("./market-privacy");
 
-function render({ user, csrf, esc, config }, icon, role) {
+function render({ user, csrf, esc, config, removal }, icon, role) {
   const member = privacy.roles.includes(user.role);
   const freelancer = user.role === "freelancer";
   const token = `<input type="hidden" name="csrf" value="${csrf}">`;
@@ -69,10 +69,18 @@ function render({ user, csrf, esc, config }, icon, role) {
       <button>Change password</button>
     </form>
   </section>
-  <section class="panel pref-side">
+  <section class="panel pref-side pref-form">
     <h2>${icon("clock")}Sign-in activity</h2>
     <p>Review recent sign-ins and activity on your account.</p>
     <a href="/dashboard/my-log">View my activity ${icon("arrow")}</a>
+    ${member ? `<hr><h2>Account deletion</h2>
+      <form method="post" action="/dashboard/deletion-request">${token}
+      ${removal ? `<p>Your request is pending System Admin review. You can withdraw it before approval.</p>
+        <button name="action" value="withdraw">Withdraw request</button>` :
+      `<p>A System Admin must approve your request within seven days. Approval permanently removes your account and credentials. Audit and work records remain.</p>
+        <label>Current password<input type="password" required name="currentPassword" autocomplete="current-password" maxlength="50"></label>
+        <button class="request-deletion" name="action" value="request">Request account deletion</button>`}
+      </form>` : ""}
   </section>`;
 
   const panels = { general, privacy: privacy.settings(user, csrf), location, password: security };

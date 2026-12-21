@@ -114,7 +114,77 @@ for (const event of ["click", "focusin"]) {
   });
 }
 
+const notificationBell = document.querySelector('button[popovertarget="notifications"]');
+async function markNotificationsSeen() {
+  const id = notificationBell?.dataset.unread;
+  if (!id) return;
+  const csrf = document.querySelector('form[action="/logout"] input[name="csrf"]').value;
+  try {
+    const response = await fetch("/dashboard/notifications/seen", {
+      method: "POST", body: new URLSearchParams({ id, csrf }), keepalive: true,
+    });
+    if (response.status === 204 && notificationBell.dataset.unread === id) {
+      delete notificationBell.dataset.unread;
+      notificationBell.setAttribute("aria-label", "Notifications");
+    }
+  } catch {
+    // Keep the indicator and retry when the bell opens again.
+  }
+}
+document.querySelector("#notifications")?.addEventListener("toggle", event => {
+  if (event.newState === "open") markNotificationsSeen();
+});
+if (document.querySelector(".notice-inbox")) markNotificationsSeen();
+
+const recipients = [...document.querySelectorAll('.audience-options input')];
+function validateRecipients() {
+  recipients[0].setCustomValidity(recipients.some(box => box.checked) ? "" : "Choose at least one audience.");
+}
+if (recipients.length) {
+  validateRecipients();
+  for (const box of recipients) box.addEventListener("change", () => {
+    if (box.checked) {
+      for (const other of recipients) {
+        if (other !== box && (box.value === "all" || other.value === "all")) other.checked = false;
+      }
+    }
+    validateRecipients();
+  });
+}
+
+const moderatorTabs = [...document.querySelectorAll('.moderator-tabs [role="tab"]')];
+function showModeratorCategory(key) {
+  const current = moderatorTabs.find(tab => tab.dataset.category === key) || moderatorTabs[0];
+  for (const tab of moderatorTabs) {
+    const active = tab === current;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+  }
+}
+for (const [index, tab] of moderatorTabs.entries()) {
+  tab.addEventListener("click", () => {
+    const key = tab.dataset.category;
+    showModeratorCategory(key);
+    if (location.hash !== "#" + key) {
+      const url = new URL(location.href);
+      url.hash = key;
+      history.pushState(null, "", url);
+    }
+  });
+  tab.addEventListener("keydown", event => {
+    const count = moderatorTabs.length;
+    const next = { ArrowLeft: (index + count - 1) % count, ArrowRight: (index + 1) % count, Home: 0, End: count - 1 };
+    if (!Object.hasOwn(next, event.key)) return;
+    event.preventDefault();
+    const target = moderatorTabs[next[event.key]];
+    target.focus();
+    target.click();
+  });
+}
+
 function openAdminEntry() {
+  if (moderatorTabs.length) showModeratorCategory(location.hash.slice(1) || moderatorTabs[0].parentElement.dataset.initial);
   const entry = document.querySelector(".access-entry:target");
   if (entry) {
     entry.scrollIntoView({ block: "center" });
@@ -125,6 +195,9 @@ window.addEventListener("hashchange", openAdminEntry);
 openAdminEntry();
 
 function syncGroups(form) {
+  const available = form.querySelectorAll('.permission-groups input[name="permissions"]');
+  const countText = [...available].filter(box => box.checked).length + " of " + available.length + " permissions";
+  for (const counter of form.querySelectorAll("[data-access-count]")) counter.textContent = countText;
   for (const group of form.querySelectorAll(".permission-group")) {
     const boxes = group.querySelectorAll('input[name="permissions"]');
     const count = [...boxes].filter(box => box.checked).length;
@@ -144,6 +217,28 @@ for (const form of document.querySelectorAll("form.grant")) {
   if (!form.querySelector(".permission-group")) continue;
   const preset = form.querySelector(".preset");
   const boxes = [...form.querySelectorAll('.permission-groups input[name="permissions"]')];
+  const picker = form.querySelector(".category-picker");
+  if (picker) {
+    let previous;
+    form.querySelector(".open-categories").onclick = () => {
+      previous = { checked: boxes.map(box => box.checked), preset: preset.value };
+      picker.showModal();
+      picker.querySelector(".permission-groups").scrollTop = 0;
+    };
+    function cancelSelection() {
+      boxes.forEach((box, index) => { box.checked = previous.checked[index]; });
+      preset.value = previous.preset;
+      syncGroups(form);
+    }
+    picker.addEventListener("cancel", cancelSelection);
+    for (const button of picker.querySelectorAll("[data-cancel-categories]")) {
+      button.onclick = () => {
+        cancelSelection();
+        picker.close();
+      };
+    }
+    picker.querySelector("[data-apply-categories]").onclick = () => picker.close();
+  }
   for (const button of form.querySelectorAll("[data-permissions]")) {
     button.addEventListener("click", () => {
       for (const box of boxes) box.checked = button.dataset.permissions === "all";

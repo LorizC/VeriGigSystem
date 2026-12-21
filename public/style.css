@@ -279,3 +279,21 @@ p {
 @keyframes dismiss {
   to { opacity: 0; visibility: hidden; }
 }
+
+.recovery-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.recovery-nav a:first-child {
+  padding: 10px 20px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  text-decoration: none;
+  font-weight: 600;
+}
+.recovery-nav a:first-child:hover {
+  background: #edf0ff;
+}

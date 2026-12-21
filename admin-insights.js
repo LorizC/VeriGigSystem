@@ -67,12 +67,12 @@ function render({ insights, stats, section, esc }, { cards, bars, registrations 
       ${rows.length ? table(["Job", "Saved", "Yes", "No", "Good match"],
         rows.map(r => [esc(r.job.title), r.saved, r.yes, r.no, rate(r.yes, r.no)])) : "<p>No feedback yet.</p>"}</article>`;
   }
-  return heading("Credential oversight", "Live moderator access") +
-    `<div class="panels"><article class="panel monitor"><h2>Review coverage</h2>
+  return heading("Verification summary", "Platform totals") +
+    `<div class="panels"><article class="panel monitor"><h2>Moderator permissions</h2>
       <p>Active moderators with each permission. A moderator may cover more than one task.</p>
       ${table(["Task", "Moderators"], ["Review credentials", "Verify documents", "View verification records"].map((task, i) => [task, coverage[i]]))}
-      <a href="/dashboard/access">Manage moderator access →</a></article>
-      <article class="panel monitor"><h2>Credential records</h2>
+      </article>
+      <article class="panel monitor"><h2>Submissions by status</h2>
       ${rows.length ? table(["Status", "Count"], rows.map(row => [esc(row._id), row.count])) : "<p>No credential submissions yet.</p>"}</article></div>`;
 }
 

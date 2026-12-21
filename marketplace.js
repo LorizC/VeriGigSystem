@@ -31,6 +31,7 @@ const clean = (value, max) => typeof value === "string" && value.trim().length <
 const validId = id => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
 const reviewOptions = ["Dismissed", "Needs investigation"];
 const skillsOf = text => list(text.toLowerCase());
+const { skillMatcher, version } = require("./skill-match");
 
 // A selected multi-milestone posting remains the application record. Each milestone
 // gets its own independently funded contract. Stable IDs allow a retry after interruption.
@@ -47,7 +48,7 @@ async function createMilestones(job) {
 async function matches(user, config) {
   const skills = skillsOf(user.jobSkills || "");
   if ((!skills.length && !user.city) || !config.recommendations) return [];
-  const signature = JSON.stringify([skills, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
+  const signature = JSON.stringify([version, skills, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
   const cache = user.matchCache;
   let scores;
   if (cache?.signature === signature && cache.at > Date.now() - config.refreshHours * 3600000) scores = cache.scores;
@@ -56,15 +57,16 @@ async function matches(user, config) {
       { $group: { _id: null, count: { $sum: 1 }, rating: { $avg: "$rating" } } }]);
     const jobs = await Job.find({ state: "Open", owner: { $ne: user.id } }).sort({ createdAt: -1 }).limit(500).select("skills city").lean();
     const total = config.skillWeight + config.experienceWeight + config.ratingWeight;
-    scores = jobs.map(job => {
-      const required = skillsOf(job.skills);
-      const overlap = required.filter(skill => skills.includes(skill)).length / Math.max(1, required.length);
-      const score = Math.round(100 * (overlap * config.skillWeight +
+    const listings = jobs.map(job => skillsOf(job.skills || ""));
+    const similarity = skillMatcher(skills, listings);
+    scores = jobs.map((job, index) => {
+      const match = similarity(listings[index]);
+      const score = Math.round(100 * (match * config.skillWeight +
         Math.min((history?.count || 0) / 10, 1) * config.experienceWeight +
         (history?.rating || 0) / 5 * config.ratingWeight) / total);
       const local = !!user.city && bookings.cityKey(user.city) === bookings.cityKey(job.city);
       return { id: String(job._id), local, score: Math.min(100, score + (local ? 15 : 0)) };
-    }).filter(row => (skills.length || row.local) && row.score >= config.minScore).sort((a,b) => b.score - a.score || Number(b.local) - Number(a.local));
+    }).filter(row => (skills.length || row.local) && row.score > 0 && row.score >= config.minScore).sort((a,b) => b.score - a.score || Number(b.local) - Number(a.local));
     if (config.refreshHours) await mongoose.model("User").updateOne({ _id: user.id },
       { $set: { matchCache: { signature, at: Date.now(), scores } } });
   }
@@ -301,7 +303,7 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
     <input type="search" aria-label="Title or skill" placeholder="Title or skill" maxlength="60" name="q" value="${esc(search)}">
     <button>Search</button>${search ? '<a href="/dashboard/board">Clear</a>' : ""}</form>`;
   if (section === "board" && config.recommendations) {
-    tools += `<article class="panel"><h2>Recommended jobs</h2><p>Scores use skill overlap, completed milestones and client ratings. Jobs in your city get 15 extra points, up to 100. <a href="/dashboard/preferences#location">Set city</a></p>
+    tools += `<article class="panel"><h2>Recommended jobs</h2><p>Scores combine skill similarity, completed milestones and client ratings. Rarer skills carry more weight. Jobs in your city get 15 extra points, up to 100. <a href="/dashboard/preferences#location">Set city</a></p>
       ${form(null, "skills", "Update matches", `<label>My skills, separated by commas<input type="text" name="skills" maxlength="250" value="${esc(user.jobSkills || "")}"></label>`)}
       ${market.suggestions.map(s => `<p><a href="/dashboard/board?q=${encodeURIComponent(s.title.slice(0, 60))}">${esc(s.title)}</a> · ${s.score}%${s.local ? " · In your city" : ""}</p>`).join("") || "<p>No matches yet. Add skills or browse open jobs below.</p>"}</article>`;
   }
