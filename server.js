@@ -89,7 +89,7 @@ const Settings = mongoose.models.Settings || mongoose.model("Settings", new mong
 const hash = (s) => crypto.createHash("sha256").update(s).digest("hex");
 const token = () => crypto.randomBytes(32).toString("hex");
 const email = (v) => (typeof v === "string" ? v.trim().toLowerCase() : "");
-const { emailPattern, workspacePattern, searchPattern, passwordCharacters, usernamePattern, phonePattern } = require("./input-rules");
+const { emailPattern, workspacePattern, searchPattern, passwordCharacters, usernamePattern, phonePattern, profileCity } = require("./input-rules");
 const validEmail = (v) => typeof v === "string" && v.length <= 254 && emailPattern.test(v);
 const validLoginPassword = (v) =>
   typeof v === "string" &&
@@ -157,6 +157,43 @@ app.use(express.urlencoded({ extended: false, limit: "10kb" }));
 // A 10 MB credential takes about 13.34 MB after base64 encoding.
 app.use("/dashboard/documents", express.json({ limit: "14mb" }));
 app.use("/assets", express.static("public"));
+app.get("/api/marketplace-stats", async (req, res) => {
+  const now = new Date();
+  const [online, verified, [reviews]] = await Promise.all([
+    sessionCollection.distinct("loginAccount", {
+      endAt: { $gt: now }, closing: { $ne: true }, loginRole: { $in: ["client", "freelancer"] }
+    }),
+    credentials.Credential.aggregate([
+      { $match: { status: "Verified", $or: [{ expires: null }, { expires: { $gt: now } }] } },
+      { $group: { _id: "$owner" } },
+      { $set: { userId: { $convert: { input: "$_id", to: "objectId", onError: null } } } },
+      { $lookup: { from: User.collection.name, localField: "userId", foreignField: "_id", as: "user",
+        pipeline: [{ $match: { role: "freelancer", suspended: { $ne: true } } }, { $project: { _id: 1 } }] } },
+      { $match: { "user.0": { $exists: true } } },
+      { $count: "count" }
+    ]),
+    mongoose.model("Job").aggregate([
+      { $match: { state: "Completed" } },
+      { $facet: {
+        clients: [
+          { $match: { rating: { $gte: 1, $lte: 5 } } },
+          { $group: { _id: "$owner", average: { $avg: "$rating" } } },
+          { $group: { _id: null, percent: { $avg: { $cond: [{ $gte: ["$average", 4] }, 100, 0] } } } }
+        ],
+        ratings: [
+          { $project: { stars: ["$rating", "$clientRating"] } },
+          { $unwind: "$stars" },
+          { $match: { stars: { $gte: 1, $lte: 5 } } },
+          { $group: { _id: null, average: { $avg: "$stars" } } }
+        ]
+      } }
+    ])
+  ]);
+  res.set("Cache-Control", "public, max-age=60, s-maxage=60").json({
+    active: online.length, verified: verified[0]?.count ?? 0,
+    satisfaction: reviews?.clients[0]?.percent ?? null, rating: reviews?.ratings[0]?.average ?? null
+  });
+});
 app.use(
   session({
     name: "auth.sid",
@@ -888,7 +925,7 @@ app.post("/reset-password", authLimit(), async (req, res) => {
     res.redirect("/login");
   });
 });
-const { navigation, moderatorPages, accountStats, userWorkspace } = require("./dashboard-pages");
+const { navigation, moderatorPages, userWorkspace, monitoringCity } = require("./dashboard-pages");
 const { renderDashboard } = require("./dashboard");
 const marketplace = require("./marketplace");
 const privacy = require("./market-privacy");
@@ -916,6 +953,8 @@ async function authenticated(req, res, next) {
     return res.redirect("/login");
   if (req.method === "GET" && req.params.section === "admins" && u.role === "systemadmin")
     return res.redirect("/dashboard/access" + req.originalUrl.slice(req.path.length));
+  if (req.method === "GET" && req.params.section === "insights" && u.role === "systemadmin")
+    return res.redirect("/dashboard" + (req.query.days === "30" ? "?days=30" : "") + "#analytics");
   req.baseRole = u.role;
   if (["client", "freelancer"].includes(u.role) && ["client", "freelancer"].includes(req.session.workspaceRole))
     u.role = req.session.workspaceRole;
@@ -1030,16 +1069,15 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const Job = mongoose.model("Job");
   const work = workspace && (overview || Object.hasOwn(workspace.pages, section))
     ? await workspace.load(Job, u, section, req.query, req.config) : null;
-  const review = u.role === "moderator" ? await moderation.load(section, u, Job, credentials.Credential) : null;
+  const review = u.role === "moderator" ? await moderation.load(section, u) : null;
   const credentialInsights = section === "cases" && req.pages.some(([key]) => key === "credential-review")
     ? await require("./admin-insights").load("credential-review", User, Job, credentials.Credential) : null;
-  const insights = ["insights", "matches"].includes(section)
+  const insights = section === "matches"
     ? await require("./admin-insights").load(section, User, Job, credentials.Credential) : null;
   const overviewData = overview && (owner || u.role === "moderator")
     ? await require("./staff-overview").load(req, { User, Job, Credential: credentials.Credential, AuthEvent,
       Removal: operations.Removal, Settings, sessionCollection, preview }) : null;
-  const stats = overviewData?.stats || (section === "insights" && owner
-    ? await accountStats(User, true, req.query.days === "30" ? 30 : 7) : null);
+  const stats = overviewData?.stats;
   const admins = owner && overview
     ? await User.find({ role: "moderator", suspended: { $ne: true } }).select("name role permissions").sort({ name: 1 })
     : [];
@@ -1049,7 +1087,8 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const historyPage = showHistory && typeof requestedPage === "string" &&
     /^[1-9]\d{0,5}$/.test(requestedPage) ? Number(requestedPage) : 1;
   const history = canAudit && (overview || showHistory) ? await User.aggregate([
-    { $project: { accessHistory: 1 } },
+    ...(!owner && u.city?.trim() ? [{ $match: { $or: [{ role: { $in: ["systemadmin", "moderator"] } }, monitoringCity(u)] } }] : []),
+    { $project: { accessHistory: 1, ...(showHistory ? { email: 1, role: 1 } : {}) } },
     { $unwind: { path: "$accessHistory", includeArrayIndex: "entry" } },
     ...(overviewData ? [{ $match: { "accessHistory.at": overviewData.range.match } }] : []),
     { $sort: { "accessHistory.at": -1, _id: -1, entry: -1 } },
@@ -1077,16 +1116,17 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
       if ((adminView || accounts) && /^[a-f0-9]{24}$/i.test(query)) matches.push({ _id: query });
       filter.$and = [{ $or: matches }];
     }
+    Object.assign(filter, monitoringCity(u));
     const total = await User.countDocuments(filter);
     const pages = Math.max(1, Math.ceil(total / size));
     const page = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
     const canManage = accounts || (!adminView && (u.permissions.includes("suspendUsers") || u.permissions.includes("deleteUsers")));
-    const fields = adminView ? "name email createdAt lastLoginAt permissions accessUntil role sessionVersion _id" :
+    const fields = adminView ? "name email createdAt lastLoginAt permissions accessUntil suspended role sessionVersion _id" :
       "name email role suspended " + (accounts || u.permissions.includes("monitor") ? "createdAt lastLoginAt " : "") +
       (canManage ? "_id sessionVersion" : "-_id");
-    const rows = await User.find(filter).select(fields)
+    const rows = await User.find(filter).select(fields + " city")
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean();
-    monitoring = { rows, total, query, page, pages, roleFilter, status };
+    monitoring = { rows, total, query, page, pages, roleFilter, status, city: u.city };
     if (accounts) monitoring.removals = await operations.removalPanel(req, esc);
   }
   const notice = req.session.notice;
@@ -1114,7 +1154,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const grantsPaused = settings?.allowedGrants?.length === 0;
   const available = grantable(u, settings?.allowedGrants);
   let credentialPanel = await credentials.panel(req, section, esc);
-  if (section === "cases") {
+  if (review) {
     review.credentialInsights = credentialInsights;
     review.documents = credentialPanel;
     credentialPanel = "";
@@ -1195,6 +1235,13 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
   if (contactPhone && !phonePattern.test(contactPhone)) return finish("Enter exactly 11 digits for your contact number.");
   const fields = { username, contactPhone };
   const unset = {};
+  if (req.body.city !== undefined) {
+    const city = profileCity(req.body.city);
+    if (city === null)
+      return finish("Enter a city or municipality of up to 80 characters.");
+    fields.city = city;
+    if (fields.city !== req.user.city) unset.matchCache = 1;
+  }
   if (privacy.roles.includes(req.user.role)) {
     for (const [key, network] of Object.entries(networks)) {
       const value = req.body[key];
@@ -1282,6 +1329,7 @@ app.post(["/dashboard/users", "/dashboard/accounts"], authenticated, confirmatio
       !validReason(action, reason)) return res.sendStatus(400);
   const filter = {
     _id: new mongoose.Types.ObjectId(id),
+    ...monitoringCity(req.user),
     $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }],
     sessionVersion: version === "0" ? { $in: [0, null] } : Number(version),
   };
@@ -1338,7 +1386,7 @@ app.post("/dashboard/access", authenticated, confirmationLimit, async (req, res)
     const target = email(req.body.email);
     if (!validEmail(target)) return res.sendStatus(400);
     if (req.config.maxModerators && await User.countDocuments({ role: "moderator" }) >= req.config.maxModerators) return res.status(409).send("Moderator limit reached.");
-    filter = { email: target, emailVerified: { $ne: false }, suspended: { $ne: true }, $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }] };
+    filter = { email: target, ...monitoringCity(req.user), emailVerified: { $ne: false }, suspended: { $ne: true }, $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }] };
   } else if (["update", "revoke"].includes(action) && typeof id === "string"
       && /^[a-f\d]{24}$/.test(id) && typeof version === "string" && /^\d{1,12}$/.test(version)) {
     filter = { _id: id, role, sessionVersion: Number(version) };
