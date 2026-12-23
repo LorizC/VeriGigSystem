@@ -92,7 +92,7 @@ async function submit(req, res) {
   if (action === "skills" && freelancer) {
     if (typeof req.body.skills !== "string" || req.body.skills.length > 250) return res.sendStatus(400);
     await mongoose.model("User").updateOne({ _id: id }, { $set: { jobSkills: req.body.skills.trim() }, $unset: { matchCache: 1 } });
-    return done("board", "Matching skills saved.");
+    return done(req.body.source === "overview" ? "overview" : "board", "Matching skills saved.");
   }
   if (action === "publish" && client) {
     const title = clean(req.body.title, 90);
@@ -411,4 +411,4 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
     <div class="results">${page > 1 ? link(page - 1, "Previous") : ""}${more ? link(page + 1, "Next") : ""}</div></section>`;
 }
 
-module.exports = { submit, load, render };
+module.exports = { submit, load, render, matches };

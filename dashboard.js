@@ -94,7 +94,7 @@ function renderDashboard(context) {
   const config = context.config || require("./system-settings").defaults;
 
   const avatar = user.profilePhoto ? `<img class="avatar" src="${esc(user.profilePhoto)}" alt="">` :
-    `<b class="avatar" aria-hidden="true">${esc(user.name[0])}</b>`;
+    `<b class="avatar" aria-hidden="true">${esc(user.role === "freelancer" ? user.name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join("").toUpperCase() : user.name[0])}</b>`;
   const heading = roles[user.role] || "User";
   const staffChat = user.role === "systemadmin" || user.role === "moderator";
   const freelancer = user.role === "freelancer" && userWorkspace();
@@ -116,10 +116,12 @@ ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : "
 <script defer src="/assets/session.js" data-page="${context.pageId || ""}" data-idle="${context.idleMs || ""}"></script>
 <script defer src="/assets/dashboard.js"></script>
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff-chat.css"><script defer src="/assets/staff-chat.js"></script>' : ""}
-${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}</head>
+${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
+${freelancer ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}</head>
 <body class="${freelancer ? "freelancer" : ""}">
-<aside id="sidebar">
-  <strong class="brand"><img width="30" height="30" alt="" src="${logo}"><span>${esc(workspace)}</span></strong>
+<aside id="sidebar" ${freelancer ? 'popover' : ''}>
+  ${freelancer ? `<div class="vg-identity">${avatar}<strong>${esc(user.name)}</strong><button popovertarget="settings" aria-label="Settings">${icon("settings")}</button></div>` :
+    `<strong class="brand"><img width="30" height="30" alt="" src="${logo}"><span>${esc(workspace)}</span></strong>`}
   <nav aria-label="Workspace">
     <small>${freelancer ? "VeriGig / Freelancer" : heading}</small>
     ${links}
@@ -130,14 +132,14 @@ ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.
 </aside>
 <button id="shade" aria-label="Close sidebar" tabindex="-1"></button>
 <div id="workspace">
-<header>
+${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread) : `<header>
   <button id="menu" aria-label="Toggle sidebar" aria-controls="sidebar">${icon("menu")}</button>
   <h1>${title}</h1>
   <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"
     ${unread ? `data-unread="${latest._id}"` : ""}>${icon("bell")}</button>
   <button popovertarget="settings" aria-label="Settings">${icon("settings")}</button>
   <a href="/dashboard/account" aria-label="Account Profile">${avatar}</a>
-</header>
+</header>`}
 <section popover id="notifications"><h2>Notifications</h2>
   <div class="notice-preview">${noticeRows(context.notifications, config, esc)}</div>
   <a class="notice-link" href="/dashboard/notifications">View all notifications ${icon("arrow")}</a>
@@ -152,10 +154,11 @@ ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.
     </form>` : ""}
 </section>
 <main>
+  ${freelancer && section !== "overview" ? `<h1 class="vg-page-title">${title}</h1>` : ""}
   ${config.maintenance ? '<p class="notice">Maintenance mode is active.</p>' : ""}
   ${config.announcement ? `<p class="notice">${esc(config.announcement)}</p>` : ""}
   ${config.support ? `<p>Support · ${esc(config.support)}</p>` : ""}
-  ${context.credentialPanel || ""}
+  ${freelancer && section === "overview" ? "" : context.credentialPanel || ""}
   ${user.role === "moderator" && user.accessUntil ? `<p class="notice">Moderator access ends ${accessDate(user.accessUntil)} (Manila).</p>` : ""}
   ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ""}
   ${section === "account" ? require("./profile").render(context, icon, heading) : pageContent(context)}

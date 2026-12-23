@@ -3,6 +3,12 @@
 @import '@fontsource-variable/inter/index.css';
 
 @theme {
+  --font-sans: 'Inter Variable', system-ui, sans-serif;
+  --font-semi: 'Inter Variable', system-ui, sans-serif;
+  --font-boldface: 'Inter Variable', system-ui, sans-serif;
+  --font-extra: 'Inter Variable', system-ui, sans-serif;
+  --color-night: #120f1d;
+  --color-wash: #f4f2ee;
   --font-regular: 'Inter Variable', sans-serif;
   --font-medium-face: 'Inter Variable', sans-serif;
   --font-semibold-face: 'Inter Variable', sans-serif;

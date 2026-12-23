@@ -6,6 +6,8 @@ A Node.js and Express app with email verification, password recovery, and a prot
 
 ## Quick start
 
+The home page at `/` links to the searchable sample catalog at `/#/skills`. The supplied example profile at `/#/profile` can be edited at `/#/edit-profile` until the page reloads. Live bookings and account updates stay in `/dashboard/bookings` and `/dashboard/account`.
+
 The VeriGig React interface lives in `frontend/`. Express serves the included build from `public/verigig/`. After editing the interface, run `npm ci --prefix frontend` once and `npm run build --prefix frontend` to refresh the served files. Open `/login`, `/signup`, `/signup#client-sign-up`, or `/forgot-password`. The server opens `/verify` for pending codes. Signed-in freelancers can open `/credentials` for multi-file upload and `/dashboard/credentials` for review status.
 
 Run `node frontend/smoke.mjs` with Edge and local MongoDB installed to exercise the interface. It creates sample accounts and documents in `verigig_ui_test`. Checking “Keep me signed in” allows the session cookie to persist for up to two hours, subject to the configured idle timeout.

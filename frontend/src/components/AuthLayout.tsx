@@ -13,7 +13,7 @@ export default function AuthLayout({ variant, children, roleTransition }: { vari
     <div className={`grid min-h-dvh bg-[#faf9f7] md:grid-cols-[44.444%_minmax(0,1fr)] ${roleTransition ? 'animate-role' : 'animate-dissolve'}`}>
       <aside className="contents md:flex md:flex-col md:items-start md:justify-between md:gap-10 md:bg-[#120f1d] md:px-[clamp(28px,3.889vw,56px)] md:pt-12 md:pb-11">
         <div className="bg-[#120f1d] px-5 py-5 text-white md:p-0">
-          <a href="#sign-in" className="inline-flex min-h-11 items-center gap-[11px] rounded-xl">
+          <a href="/" aria-label="VeriGig home" className="inline-flex min-h-11 items-center gap-[11px] rounded-xl">
             <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent"><Icon name="shield" /></span>
             <span className="flex flex-col gap-px">
               <span className="font-extra-face text-[21px] font-extrabold tracking-[-0.5px]">VeriGig</span>

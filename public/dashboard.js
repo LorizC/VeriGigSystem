@@ -45,9 +45,28 @@ function toggleSidebar(open) {
   document.querySelector("#workspace").inert = mobile.matches && open;
   if (mobile.matches && open) sidebar.querySelector("nav a").focus();
 }
-toggleSidebar(!mobile.matches);
-mobile.onchange = () => toggleSidebar(!mobile.matches);
-menu.onclick = () => toggleSidebar(sidebar.hidden);
+if (!sidebar.hasAttribute("popover")) {
+  toggleSidebar(!mobile.matches);
+  mobile.onchange = () => toggleSidebar(!mobile.matches);
+  menu.onclick = () => toggleSidebar(sidebar.hidden);
+}
+const home = document.querySelector("section.vg-home");
+if (home) {
+  for (const button of home.querySelectorAll("[data-open]"))
+    button.onclick = () => document.getElementById(button.dataset.open).showModal();
+  for (const button of home.querySelectorAll("[data-close]"))
+    button.onclick = () => button.closest("dialog").close();
+  function showFeed() {
+    const skills = location.hash === "#skills";
+    document.getElementById("projects").hidden = skills;
+    for (const link of home.querySelectorAll("[data-feed]"))
+      link.setAttribute("aria-current", String(link.dataset.feed === (skills ? "skills" : "projects")));
+    for (const link of document.querySelectorAll(".vg-top [data-section]"))
+      link.setAttribute("aria-current", link.dataset.section === (skills ? "skills" : "overview") ? "page" : "false");
+  }
+  window.addEventListener("hashchange", showFeed);
+  showFeed();
+}
 function closeDrawer() {
   toggleSidebar(false);
   menu.focus();

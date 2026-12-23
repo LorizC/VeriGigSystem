@@ -367,7 +367,8 @@ const forgot = (req, res, msg = "") =>
       '<a href="/login">Back to login</a>',
     msg,
   );
-app.get("/", (req, res) => res.redirect("/login"));
+app.get("/", (req, res) => res.sendFile("index.html", { root: "public/verigig" }));
+app.get("/skills", (req, res) => res.redirect("/#/skills" + new URL(req.originalUrl, BASE_URL).search));
 app.get("/login", (req, res) => {
   const created = req.session.accountCreated;
   delete req.session.accountCreated;
@@ -1018,7 +1019,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const workspace = u.role === "freelancer" && userWorkspace();
   const Job = mongoose.model("Job");
   const work = workspace && (overview || Object.hasOwn(workspace.pages, section))
-    ? await workspace.load(Job, u, section, req.query) : null;
+    ? await workspace.load(Job, u, section, req.query, req.config) : null;
   const review = u.role === "moderator" ? await moderation.load(section, u, Job, credentials.Credential) : null;
   const credentialInsights = section === "cases" && req.pages.some(([key]) => key === "credential-review")
     ? await require("./admin-insights").load("credential-review", User, Job, credentials.Credential) : null;
