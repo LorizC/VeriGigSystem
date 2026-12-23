@@ -1,5 +1,7 @@
 {
   "rewrites": [
+    { "source": "/", "destination": "/verigig/index.html" },
+    { "source": "/assets/verigig/:path*", "destination": "/verigig/:path*" },
     { "source": "/assets/:file", "destination": "/:file" }
   ]
 }
