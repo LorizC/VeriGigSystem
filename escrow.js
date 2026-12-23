@@ -200,9 +200,9 @@ function render(data, user, csrf, esc, cards) {
       <button name="action" value="resolve">Confirm settlement</button></form></details>`;
     return html;
   }
-  return `<section class="market"><div class="intro"><h2>${admin ? "Escrow monitor" : "Escrow disputes"}</h2>
+  return `<section class="market" aria-label="${admin ? "Escrow monitor" : "Escrow disputes"}">
+    <div class="intro"><p>Local Ethereum simulation · One contract per funded job · Test credits have no cash value.</p>
     ${admin ? '<button id="print-report">Print or save as PDF</button>' : ""}</div>
-    <p>Local Ethereum simulation · One contract per funded job · Test credits have no cash value.</p>
     ${admin ? cards([["Contracts", stats.count, "Projects"], ["Locked", credits(stats.locked), "shield"],
       ["Released", credits(stats.released), "wallet"], ["Refunded", credits(stats.refunded), "Reports"]]) +
       `<article class="panel"><details><summary>Failed transactions · Latest 20</summary>

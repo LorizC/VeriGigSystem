@@ -1,11 +1,4 @@
 async function load(section, User, Job, Credential, totalsOnly = false) {
-  if (section === "insights") {
-    const rows = await User.aggregate([
-      { $match: { role: { $in: ["freelancer", "client", "moderator", "systemadmin"] } } },
-      { $group: { _id: "$role", count: { $sum: 1 }, suspended: { $sum: { $cond: ["$suspended", 1, 0] } } } },
-    ]);
-    return { rows };
-  }
   if (section === "matches") {
     // Join feedback to existing jobs only. Old catalog identifiers are not job IDs.
     const rows = await User.aggregate([
@@ -39,26 +32,11 @@ function table(headers, rows) {
     <tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
-function tabs(section, key, choices, selected) {
-  return `<div class="period">${choices.map(value =>
-    `<a href="/dashboard/${section}?${key}=${encodeURIComponent(value)}" ${value === selected ? 'aria-current="page"' : ""}>${value}${key === "days" ? " days" : ""}</a>`).join("")}</div>`;
-}
-
-function render({ insights, stats, section, esc }, { cards, bars, registrations }) {
+function render({ insights, section, esc }, { cards }) {
   const { rows, coverage } = insights;
   const heading = (title, source) => `<div class="intro"><div><small>VeriGig · ${source}</small><h2>${title}</h2></div>
     <button id="print-report">Print or save as PDF</button></div>`;
   const sum = key => rows.reduce((n, row) => n + (row[key] || 0), 0);
-  if (section === "insights") {
-    const days = stats.series.length;
-    const roles = [["freelancer", "Freelancers"], ["client", "Clients"], ["moderator", "Moderators"], ["systemadmin", "System Admins"]];
-    return heading("Platform analytics", "Live accounts") +
-      `<div class="intro"><p>Last ${days} days · Manila time</p>${tabs(section, "days", [7, 30], days)}</div>` +
-      cards([["Accounts", stats.total, "people"], ["New accounts", stats.series.reduce((n, r) => n + r[1], 0), "profile"],
-        ["Signed in", stats.active, "clock"], ["Suspended", sum("suspended"), "shield"]]) +
-      `<div class="analytics">${registrations(stats)}${bars("Accounts by role", "Current accounts including suspensions",
-        roles.map(([key, label]) => [label, rows.find(r => r._id === key)?.count || 0]))}</div>`;
-  }
   if (section === "matches") {
     const rate = (yes, no) => yes + no ? Math.round(100 * yes / (yes + no)) + "%" : "Unrated";
     return heading("Recommendation feedback", "Published jobs") +

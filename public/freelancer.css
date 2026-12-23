@@ -4,22 +4,22 @@
   font-display: swap;
   src: url("/assets/verigig/assets/inter-latin-wght-normal-B-_oQOMI.woff2") format("woff2");
 }
-body.freelancer {
+body.vg-shell {
   --accent:#4f46e5;
   --vg:#4f46e5;
   --gutter:max(5.55vw, (100vw - 1180px) / 2);
   font-family:Inter, "Segoe UI", sans-serif;
   -webkit-font-smoothing:antialiased;
 }
-.freelancer:not(.dark) {
+.vg-shell:not(.dark) {
   --bg:#f4f2ee;
   --panel:white;
   --line:#e4e2dc;
   --ink:#111118;
   --muted:#666679;
 }
-.freelancer.dark { --vg:#b6b2ff }
-.freelancer main { max-width:none; padding:29px var(--gutter) 50px }
+.vg-shell.dark { --vg:#b6b2ff }
+.vg-shell main { max-width:none; padding:29px var(--gutter) 50px }
 .vg-top {
   height:62px;
   padding:0 var(--gutter);
@@ -35,15 +35,15 @@ body.freelancer {
 .vg-logo b { display:grid; place-items:center; width:31px; height:31px; border-radius:9px; color:white; background:var(--accent); font-size:16px }
 .vg-top nav { gap:8px; margin:auto; white-space:nowrap }
 .vg-top nav a { border-radius:22px; padding:6px 13px; color:var(--muted) }
-.vg-top nav a:hover,.vg-top nav a[aria-current=page],.freelancer #sidebar a[aria-current] { color:#463be6; background:#eef2ff }
+.vg-top nav a:hover,.vg-top nav a[aria-current=page],.vg-shell #sidebar a[aria-current] { color:#463be6; background:#eef2ff }
 .vg-top nav a[aria-current=page] { font-weight:600 }
 .vg-credit { border:1px solid #a7f3d0; border-radius:22px; color:#047857; background:#ecfdf5; padding:4px 10px; font-size:11px; white-space:nowrap }
 .vg-top button { padding:4px; gap:8px }
 .vg-top svg { width:17px; height:17px }
 .vg-top .avatar,.vg-identity .avatar { margin:0; background:#111118; color:white; width:31px; height:31px; font-size:11px; object-fit:cover }
 .vg-top #menu { padding-right:0; font-size:9px }
-.freelancer #sidebar:not(:popover-open) { display:none }
-.freelancer #sidebar,.freelancer #settings,.freelancer #notifications {
+.vg-shell #sidebar:not(:popover-open) { display:none }
+.vg-shell #sidebar,.vg-shell #settings,.vg-shell #notifications {
   inset:56px var(--gutter) auto auto;
   max-height:calc(100dvh - 76px);
   height:auto; width:min(330px,92vw); overflow:auto;
@@ -52,12 +52,12 @@ body.freelancer {
 }
 .vg-identity { gap:10px; margin-bottom:10px; overflow-wrap:anywhere }
 .vg-identity button { margin:0 0 0 auto; width:auto }
-.freelancer #sidebar nav small { display:none }
-.freelancer #sidebar .nav-category,.freelancer #sidebar form { border-color:var(--line); margin:8px 0; padding-top:8px }
-.freelancer #sidebar .nav-category h2 { color:var(--muted); font-size:10px }
-.freelancer #sidebar :is(a,button) { padding:7px 10px; font-size:13px; gap:10px; font-weight:550 }
-.freelancer #sidebar :is(a,button):hover { background:var(--bg); color:var(--ink) }
-.freelancer #sidebar svg { width:17px; height:17px }
+.vg-shell #sidebar nav small { display:none }
+.vg-shell #sidebar .nav-category,.vg-shell #sidebar form { border-color:var(--line); margin:8px 0; padding-top:8px }
+.vg-shell #sidebar .nav-category h2 { color:var(--muted); font-size:10px }
+.vg-shell #sidebar :is(a,button) { padding:7px 10px; font-size:13px; gap:10px; font-weight:550 }
+.vg-shell #sidebar :is(a,button):hover { background:var(--bg); color:var(--ink) }
+.vg-shell #sidebar svg { width:17px; height:17px }
 .vg-page-title { margin:0 0 20px; font-size:24px }
 .vg-home { font-size:13px; line-height:1.4 }
 .vg-home h1,.vg-home h2,.vg-home p { margin:0 }
@@ -121,7 +121,7 @@ a.vg-pill:hover,.vg-home button[data-open=edit-skills]:not(.black):hover { text-
 .vg-modal textarea { width:100%; padding:12px; resize:vertical; font:inherit; font-weight:400; background:var(--bg); border:1px solid var(--line); border-radius:12px; color:inherit }
 .vg-modal form>div { display:flex; justify-content:flex-end; margin-top:14px; gap:10px }
 @media(max-width:1050px) {
-  body.freelancer { --gutter:3vw }
+  body.vg-shell { --gutter:3vw }
   .vg-top nav { gap:2px }
   .vg-top nav a { padding:7px 10px }
   .vg-metrics { gap:10px }
@@ -131,13 +131,13 @@ a.vg-pill:hover,.vg-home button[data-open=edit-skills]:not(.black):hover { text-
   .vg-top { height:auto; flex-wrap:wrap; padding-block:12px; gap:8px }
   .vg-top nav { order:5; width:100%; overflow-x:auto; justify-content:safe center; scrollbar-width:none }
   .vg-logo { margin-right:auto }
-  .freelancer #sidebar,.freelancer #settings,.freelancer #notifications { top:54px }
+  .vg-shell #sidebar,.vg-shell #settings,.vg-shell #notifications { top:54px }
   .vg-columns { grid-template-columns:minmax(0,1fr) }
   .vg-metrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
 @media(max-width:560px) {
-  body.freelancer { --gutter:16px }
-  .freelancer main { padding-top:20px }
+  body.vg-shell { --gutter:16px }
+  .vg-shell main { padding-top:20px }
   .vg-intro { align-items:start; flex-direction:column; gap:12px }
   .vg-home h1 { font-size:23px }
   .vg-card { padding:16px }

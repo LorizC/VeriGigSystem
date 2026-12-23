@@ -6,4 +6,9 @@ const usernamePattern = /^[A-Za-z0-9]{3,30}$/u;
 const phonePattern = /^[0-9]{11}$/u;
 const searchPattern = /^(?!.*--)(?!.*(?:^|[^\p{L}\p{M}])['\u2019])(?!.*['\u2019][^\p{L}])[\p{L}\p{M}\p{N} @._+%\-\u2019']*$/u;
 
-module.exports = { emailPattern, workspacePattern, searchPattern, passwordCharacters, usernamePattern, phonePattern };
+function profileCity(value) {
+  if (typeof value !== "string" || value.length > 80 || /[\x00-\x1f<>]/.test(value)) return null;
+  return value.normalize("NFC").trim().replace(/\s+/g, " ");
+}
+
+module.exports = { emailPattern, workspacePattern, searchPattern, passwordCharacters, usernamePattern, phonePattern, profileCity };

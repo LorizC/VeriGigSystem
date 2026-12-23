@@ -1,6 +1,5 @@
 ﻿const pages = {
   overview: ["Overview", "Dashboard"],
-  insights: ["Platform analytics", "Reports"],
   announcements: ["Announcements", "bell", "postNotices"],
   matches: ["Recommendations", "search", "matches"],
   escrow: ["Projects & escrow", "wallet", "escrowMonitor"],
@@ -25,6 +24,10 @@
   preferences: ["Settings", "settings"],
 };
 
+function greetingName(user) {
+  return user.username?.trim() || user.firstName?.trim() || user.name.trim().split(/\s+/)[0];
+}
+
 function userWorkspace() {
   if (require("node:fs").existsSync(__dirname + "/proposals/VeriGig.js"))
     return require("./proposals/VeriGig").freelancer;
@@ -44,7 +47,7 @@ function navigation(user) {
   });
   return Object.entries(pages).filter(([key]) => {
     if (key === "overview" || key === "account" || key === "preferences" || key === "my-log") return true;
-    if (user.role === "systemadmin") return ["access", "accounts", "settings", "auth-logs", "insights", "announcements"].includes(key);
+    if (user.role === "systemadmin") return ["access", "accounts", "settings", "auth-logs", "announcements"].includes(key);
     if (key === "cases") return user.role === "moderator" && require("./moderation").hasCases(user.permissions);
     if (key === "disputes") return user.role === "moderator" &&
       ["disputes", "evidence", "resolutions", "authorizeEscrow", "resolutionHistory"].some(k => user.permissions?.includes(k));
@@ -56,7 +59,15 @@ function navigation(user) {
 }
 
 const day = 86400000;
-async function accountStats(User, allAccounts, days, endDay) {
+// A missing city on either side leaves the member visible to every authorized moderator.
+function monitoringCity(user) {
+  const city = user.role === "moderator" && user.city?.trim();
+  if (!city) return {};
+  const literal = city.replace(/[.*+?^\${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return { city: { $in: [null, /^\s*$/, new RegExp("^\\s*" + literal + "\\s*$", "i")] } };
+}
+
+async function accountStats(User, allAccounts, days, endDay, location = {}) {
   // Calendar days start at midnight in Manila (UTC+8).
   const today = endDay ?? Math.floor((Date.now() + 8 * 3600000) / day) * day;
   const start = today - (days - 1) * day;
@@ -64,7 +75,7 @@ async function accountStats(User, allAccounts, days, endDay) {
   const until = new Date(+since + days * day);
   const scope = allAccounts ? { role: { $ne: "deleted" } } : { $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }] };
   const [result] = await User.aggregate([
-    { $match: scope },
+    { $match: { ...scope, ...location } },
     { $facet: {
       total: [{ $count: "count" }],
       previous: [{ $match: { createdAt: { $gte: new Date(+since - days * day), $lt: since } } }, { $count: "count" }],
@@ -116,4 +127,4 @@ function moderatorPages(allowed, requested) {
   return { pages, section };
 }
 
-module.exports = { navigation, moderatorPages, accountStats, userWorkspace };
+module.exports = { navigation, moderatorPages, accountStats, userWorkspace, monitoringCity, greetingName };

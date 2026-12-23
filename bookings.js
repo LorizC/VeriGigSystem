@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { profileCity } = require("./input-rules");
 const privacy = require("./market-privacy");
 const work = require("./work-ui");
 const publicRoles = ["freelancer", "client"];
@@ -81,8 +82,8 @@ async function submit(Job, req, res, done) {
   const text = (v, max) => typeof v === "string" && v.trim().length <= max ? v.trim() : "";
   const valid = id => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
   if (body.action === "preferences") {
-    const city = text(body.city, 80);
-    if (!city && body.city !== "") return res.sendStatus(400);
+    const city = profileCity(body.city);
+    if (city === null) return res.sendStatus(400);
     const fields = { city };
     if (!client) fields.bookable = body.bookable === "on";
     await User.updateOne({ _id: user.id, role: { $in: publicRoles } }, { $set: fields, $unset: { matchCache: 1 } });

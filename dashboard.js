@@ -1,6 +1,6 @@
 const { reasons } = require("./action-reasons");
 const { emailPattern, workspacePattern, searchPattern, passwordCharacters } = require("./input-rules");
-const { userWorkspace } = require("./dashboard-pages");
+const { userWorkspace, greetingName } = require("./dashboard-pages");
 const paths = {
   search: "M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0 M16 16l6 6",
   wallet: "M20 8V5H5a2 2 0 0 0 0 4h16v12H5a2 2 0 0 1-2-2V7 M21 13h-6v4h6",
@@ -38,7 +38,7 @@ const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path
 const roles = { systemadmin: "System Admin", moderator: "Moderator", freelancer: "Freelancer User", client: "Client", user: "Freelancer User", admin: "Moderator", superadmin: "System Admin" };
 
 const sidebarCategories = [
-  ["Platform", ["insights", "matches", "escrow", "credential-review"]],
+  ["Platform", ["matches", "escrow", "credential-review"]],
   ["Administration", ["access", "accounts", "users", "settings", "announcements"]],
   ["Moderation", ["cases", "queue", "verification", "guidance", "project-reports", "disputes"]],
   ["Security", ["auth-logs", "activity", "alerts"]],
@@ -89,15 +89,79 @@ function chatWindow(user, full, peer) {
 </div>`;
 }
 
+function staffHeader(pages, section, workspace, logo, role, avatar, unreadId) {
+  const labels = {
+    overview: "Dashboard", accounts: "Accounts", access: "Moderators",
+    settings: "Settings", "auth-logs": "Security", escrow: "Escrow", users: "Accounts",
+    matches: "Matches", disputes: "Disputes"
+  };
+  const primary = pages.filter(([key]) => !["notifications", "staff-profile", "messages", "my-log", "account", "preferences"].includes(key));
+  const order = primary.some(([key]) => key === "accounts")
+    ? ["overview", "accounts", "access", "auth-logs", "settings"]
+    : ["overview", "cases", "queue", "credential-review", "users", "escrow", "disputes", "project-reports"];
+  const rank = ([key]) => order.includes(key) ? order.indexOf(key) : order.length;
+  const tabs = primary.sort((a,b) => rank(a) - rank(b)).slice(0, 5);
+  const current = primary.find(entry => entry[0] === section);
+  if (current && !tabs.includes(current)) tabs[4] = current;
+  const brand = workspace === "Orbit" ? "VeriGig" : workspace;
+  return `<header class="vg-top">
+    <a class="vg-logo" href="/dashboard">${logo ? `<img src="${logo}" width="36" height="36" alt="">` : "<b>V</b>"}${brand}</a>
+    <nav aria-label="Primary">${tabs.map(([key,[title]]) =>
+      `<a href="${url(key)}" ${key === section ? 'aria-current="page"' : ""}>${labels[key] || title}</a>`).join("")}</nav>
+    <span class="vg-credit">${role}</span>
+    <button popovertarget="notifications" aria-label="Notifications${unreadId ? ", unread updates" : ""}"
+      ${unreadId ? `data-unread="${unreadId}"` : ""}>${icon("bell")}</button>
+    <button id="menu" popovertarget="sidebar" aria-controls="sidebar" aria-label="Account and workspace menu">${avatar} &#9662;</button>
+  </header>`;
+}
+
+const staffSubtitles = {
+  announcements: "Send updates to the right audience and review past announcements.",
+  matches: "See how freelancers rate recommended jobs and which jobs they save.",
+  escrow: "Track project progress, milestone payments and funds held in escrow.",
+  accounts: "Find clients and freelancers, check account status and review deletion requests.",
+  access: "Manage moderator permissions, access periods and assignments.",
+  users: "Find client and freelancer accounts and check their current status.",
+  cases: "Review moderation cases and credential submissions assigned to your role.",
+  queue: "Check pending submissions and open the records that need review.",
+  verification: "Check submitted credentials and their verification status.",
+  "credential-review": "Review submitted documents and track credential decisions.",
+  guidance: "Consult the review criteria before making a decision.",
+  "project-reports": "Inspect flagged job postings, read each report and record an outcome.",
+  disputes: "Review disputed milestones, evidence and resolution progress.",
+  alerts: "Check accounts with repeated unsuccessful sign-in attempts.",
+  activity: "Trace changes to account access and moderator permissions.",
+  "auth-logs": "Filter sign-ins, failed attempts and other account events by date.",
+  settings: "Configure platform defaults, security and moderator access.",
+  "my-log": "Review your recent sign-ins and other account events.",
+  account: "View your staff profile and update your contact details.",
+  preferences: "Manage your password, appearance and personal account preferences.",
+  notifications: "Catch up on account notices and platform updates.",
+  messages: "Choose a staff member to start or continue a conversation.",
+  "staff-profile": "View this team member’s role and contact information."
+};
+
+function staffHeading(section, title, role, owner) {
+  const home = section === "overview";
+  const trail = home ? '<span aria-current="page">Dashboard</span>' :
+    `<a href="/dashboard">Dashboard</a><span aria-current="page">${title}</span>`;
+  const subtitle = !owner && section === "access"
+    ? "Assign moderator access to a verified account within your permissions."
+    : staffSubtitles[section];
+  return `<nav class="staff-path" aria-label="Breadcrumb"><span>${role}</span>${trail}</nav>
+    ${home ? "" : `<div class="staff-heading"><h1>${title}</h1><p>${subtitle}</p></div>`}`;
+}
+
 function renderDashboard(context) {
   const { user, csrf, esc, notice, workspace = "Orbit", pages, section } = context;
   const config = context.config || require("./system-settings").defaults;
 
   const avatar = user.profilePhoto ? `<img class="avatar" src="${esc(user.profilePhoto)}" alt="">` :
-    `<b class="avatar" aria-hidden="true">${esc(user.role === "freelancer" ? user.name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join("").toUpperCase() : user.name[0])}</b>`;
+    `<b class="avatar" aria-hidden="true">${esc(["systemadmin","moderator","freelancer"].includes(user.role) ? user.name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join("").toUpperCase() : user.name[0])}</b>`;
   const heading = roles[user.role] || "User";
   const staffChat = user.role === "systemadmin" || user.role === "moderator";
   const freelancer = user.role === "freelancer" && userWorkspace();
+  const topNav = freelancer || staffChat;
   const title = pages.find(([key]) => key === section)[1][0];
   const links = sidebarLinks(pages, section);
   const latest = context.notifications?.[0];
@@ -117,10 +181,14 @@ ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : "
 <script defer src="/assets/dashboard.js"></script>
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff-chat.css"><script defer src="/assets/staff-chat.js"></script>' : ""}
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
-${freelancer ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}</head>
-<body class="${freelancer ? "freelancer" : ""}">
-<aside id="sidebar" ${freelancer ? 'popover' : ''}>
-  ${freelancer ? `<div class="vg-identity">${avatar}<strong>${esc(user.name)}</strong><button popovertarget="settings" aria-label="Settings">${icon("settings")}</button></div>` :
+${topNav ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}
+${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
+<body class="${freelancer ? "freelancer vg-shell" : staffChat ? "staff vg-shell" : ""}">
+<aside id="sidebar" ${topNav ? 'popover' : ''}>
+  ${topNav ? `<div class="vg-identity">${avatar}<strong>${esc(user.name)}</strong>
+    ${staffChat ? `<a href="/dashboard/account" aria-label="Open my profile" title="Open my profile">${icon("profile")}</a>` :
+      `<button popovertarget="settings" aria-label="Settings">${icon("settings")}</button>`}
+  </div>` :
     `<strong class="brand"><img width="30" height="30" alt="" src="${logo}"><span>${esc(workspace)}</span></strong>`}
   <nav aria-label="Workspace">
     <small>${freelancer ? "VeriGig / Freelancer" : heading}</small>
@@ -132,7 +200,8 @@ ${freelancer ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}</he
 </aside>
 <button id="shade" aria-label="Close sidebar" tabindex="-1"></button>
 <div id="workspace">
-${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread) : `<header>
+${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread) :
+  staffChat ? staffHeader(pages, section, esc(workspace), config.logo === "Orbit" ? "" : logo, heading, avatar, unread && latest._id) : `<header>
   <button id="menu" aria-label="Toggle sidebar" aria-controls="sidebar">${icon("menu")}</button>
   <h1>${title}</h1>
   <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"
@@ -154,7 +223,8 @@ ${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread
     </form>` : ""}
 </section>
 <main>
-  ${freelancer && section !== "overview" ? `<h1 class="vg-page-title">${title}</h1>` : ""}
+  ${staffChat ? staffHeading(section, title, heading, user.role === "systemadmin") :
+    freelancer && section !== "overview" ? `<h1 class="vg-page-title">${title}</h1>` : ""}
   ${config.maintenance ? '<p class="notice">Maintenance mode is active.</p>' : ""}
   ${config.announcement ? `<p class="notice">${esc(config.announcement)}</p>` : ""}
   ${config.support ? `<p>Support · ${esc(config.support)}</p>` : ""}
@@ -315,7 +385,7 @@ function categoryPanels(categories, title, initial = categories[0][0]) {
 function settingsPanel(ctx, workspace) {
   const { csrf, esc, available } = ctx;
   const token = `<input type="hidden" name="csrf" value="${csrf}">`;
-  const workspacePanel = `<article class="panel system-settings"><h2>System settings</h2>
+  const workspacePanel = `<article class="panel system-settings"><h2>Workspace name</h2>
     <form class="grant" action="/dashboard/settings" method="post">
       ${token}<label>Workspace name<input name="workspace" pattern="${esc(workspacePattern.source)}" title="Use letters, numbers, spaces, periods, underscores, ampersands, apostrophes or single hyphens." type="text" required maxlength="24" value="${esc(workspace)}"></label>
       <button>Save name</button>
@@ -346,13 +416,14 @@ function activityPanel(history, esc, page = 1, directory, events) {
     : "/dashboard/activity?page=" + number;
   return `<article class="panel" id="activity"><h2>Access activity</h2>
     <p>Role, permission and account changes · Manila time</p>
-    ${history.length ? history.slice(0, 30).map(({ _id, accessHistory: event }) => {
+    ${history.length ? history.slice(0, 30).map(({ _id, email, role, accessHistory: event }) => {
       const labels = keys => esc(keys.map(key => features.moderator[key] || key).join(", ") || "None");
       const before = event.before;
       const after = event.permissions;
       const ended = ["expire", "revoke"].includes(event.action);
       const when = event.at.toLocaleString("en-PH", { timeZone: "Asia/Manila" });
-      return `<details><summary>${verbs[event.action]} ${event.role === "auditor" ? "Auditor" : roles[event.role]} · ${when}</summary>
+      const account = role === "deleted" ? "Deleted account" : email || "Email unavailable";
+      return `<details><summary>${verbs[event.action]} ${event.role === "auditor" ? "Auditor" : roles[event.role]} · ${esc(account)} · ${when}</summary>
         <p>Account ID · ${esc(_id)}</p><p>Changed by · ${esc(event.actor)}</p>
         ${event.reason ? `<p><strong>Reason</strong> &middot; ${esc(event.reason)}</p>` : ""}
         ${before ? `<p>Before &middot; ${labels(before)}</p>
@@ -370,8 +441,11 @@ function activityPanel(history, esc, page = 1, directory, events) {
   </article>`;
 }
 
-function directoryIdentity(row, esc, date) {
-  return `<div><strong>${esc(row.name || "Unnamed")}</strong><p>${esc(row.email)}</p>
+function directoryIdentity(row, esc, date, linkProfile = false) {
+  const name = esc(row.name || "Unnamed");
+  const identity = linkProfile ? `<a href="/dashboard/staff-profile?peer=${row._id}">${name}</a>` : name;
+  return `<div><strong>${identity}</strong><p>${esc(row.email)}</p>
+    <p class="directory-city">${icon("pin")}${esc(row.city?.trim() || "No city set")}</p>
     ${row._id ? `<span>Account ID</span> <code>${esc(row._id)}</code>` : ""}</div>
     ${date ? `<div><span>Registered</span><p>${date(row.createdAt)}</p></div>
     <div><span>Last sign-in</span><p>${date(row.lastLoginAt)}</p></div>` : ""}`;
@@ -394,7 +468,7 @@ function userControls(row, csrf, permissions, esc, path) {
   </form>`;
 }
 
-function monitorPanel({ rows, total, query, page, pages, roleFilter, status }, esc, section, csrf, permissions, available) {
+function monitorPanel({ rows, total, query, page, pages, roleFilter, status, city }, esc, section, csrf, permissions, available) {
   const accounts = section === "accounts";
   const manage = accounts || (section === "users" && (permissions.includes("suspendUsers") || permissions.includes("deleteUsers")));
   const dates = permissions.includes("monitor");
@@ -408,6 +482,9 @@ function monitorPanel({ rows, total, query, page, pages, roleFilter, status }, e
     `<a href="${path}?q=${encodeURIComponent(query)}&amp;page=${number}${roleFilter ? "&amp;role=" + roleFilter : ""}${status ? "&amp;status=" + status : ""}">${label}</a>`;
   return `<article class="panel monitor">
     <h2>${adminView ? "Access directory" : accounts ? "User accounts" : "User monitoring"}</h2>
+    ${section === "users" ? `<div class="monitor-location">${icon("pin")}
+      <span>${city?.trim() ? esc(city) + " and users without a city" : "All cities · No moderator city set"}</span>
+      <a href="/dashboard/account">Edit profile</a></div>` : ""}
     <p>${adminView ? "Current Moderators" : "Standard accounts only"} ${manage || adminView ? "" : "&middot; Read only"} ${dates || adminView ? "&middot; Manila time" : ""}</p>
     <form method="get" action="${path}" class="search-users">
       <input type="search" name="q" pattern="${esc(searchPattern.source)}" title="Enter a name, email or account ID. Double hyphens and special operators are not allowed." maxlength="100" aria-label="${prompt}"
@@ -441,15 +518,27 @@ function adminAccounts(rows, date, esc, csrf, available) {
   return rows.map(row => {
     const enabled = Object.keys(features.moderator).filter(key => row.permissions?.includes(key));
     const retained = enabled.filter(key => !available.includes(key));
+    const active = !row.suspended && (!row.accessUntil || row.accessUntil > new Date());
+    const permissionCards = permissionGroups(enabled).map(({ title, icon: glyph, keys }) =>
+      `<section><h3>${icon(glyph)}${esc(title)}</h3>
+        ${keys.map(key => `<p>${icon("check")}${esc(features.moderator[key])}</p>`).join("")}
+      </section>`).join("");
     return `<section class="access-entry" id="admin-${row._id}">
       <div class="entry-info admin-record">
-      ${directoryIdentity(row, esc, date)}
-      <div><span>Access ends</span><p>${accessDate(row.accessUntil)}</p>
-        ${!row.suspended && (!row.accessUntil || row.accessUntil > new Date()) ? `<a href="/dashboard/staff-profile?peer=${row._id}">View profile</a>` : ""}</div>
-      <details><summary>Permissions (${enabled.length})</summary>
-        ${enabled.length ? permissionGroups(enabled).map(({title, keys}) => `<h3>${title}</h3><ul>${keys.map(key => `<li>${features.moderator[key]}</li>`).join("")}</ul>`).join("") : "<p>No permissions enabled.</p>"}
-      </details>
+      ${directoryIdentity(row, esc, date, active)}
+      <div><span>Access ends</span><p>${accessDate(row.accessUntil)}</p></div>
+      <button class="view-permissions" type="button" aria-haspopup="dialog" aria-controls="permissions-${row._id}">
+        ${icon("shield")}Permissions (${enabled.length})
+      </button>
       </div>
+        <dialog class="permission-view" id="permissions-${row._id}" aria-labelledby="permissions-title-${row._id}">
+          <div class="permission-heading">
+            <div><h2 id="permissions-title-${row._id}">Permissions for ${esc(row.name || "Unnamed")}</h2>
+              <p>${esc(row.email)}</p></div>
+            <button type="button" aria-label="Close permissions" autofocus>${icon("close")}</button>
+          </div>
+          <div class="permission-cards">${permissionCards || "<p>No permissions enabled.</p>"}</div>
+        </dialog>
         <dialog class="permission-editor" aria-labelledby="edit-title-${row._id}" aria-describedby="edit-account-${row._id}">
           <h2 id="edit-title-${row._id}">Edit permissions</h2>
           <p id="edit-account-${row._id}">${esc(row.email)}</p>
@@ -520,7 +609,7 @@ function pageContent(ctx) {
   }
   if (ctx.section === "member") return require("./profile").member(ctx.market.member, ctx.esc, icon, ctx.csrf);
   if (ctx.market) return require("./marketplace").render(ctx, cards, icon);
-  if (ctx.insights) return require("./admin-insights").render(ctx, { cards, bars, registrations });
+  if (ctx.insights) return require("./admin-insights").render(ctx, { cards });
   const { section, user, csrf, esc, history, monitoring, workspace = "Orbit" } = ctx;
   const freelancer = user.role === "freelancer" && userWorkspace();
   if (freelancer && (section === "overview" || Object.hasOwn(freelancer.pages, section)))
@@ -528,9 +617,9 @@ function pageContent(ctx) {
   switch (section) {
     case "overview":
       if (user.role === "freelancer") return `<section class="hero"><small>My workspace</small>
-        <h2>Welcome, ${esc(user.name)}!</h2><p>Your email is verified. Open Account Profile to see your details.</p>
+        <h2>Welcome back, ${esc(greetingName(user))}!</h2><p>Your email is verified. Open Account Profile to see your details.</p>
         <div class="planet" aria-hidden="true"><i></i></div></section>`;
-      return require("./staff-overview").render(ctx, { bars, registrations, moderatorCoverage, icon, url, verbs, roles });
+      return require("./staff-overview").render(ctx, { bars, moderatorCoverage, icon, url, verbs, roles });
     case "access": return user.role === "systemadmin" ? accessPanel(ctx) : accountManagement(ctx);
     case "preferences": return require("./preferences").render(ctx, icon, roles[user.role]);
     case "settings": return settingsPanel(ctx, workspace);
@@ -549,9 +638,9 @@ function pageContent(ctx) {
       const { cases, credentials } = require("./moderation").render(ctx);
       const summary = ctx.review.credentialInsights ? require("./admin-insights").render({
         ...ctx, section: "credential-review", insights: ctx.review.credentialInsights,
-      }, { cards, bars, registrations }) : "";
+      }, { cards }) : "";
       const tabs = [];
-      if (cases) tabs.push(["cases", "Reports &amp; disputes", "list", cases]);
+      if (cases) tabs.push(["cases", "Case overview", "list", cases]);
       const verification = (ctx.review.documents || "") + credentials + summary;
       if (verification) tabs.push(["credential-review", "Credential verification", "shield", verification]);
       return categoryPanels(tabs, "Reviews", ctx.requested === "cases" ? "cases" : "credential-review");
@@ -571,21 +660,6 @@ function bars(title, description, rows, max) {
     <h2>${title}</h2><p>${description}</p>
     ${rows.map(([label, count]) => `<div class="bar"><span>${label}</span><strong>${count.toLocaleString("en-PH")}</strong>
       <progress aria-label="${label}" value="${count}" max="${ceiling}"></progress></div>`).join("")}</article>`;
-}
-
-function registrations({series, interval = "daily", subtitle = "New accounts per day · Manila time"}) {
-  const peak = Math.max(1, ...series.map(row => row[1]));
-  return `<article class="panel trend"><h2>${interval[0].toUpperCase() + interval.slice(1)} registrations</h2><p>${subtitle}</p>
-    <div class="plot">${series.map(([label, value], i) => {
-      const height = value * 100 / peak;
-      const visible = series.length <= 7 || i % Math.ceil(series.length / 5) === 0;
-      return `<div class="column" tabindex="0" aria-label="${label}, ${value} registrations">
-        <span>${label} · ${value}</span>
-        <svg viewBox="0 0 20 100" preserveAspectRatio="none" aria-hidden="true">
-          <rect x="2" y="${100-height}" width="16" height="${height}" rx="1"/></svg>
-        <time>${visible ? label : ""}</time></div>`;
-    }).join("")}</div>
-    <p>${series.every(([,v]) => !v) ? "No registrations in this period." : "Hover or focus a bar for its count."}</p></article>`;
 }
 
 function moderatorCoverage(admins) {

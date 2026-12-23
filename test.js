@@ -172,7 +172,7 @@ async function run() {
   const dashboard = await request("/dashboard");
   assert.equal(dashboard.includes("Step 2 of 3 · Credential Verification Required"), !process.argv.includes("--client"));
   if (process.argv.includes("--settings")) return testSettings(email, password);
-  assert.match(dashboard, /Juan Dela Cruz/);
+  assert.match(dashboard, /Welcome back, Juan!?<\/h[12]>/);
   assert.match(dashboard, /aria-controls="sidebar"/);
   assert.match(dashboard, /<h2 id="category-my-log">Personal<\/h2>/);
   assert.doesNotMatch(dashboard, /class="nav-category"[^>]*>\s*<h2[^>]*>Administration/);
@@ -378,6 +378,10 @@ async function testSettings(email, password) {
       await setRole("moderator", ["documents", "assignAdmins"]);
       await request("/dashboard/access", null, 403);
       await request("/dashboard/document-review", { id: String(doc._id), decision: "Verified" }, 303);
+      const [waiting, decisions] = (await request("/dashboard/cases?outcome=Verified")).split("<h2>Activity history");
+      assert.ok(!waiting.includes("/dashboard/documents/" + doc._id));
+      assert.ok(decisions.includes("/dashboard/documents/" + doc._id + "?view=1"));
+      assert.match(decisions, /Reviewed by You/);
       ({ cookie, csrf } = workerSession);
       await request("/dashboard/jobs", apply, 303);
       ({ cookie, csrf } = ownerSession);
@@ -444,10 +448,12 @@ async function testJobs(email, password) {
       await request("/dashboard/profile", { ...profile, contactPhone }, 422, { Accept: "application/json" });
     const otherEmail = "other@example.com";
     const photo = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD8qqKKKAP/2Q==";
-    await request("/dashboard/profile", { ...profile, photo, email: otherEmail, contactEmail: otherEmail }, 303);
+    await request("/dashboard/profile", { ...profile, city: "x".repeat(81) }, 422, { Accept: "application/json" });
+    await request("/dashboard/profile", { ...profile, city: "  Baguio   City ", photo, email: otherEmail, contactEmail: otherEmail }, 303);
     const stored = await users.findOne({ _id: owner._id });
     assert.equal(stored.email, email);
     assert.equal(stored.contactEmail, undefined);
+    assert.equal(stored.city, "Baguio City");
     const savedProfile = await request("/dashboard/account");
     assert.match(savedProfile, /<dialog id="profile-dialog"/);
     assert.match(savedProfile, /data-edit="photo"/);
@@ -561,7 +567,7 @@ async function testJobs(email, password) {
     assert.match(await request("/dashboard/cases"), /Concern about &lt;account&gt;/);
     await request("/dashboard/account-reports/review", reportDecision, 303);
     await request("/dashboard/account-reports/review", reportDecision, 409);
-    assert.match(await request("/dashboard"), /Reported accounts<strong>0<\/strong>[\s\S]*Account reports closed<\/span><strong>1/);
+    assert.match(await request("/dashboard"), /Reported accounts<strong>0<\/strong>[\s\S]*Account reports closed<\/th><td>1<\/td>/);
     await users.updateOne({ _id: fixtureIds[1] }, { $set: { permissions: ["reportedProjects"] } });
     const queue = await request("/dashboard/project-reports");
     assert.match(queue, /Check this listing/);
@@ -956,6 +962,38 @@ async function testAccess(email, password) {
     assert.doesNotMatch(documents, /Verification summary|moderator-tab-credential-review/);
     await request("/dashboard/credential-review", null, 403);
     assert.doesNotMatch(documents, /WD-1248|VG-205|Save sample review/);
+    const credentialRows = mongoose.connection.collection("credentials");
+    const pdf = Buffer.from("%PDF-1.4\n%%EOF");
+    const batchDocs = await credentialRows.insertMany(Array.from({ length: 22 }, (_, i) => ({
+      owner: String(insertedId), title: "Credential fixture " + i, format: "PDF", file: pdf,
+      createdAt: new Date(1000 + i), updatedAt: new Date(1000 + i),
+      status: i < 11 ? "Pending" : "Verified", reviewer: i < 11 ? undefined : String(registered._id)
+    })));
+    try {
+      const preview = "/dashboard/documents/" + batchDocs.insertedIds[0] + "?view=1";
+      const response = await fetch(base + preview, { headers: { cookie } });
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get("content-type"), /^application\/pdf/);
+      assert.match(response.headers.get("content-disposition"), /^inline/);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), pdf);
+      const first = await request("/dashboard/cases");
+      assert.ok(first.includes(preview));
+      assert.match(first, /pendingPage=2#credential-review/);
+      assert.match(first, /historyPage=2#credential-review/);
+      const second = await request("/dashboard/cases?pendingPage=2&historyPage=2&outcome=Verified");
+      assert.match(second, /Credential fixture 10<\/strong>/);
+      assert.doesNotMatch(second, /Credential fixture 0<\/strong>/);
+      assert.match(second, /Reviewed by You/);
+      assert.match(second, /pendingPage=2&amp;outcome=Verified#credential-review/);
+      await users.updateOne({ email }, { $set: { permissions: ["queue"] } });
+      await request(preview, null, 403);
+      assert.doesNotMatch(await request("/dashboard/queue"), /View file|Credential fixture/);
+      await users.updateOne({ email }, { $set: { permissions: ["credentials"] } });
+      await request(preview, null, 200);
+      await request("/dashboard/document-review", { id: String(batchDocs.insertedIds[0]), decision: "Verified" }, 403);
+    } finally {
+      await credentialRows.deleteMany({ _id: { $in: Object.values(batchDocs.insertedIds) } });
+    }
     await users.updateOne({ email }, { $set: { permissions: ["alerts"] } });
     await users.updateOne({ _id: insertedId }, { $set: { role: "client" } });
     await events.insertMany(Array.from({ length: 3 }, () => ({
@@ -1025,6 +1063,7 @@ async function testAccess(email, password) {
       await users.updateOne({ email: target }, { $unset: { gigFeedback: 1 } });
     }
     const grouped = await request("/dashboard");
+    assert.match(grouped, /aria-label="Breadcrumb"><span>Moderator<\/span><span aria-current="page">Dashboard/);
     await request("/dashboard/accounts", null, 403);
     await request("/dashboard/accounts", { action: "suspend" }, 403);
     await request("/dashboard/accounts/removals", { decision: "approve" }, 403);
@@ -1036,11 +1075,14 @@ async function testAccess(email, password) {
       assert.ok(grouped.includes(label));
     assert.doesNotMatch(grouped, /href="\/dashboard\/(metrics|verification|guidance|activity|access)"/);
     const management = await request("/dashboard/users");
+    assert.match(management, /aria-label="Breadcrumb"[\s\S]*href="\/dashboard">Dashboard<\/a><span aria-current="page">Account management/);
+    assert.match(management, /<h1>Account management<\/h1><p>[^<]+<\/p>/);
     assert.match(management, /User monitoring[\s\S]*Assign a Moderator/);
     assert.match(management, /id="moderator-tab-users"[^>]*aria-selected="true"/);
     assert.match(management, /id="moderator-tab-assign"[^>]*aria-selected="false"/);
     assert.match(await request("/dashboard/access"), /id="moderator-tab-assign"[^>]*aria-selected="true"/);
-    assert.match(grouped, /id="analytics"[\s\S]*Print or save as PDF[\s\S]*Published jobs by status/);
+    assert.match(grouped, /id="analytics"[\s\S]*Print or save as PDF[\s\S]*Published jobs<strong>/);
+    assert.doesNotMatch(grouped, /Published jobs by status|href="#jobs"/);
     assert.equal(await request("/dashboard/metrics"), "/dashboard#analytics");
     assert.match(await request("/dashboard/queue"), /id="moderator-tab-credential-review"[^>]*aria-selected="true"[\s\S]*Review queue[\s\S]*Review guidance/);
     const logsPage = await request("/dashboard/auth-logs");
@@ -1053,7 +1095,8 @@ async function testAccess(email, password) {
     assert.match(logsPage, /Sign-in alerts/);
     const cases = await request("/dashboard/cases");
     assert.match(cases, /id="moderator-tab-cases"[^>]*aria-selected="true"/);
-    assert.match(cases, /Reports &amp; disputes[\s\S]*Credential verification/);
+    assert.match(cases, /Case overview[\s\S]*Credential verification/);
+    assert.match(cases, /aria-label="Case queues"[\s\S]*href="\/dashboard\/project-reports"/);
     const [reportsPanel, verificationPanel] = cases.split('id="moderator-panel-credential-review"');
     assert.doesNotMatch(reportsPanel, /Review queue|Pending credential documents|Review guidance/);
     assert.doesNotMatch(verificationPanel, /Review project reports|Reported accounts|Escrow disputes and resolution history/);
@@ -1137,6 +1180,27 @@ async function testAccess(email, password) {
     assert.match(monitor, /User monitoring/);
     assert.match(monitor, /Test &lt;user&gt;/);
     assert.ok(monitor.includes(target));
+    const citySearch = "/dashboard/users?q=" + encodeURIComponent(target);
+    const saveCity = city => request("/dashboard/profile", {
+      username: registered.username || "", contactPhone: registered.contactPhone || "", city
+    }, 303);
+    assert.match(await request("/dashboard/account"), /name="city"/);
+    await saveCity("  Baguio   City ");
+    assert.ok((await request(citySearch)).includes(target)); // Missing user city
+    await users.updateOne({ _id: insertedId }, { $set: { city: "baguio city" } });
+    assert.match(await request(citySearch), /Test &lt;user&gt;/);
+    const monitoredCount = async () => Number((await request("/dashboard")).match(/Total users<strong>([\d,]+)/)[1].replaceAll(",", ""));
+    const beforeMove = await monitoredCount();
+    await users.updateOne({ _id: insertedId }, { $set: { city: "Dagupan" } });
+    assert.match(await request(citySearch), /No users found/);
+    assert.equal(await monitoredCount(), beforeMove - 1);
+    await users.updateOne({ email }, { $set: { permissions: ["monitor", "suspendUsers"] } });
+    await request("/dashboard/users", { id: String(insertedId), version: "0", action: "suspend",
+      reason: "Pending account review", currentPassword: password }, 409);
+    await saveCity("");
+    assert.match(await request(citySearch), /Dagupan/);
+    await users.updateOne({ _id: insertedId }, { $unset: { city: 1 } });
+    await users.updateOne({ email }, { $set: { permissions: ["monitor"] } });
     assert.doesNotMatch(monitor, /hidden-test-value|Access activity|Review queue|Sample data/);
     assert.match(await request("/dashboard/users?q=" + encodeURIComponent(email)), /No users found/);
     for (const invalid of ["'", "=", ".*", "test;", "test--", "test=", "test$", "a".repeat(101)]) {
@@ -1146,6 +1210,7 @@ async function testAccess(email, password) {
     await request("/dashboard/users?q=foo&q=bar", null, 400);
     await users.updateOne({ email }, { $set: { role: "systemadmin" }, $unset: { proposal: 1 } });
     const overview = await request("/dashboard");
+    assert.match(overview, /aria-label="Breadcrumb"><span>System Admin<\/span><span aria-current="page">Dashboard/);
     await request(publish, post, 303);
     assert.match(overview, /Staff &lt;update&gt;/);
     assert.doesNotMatch(overview, /Only for moderators/);
@@ -1189,12 +1254,17 @@ async function testAccess(email, password) {
       await removals.deleteMany({ account });
       await users.deleteOne({ _id: memberId });
     }
-    assert.match(overview, /id="category-insights">Platform/);
+    assert.doesNotMatch(overview, /href="\/dashboard\/insights|Published jobs by status/);
     assert.match(overview, /id="category-access">Administration/);
-    assert.match(await request("/dashboard/insights?days=30"), /Accounts by role/);
+    assert.equal(await request("/dashboard/insights?days=30"), "/dashboard?days=30#analytics");
+    assert.match(overview, /id="analytics"><h2>Platform analytics<\/h2>/);
+    for (const label of ["All accounts", "New accounts", "Signed in", "Suspended"])
+      assert.ok(overview.includes("<dt>" + label + "</dt>"));
     for (const page of moderatorReports) await request("/dashboard/" + page, null, 403);
     assert.match(overview, /Daily registrations/);
-    for (const label of ["Active users", "User distribution", "Pending deletions", "Authentication trends", "Moderator performance", "System health", "Priority queue"])
+    for (const chart of ["trend-line", "role-ring", "split-track", "decision-totals"])
+      assert.ok(overview.includes('class="' + chart + '"'));
+    for (const label of ["Active users", "Accounts by role", "System Admins", "Pending deletions", "Authentication trends", "Moderator performance", "System health", "Priority queue"])
       assert.ok(overview.includes(label));
     assert.doesNotMatch(overview, /Escrow monitoring|My performance|Verification status/);
     assert.equal(overview.match(/class="column"/g).length, 7);
@@ -1307,6 +1377,10 @@ async function testAccess(email, password) {
     assert.deepEqual(admin.accessHistory.at(-1).before, []);
     for (const query of [target, String(insertedId), "Test"]) {
       const accounts = await findAdmin(query);
+      assert.ok(accounts.includes('href="/dashboard/staff-profile?peer=' + insertedId + '">Test &lt;user&gt;</a>'));
+      assert.ok(accounts.includes('aria-controls="permissions-' + insertedId + '"'));
+      assert.match(accounts, /<dialog class="permission-view"[\s\S]*class="permission-cards"[\s\S]*View dashboard metrics/);
+      assert.doesNotMatch(accounts, /<summary>Permissions \(|>View profile<\/a><\/div>/);
       assert.match(accounts, /Test &lt;user&gt;/);
       assert.ok(accounts.includes(target));
       assert.ok(accounts.includes("<code>" + insertedId + "</code>"));
@@ -1329,6 +1403,7 @@ async function testAccess(email, password) {
     assert.match(activity, /Assign a Moderator[\s\S]*Select all access[\s\S]*>Clear<\/button>[\s\S]*<h2>Access activity/);
     assert.doesNotMatch(activity, /href="\/dashboard\/activity"/);
     assert.match(activity, /Change in responsibilities/);
+    assert.ok(activity.split('<h2>Access activity</h2>')[1].includes(" · " + target + " · "));
     assert.match(activity, /Removed &middot; View dashboard metrics/);
     assert.equal(await request("/dashboard/activity?page=2"), "/dashboard/access?history=2#activity");
     assert.match(await request("/dashboard/access?history=2"), /Page 2/);

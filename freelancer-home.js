@@ -1,5 +1,6 @@
 const { matches } = require("./marketplace");
 const { profiles } = require("./market-privacy");
+const { greetingName } = require("./dashboard-pages");
 const { verified } = require("./credentials");
 const { list } = require("./system-settings");
 
@@ -117,7 +118,7 @@ function render({ user, work, csrf, esc, config, credentialPanel }) {
   </article>`;
   const milestone = work.project || steps[0];
   return `<section class="vg-home">
-    <div class="vg-intro"><div><div class="vg-rowline"><h1>Welcome back, ${esc(user.firstName || user.name.split(" ")[0])}</h1>${badge}</div>
+    <div class="vg-intro"><div><div class="vg-rowline"><h1>Welcome back, ${esc(greetingName(user))}</h1>${badge}</div>
       <p>Manage your skills, apply to recommended projects, and track escrow payouts.</p></div>
       <button class="vg-btn black" data-open="edit-skills">+ Add a Skill</button></div>
     ${metrics(stats)}

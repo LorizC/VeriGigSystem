@@ -1,5 +1,7 @@
-const { accountStats } = require("./dashboard-pages");
+const { accountStats, monitoringCity, greetingName } = require("./dashboard-pages");
 const insights = require("./admin-insights");
+const { breakdown, registrations } = require("./staff-charts");
+const indigo = "#5850e8", mint = "#059669", amber = "#e99a26", rose = "#e56678", violet = "#a78bfa";
 const { AccountReport, pending } = require("./account-reports");
 const day = 86400000;
 const offset = 8 * 3600000;
@@ -39,7 +41,7 @@ async function load(req, { User, Job, Credential, AuthEvent, Removal, Settings, 
   const tasks = [];
   const add = (key, promise) => tasks.push(Promise.resolve(promise).then(value => { data[key] = value; }));
   const now = new Date();
-  if (owner || has("monitor")) add("stats", accountStats(User, owner, range.days, range.end));
+  if (owner || has("monitor")) add("stats", accountStats(User, owner, range.days, range.end, monitoringCity(user)));
   if (owner || has("alerts")) {
     add("alerts", AuthEvent.aggregate([
       { $match: { type: "failed", account: { $ne: null }, at: { $gte: new Date(+now - 900000) },
@@ -70,10 +72,7 @@ async function load(req, { User, Job, Credential, AuthEvent, Removal, Settings, 
     ]));
     data.health = { uptime: Math.floor(process.uptime()), email: preview ? "Console mode" : "SMTP configured" };
   }
-  if (owner || has("metrics") || has("reports")) add("jobs", Job.aggregate([
-    { $match: { parent: null, invited: null } }, { $group: { _id: "$state", count: { $sum: 1 } } },
-    { $sort: { count: -1, _id: 1 } },
-  ]));
+  if (has("metrics") || has("reports")) add("jobCount", Job.countDocuments({ parent: null, invited: null }));
   if (["credentials","documents","queue","verification"].some(has)) {
     add("credentials", Credential.aggregate([
       { $match: { owner: { $ne: user.id } } },
@@ -153,7 +152,7 @@ function filters(r, stats) {
     <p class="range-note">${r.from} – ${r.to} · Manila time · Dates apply to trends, decisions and recent activity. Totals and queues are current.</p>`;
 }
 
-function registrationChart(stats, range, registrations) {
+function registrationChart(stats, range) {
   const buckets = new Map();
   stats.series.forEach(([label, count], i) => {
     const date = new Date(range.end - (range.days - i - 1) * day);
@@ -172,16 +171,18 @@ function registrationChart(stats, range, registrations) {
   const series = [...buckets.values()];
   const total = series.reduce((n, [,v]) => n + v, 0);
   return registrations({ series, interval: range.interval, subtitle:
-    `${format(total)} new accounts · ${range.interval === "weekly" ? "Weeks start Monday" : "Manila time"} ${comparison(total, stats.previous)}` });
+    `${format(total)} new ${total === 1 ? "account" : "accounts"} · ${range.interval === "weekly" ? "Weeks start Monday" : "Manila time"} ${comparison(total, stats.previous)}` });
 }
 
-function render(ctx, { bars, registrations, moderatorCoverage, icon, url, verbs, roles }) {
+function render(ctx, { bars, moderatorCoverage, icon, url, verbs, roles }) {
   const { user, pages, admins, history, stats, esc, overviewData: data } = ctx;
   const owner = user.role === "systemadmin";
   const has = key => !owner && user.permissions.includes(key);
   const work = pages.filter(([key]) => !["overview","account","my-log","preferences"].includes(key));
-  if (!work.length && !data?.jobs) return '<article class="panel"><h2>No features enabled</h2><p>Contact your System Admin to request access.</p></article>';
-  const summary = [], charts = [], queue = [], events = [];
+  if (!work.length && data?.jobCount === undefined) return `<div class="staff-heading"><h1>Welcome back, ${esc(greetingName(user))}</h1>
+    <p>Manage your profile and personal settings from the account menu.</p></div>
+    <article class="panel"><h2>No features enabled</h2><p>Contact your System Admin to request access.</p></article>`;
+  const summary = [], charts = [], rail = [], queue = [], events = [];
   const card = (label, count, glyph, href, hint = "") => summary.push(
     `<a class="panel" href="${href}"><span>${icon(glyph)}</span>${label}<strong>${format(count)}</strong>${hint ? `<small>${hint}</small>` : ""}</a>`);
   const task = (count, label, href, urgent = false) => {
@@ -194,42 +195,50 @@ function render(ctx, { bars, registrations, moderatorCoverage, icon, url, verbs,
     const count = role => data.users.find(row => row._id === role)?.total || 0;
     const alerts = data.alerts[0]?.total || 0;
     card("Total users", count("client") + count("freelancer"), "people", "/dashboard/accounts", "Clients and freelancers");
-    card("Active moderators", admins.length, "shield", "/dashboard/access");
+    card("Active moderators", admins.length, "shield", "/dashboard/access", "Manage permissions");
     card("Active users", data.online.length, "clock", "#distribution", "Unexpired user sessions");
-    card("Pending deletions", data.requests, "list", "/dashboard/accounts#deletions");
-    card("Suspended users", data.users.filter(row => ["client","freelancer"].includes(row._id)).reduce((n,row) => n + row.suspended, 0), "lock", "/dashboard/accounts?status=suspended");
+    card("Pending deletions", data.requests, "list", "/dashboard/accounts#deletions", "Review requests");
+    card("Suspended users", data.users.filter(row => ["client","freelancer"].includes(row._id)).reduce((n,row) => n + row.suspended, 0), "lock", "/dashboard/accounts?status=suspended", "View suspended accounts");
     card("Security alerts", alerts, "bell", "/dashboard/auth-logs?type=failed", "3+ failures in 15 min");
     task(alerts, "Accounts with repeated sign-in failures", "/dashboard/auth-logs?type=failed", true);
     task(data.requests, "Review account deletion requests", "/dashboard/accounts#deletions");
-    charts.push(registrationChart(stats, data.range, registrations));
-    charts.push(`<div id="distribution">${bars("User distribution", "Current registered roles", [
-      ["Clients", count("client")], ["Freelancers", count("freelancer")], ["Moderators", count("moderator")],
-    ])}</div>`);
+    const totals = [
+      ["All accounts", stats.total],
+      ["New accounts", stats.series.reduce((total, [, n]) => total + n, 0)],
+      ["Signed in", stats.active],
+      ["Suspended", data.users.reduce((total, row) => total + row.suspended, 0)]
+    ];
+    charts.push(`<article class="panel" id="analytics"><h2>Platform analytics</h2>
+      <p>All roles, including staff. New accounts and sign-ins use the selected dates.</p>
+      <dl class="platform-totals">${totals.map(([label, n]) =>
+        `<div><dt>${label}</dt><dd>${format(n)}</dd></div>`).join("")}</dl></article>`);
+    charts.push(registrationChart(stats, data.range));
+    charts.push(`<div id="distribution">${breakdown("Accounts by role", "Current accounts including suspensions", [
+      ["Clients", count("client"), indigo], ["Freelancers", count("freelancer"), mint], ["Moderators", count("moderator"), violet],
+      ["System Admins", count("systemadmin"), amber],
+    ], true)}</div>`);
     const authCount = (type, current) => data.auth.find(r => r._id.type === type && r._id.current === current)?.n || 0;
-    charts.push(panel("Authentication trends", ["login","failed"].map(type => {
+    charts.push(breakdown("Authentication trends", "Sign-in attempts during the selected period", ["login","failed"].map(type => {
       const total = authCount(type, true);
-      return line(type === "login" ? "Successful sign-ins" : "Failed sign-ins", format(total)) + comparison(total, authCount(type, false));
-    }).join("")));
+      return [type === "login" ? "Successful sign-ins" : "Failed sign-ins", total,
+        type === "login" ? mint : rose, comparison(total, authCount(type, false))];
+    })));
     for (const item of data.settings) events.push([item.at, "System settings updated"]);
   } else if (stats) {
     card("Total users", stats.total, "people", "/dashboard/users");
     card("Clients", stats.clients, "profile", "/dashboard/users?role=client");
     card("Freelancers", stats.freelancers, "people", "/dashboard/users?role=freelancer");
-    charts.push(registrationChart(stats, data.range, registrations));
+    charts.push(registrationChart(stats, data.range));
   }
-  if (data.jobs) {
-    const total = sum(data.jobs);
-    if (!owner) card("Published jobs", total, "Projects", "#jobs");
-    charts.push(`<div id="jobs">${bars("Published jobs by status", total ? format(total) + " published listings · Current status" : "No published jobs yet.", status(data.jobs), total)}</div>`);
-  }
+  if (data.jobCount !== undefined) summary.push(`<article class="panel"><span>${icon("Projects")}</span>Published jobs<strong>${format(data.jobCount)}</strong></article>`);
   if (data.credentials) {
     const pending = data.credentials.find(row => row._id === "Pending")?.count || 0;
     const target = has("credentials") || has("documents") ? "/dashboard/cases#credential-review" :
       has("queue") ? "/dashboard/queue" : "/dashboard/verification";
     card("Pending credentials", pending, "shield", target);
     task(pending, has("documents") ? "Verify pending documents" : "View pending credentials", target);
-    charts.push(bars("Verification status", "Current submissions excluding your own", ["Pending","Verified","Rejected","Expired"]
-      .map(label => [label, data.credentials.find(row => row._id === label)?.count || 0])));
+    charts.push(breakdown("Verification status", "Current submissions excluding your own", ["Pending","Verified","Rejected","Expired"]
+      .map((label, i) => [label, data.credentials.find(row => row._id === label)?.count || 0, [amber,mint,rose,violet][i]]), true));
   }
   if (data.disputes || data.resolved !== undefined) {
     const rows = status(data.disputes || []);
@@ -253,13 +262,14 @@ function render(ctx, { bars, registrations, moderatorCoverage, icon, url, verbs,
   }
   if (data.escrow) {
     const amounts = data.escrow[0] || {};
-    charts.push(bars("Escrow monitoring", "Test credits · Latest balance per contract",
-      ["locked","released","refunded"].map(key => [key[0].toUpperCase()+key.slice(1), (amounts[key] || 0) / 100])));
+    charts.push(breakdown("Escrow monitoring", "Test credits · Latest balance per contract",
+      ["locked","released","refunded"].map((key, i) => [key[0].toUpperCase()+key.slice(1), (amounts[key] || 0) / 100, [indigo,mint,amber][i]])));
   }
   if (data.feedback) {
     const { yes = 0, no = 0, saved = 0 } = data.feedback.rows[0] || {};
-    charts.push(bars("Recommendation feedback", yes + no ? `${Math.round(yes * 100 / (yes + no))}% rated a good match` : "No match ratings yet.",
-      [["Good match", yes], ["Poor match", no], ["Saved gigs", saved]]));
+    rail.push(panel("Recommendation feedback", `<div class="match-rate">${yes + no ? Math.round(yes * 100 / (yes + no)) + "%" : "—"}</div>
+      <p>${yes + no ? "Rated a good match" : "No match ratings yet."}</p>` +
+      line("Good match", format(yes)) + line("Poor match", format(no)) + line("Saved gigs", format(saved))));
   }
   if (has("alerts")) {
     const alerts = data.alerts[0]?.total || 0;
@@ -272,43 +282,54 @@ function render(ctx, { bars, registrations, moderatorCoverage, icon, url, verbs,
   for (const [key, label] of Object.entries(decisions)) {
     if (!data[key]) continue;
     const rows = data[key].filter(row => row._id.current);
-    performance.push(line(label, format(sum(rows))) + comparison(sum(rows), sum(data[key].filter(row => !row._id.current))));
+    const current = sum(rows);
+    const previous = sum(data[key].filter(row => !row._id.current));
+    const delta = current - previous;
+    performance.push(`<tr><th scope="row">${label}</th><td>${format(current)}</td><td>${format(previous)}</td>
+      <td><span class="delta ${delta > 0 ? "up" : delta < 0 ? "down" : ""}">${delta > 0 ? "+" : ""}${format(delta)}</span></td></tr>`);
     for (const row of data.recentDecisions[key]) events.push([row.at, activityLabels[key]]);
   }
   if (performance.length) {
-    const breakdown = owner ? admins.map(admin => {
+    const leaders = owner ? admins.map(admin => {
       const counts = Object.keys(decisions).map(key => data[key].find(row => row._id.current && row._id.actor === String(admin._id))?.count || 0);
       return { name: admin.name, total: counts.reduce((a,b) => a + b, 0) };
     }).filter(a => a.total).sort((a,b) => b.total - a.total).slice(0,5) : [];
-    charts.push(panel(owner ? "Moderator performance" : "My performance", performance.join("") +
-      (breakdown.length ? "<h3>Most decisions by active moderators</h3>" + breakdown.map(a => line(esc(a.name), a.total)).join("") : "")));
+    charts.push(panel(owner ? "Moderator performance" : "My performance",
+      `<table class="decision-totals"><thead><tr><th>Activity</th><th>Current</th><th>Previous</th><th>Change</th></tr></thead>
+        <tbody>${performance.join("")}</tbody></table>` +
+      (leaders.length ? "<h3>Most decisions by active moderators</h3>" + leaders.map(a => line(esc(a.name), a.total)).join("") : "")));
   }
   if (owner) {
-    charts.push(panel("System health", line("Database", "Connected") + line("Server uptime", format(Math.floor(data.health.uptime / 60)) + " min") +
+    rail.push(panel("System health", line("Database", "Connected") + line("Server uptime", format(Math.floor(data.health.uptime / 60)) + " min") +
       line("Email delivery", data.health.email) + line("Maintenance", ctx.config.maintenance ? "On" : "Off")));
-    charts.push(moderatorCoverage(admins));
+    rail.push(moderatorCoverage(admins));
   }
   if (owner || has("activity")) {
     for (const { accessHistory: e } of history) events.push([e.at, (verbs[e.action] || "Updated") + " " + (roles[e.role] || "account")]);
   }
   if (owner || data.alerts || data.disputes || data.credentials || data.accounts || data.projects !== undefined) {
-    charts.push(panel("Priority queue", `<div class="priority-list">${queue.sort((a,b) => b.urgent - a.urgent).map(item => item.html).join("") ||
+    rail.unshift(panel("Priority queue", `<div class="priority-list">${queue.sort((a,b) => b.urgent - a.urgent).map(item => item.html).join("") ||
       '<p class="clear-queue">No pending tasks.</p>'}</div>`));
   }
   if (owner || has("activity") || performance.length) {
     const items = events.sort((a,b) => b[0] - a[0]).slice(0,5).map(([at,label]) =>
       line(label, at.toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" })));
-    charts.push(panel("Recent activity", (items.join("") || "<p>No recorded activity for this period.</p>") +
+    rail.push(panel("Recent activity", (items.join("") || "<p>No recorded activity for this period.</p>") +
       (owner || has("activity") ? `<a href="${owner ? "/dashboard/access#activity" : has("authLogs") ? "/dashboard/auth-logs#activity" : "/dashboard/activity"}">View activity log →</a>` : "")));
   }
   const timeBased = stats || has("activity") || performance.length;
   const shortcuts = work.map(([key,[label,glyph]]) => `<a href="${url(key)}">${icon(glyph)}${label}${icon("arrow")}</a>`).join("");
-  return `<section class="moderator-overview staff-overview" ${data.jobs ? 'id="analytics"' : ""}>
-    <div class="intro"><div><small>${owner ? "System Admin" : "Moderator"} · Analytics</small><h2>Welcome, ${esc(user.firstName || user.name)}</h2></div>
+  return `<section class="moderator-overview staff-overview" ${data.jobCount !== undefined ? 'id="analytics"' : ""}>
+    <div class="intro"><div><div class="vg-rowline"><h1>Welcome back, ${esc(greetingName(user))}</h1>
+      <span class="vg-credit">${owner ? "System Admin" : "Moderator"}</span></div>
+      <p>${owner ? "Monitor platform activity, manage accounts and review security alerts." : "Track your assignments and review recent activity."}</p></div>
       <button id="print-report" type="button">Print or save as PDF</button></div>
     ${timeBased ? filters(data.range, stats) : ""}
     ${summary.length ? `<div class="kpis">${summary.join("")}</div>` : ""}
-    <div class="analytics">${charts.join("")}</div>
+    <div class="analytics" role="region" aria-label="Analytics">
+      ${charts.length ? `<div class="staff-charts">${charts.join("")}</div>` : ""}
+      ${rail.length ? `<div class="staff-rail">${rail.join("")}</div>` : ""}
+    </div>
     ${shortcuts ? `<h2>Quick access</h2><div class="shortcuts">${shortcuts}</div>` : ""}
   </section>`;
 }

@@ -259,13 +259,6 @@ h2 small { display:inline-block; vertical-align:middle; background:var(--panel);
 }
 .review-layout h2 { margin:0; font-size:19px; line-height:1.35 }
 .review-layout p { line-height:1.6; color:var(--muted) }
-.review-queue label { display:flex; align-items:center; gap:12px; margin:16px 0 }
-.review-records { max-height:52vh; overflow:auto }
-.review-records [data-view]:not([hidden]) {
-  display:flex; justify-content:space-between; align-items:center; gap:10px;
-  padding:12px 0; border-top:1px solid var(--line);
-}
-.review-records strong { background:var(--bg); padding:6px 10px; border-radius:20px; font-size:12px }
 .review-actions a { display:flex; align-items:center; justify-content:space-between; gap:12px; font-weight:600 }
 .review-actions a::after { content:"→" }
 #moderator-panel-credential-review .panels { grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr)); gap:16px; margin:16px 0 }
@@ -274,9 +267,6 @@ h2 small { display:inline-block; vertical-align:middle; background:var(--panel);
 #moderator-panel-credential-review .grant { display:flex; flex-wrap:wrap; gap:10px; margin:12px 0 0 }
 #moderator-panel-credential-review .intro { flex-wrap:wrap; gap:12px; margin-bottom:16px }
 #moderator-panel-credential-review #print-report { margin:0 }
-@media (min-width:1100px) {
-  .review-layout:has(.review-queue + .review-actions) { grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) }
-}
 .moderator-hub .panel > p:first-of-type { color:var(--muted); line-height:1.55 }
 .moderator-hub .search-users { margin:18px 0 0; padding:0 }
 .moderator-hub .search-users button { padding-inline:22px }
@@ -300,10 +290,9 @@ h2 small { display:inline-block; vertical-align:middle; background:var(--panel);
   #moderator-panel-users .admin-record > div:first-child { grid-column:1/-1 }
 }
 .moderator-hub .admin-record code { font-size:12px; color:var(--muted) }
-.moderator-hub .admin-record details[open], .moderator-hub #activity details[open] {
+.moderator-hub #activity details[open] {
   padding:14px; background:var(--bg); border-radius:12px;
 }
-.moderator-hub .admin-record details summary { font-size:13px }
 .moderator-hub .access-entry { padding:20px 0 }
 .moderator-hub #activity { scroll-margin-top:160px }
 .moderator-hub #activity details { line-height:1.6 }
@@ -458,8 +447,6 @@ main > .promotion, .system-settings { max-width:660px }
 .admin-record strong { font-size:16px }
 .admin-record span:not(.account-state) { color:var(--muted); font-size:13px }
 .admin-record code { user-select:all }
-.admin-record details { grid-column:1/-1; border:0; padding:0 }
-.admin-record li { margin-bottom:5px }
 .access-entry { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:16px 0; border-top:1px solid var(--line) }
 .entry-info { min-width:0; overflow-wrap:anywhere }
 .entry-info p { margin:3px 0 0; font-size:13px }
@@ -552,8 +539,6 @@ main input:user-invalid { outline:2px solid #c93b53 }
 .category-description { grid-column:2/-1; line-height:1.6 }
 .group-count { border-radius:20px; background:var(--bg); padding:3px 8px; white-space:nowrap }
 .category-choice:has(input:checked) .group-count { background:#e4ebff; color:#3047a7 }
-.admin-record details h3 { font-size:14px; margin:14px 0 4px }
-.admin-record details ul { margin:4px 0 12px; padding-left:20px }
 
 /* VeriGig freelancer pages */
 .market-list { display:grid; gap:16px; margin-top:18px }

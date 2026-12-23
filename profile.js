@@ -138,6 +138,7 @@ function render({ user, csrf, esc, market }, icon, role) {
           <dd>${esc(user.email)}${user.emailVerified !== false ? `<span class="profile-verified">${icon("check")}Verified</span>` : ""}</dd>
         </div>
         ${row("phone","Contact number",user.contactPhone,"contactPhone","Add phone number")}
+        ${!member ? row("pin","City or municipality",user.city,"city","Add city") : ""}
       </dl>
       <p class="profile-hint">${icon("shield")}Your sign-in email cannot be changed here.</p>
     </section>
@@ -152,7 +153,9 @@ function render({ user, csrf, esc, market }, icon, role) {
       <div class="profile-heading"><h2>Location and bookings</h2>
         <a href="/dashboard/preferences#location">Manage${icon("chevron")}</a>
       </div>
-      <div class="profile-location">${icon("pin")}${esc(user.city || "No city added")}</div>
+      <div class="profile-location">${icon("pin")}${esc(user.city || "No city added")}
+        <button class="profile-add" ${openEditor("city")}>${user.city ? "Edit city" : "Add city"}</button>
+      </div>
       ${client ? "" : `<p>${bookingStatus}</p>`}
     </section>
     ${reputationPanel(market?.reputation, label, icon)}
@@ -183,6 +186,14 @@ function render({ user, csrf, esc, market }, icon, role) {
           <label for="profile-username">Username</label>
           <input id="profile-username" type="text" name="username" minlength="3" maxlength="30" pattern="${usernamePattern.source}" value="${esc(user.username || "")}" aria-describedby="username-help" autocomplete="username" autocapitalize="none" spellcheck="false">
           <p id="username-help" class="profile-hint">Use 3–30 letters (A–Z) or digits. No spaces or symbols.</p>
+        </div>
+        <div>
+          <label for="profile-city">City or municipality (optional)</label>
+          <input id="profile-city" type="text" name="city" autocomplete="address-level2" maxlength="80" placeholder="e.g. Baguio City" value="${esc(user.city || "")}" aria-describedby="city-help">
+          <p id="city-help" class="profile-hint">${user.role === "moderator"
+            ? "You can monitor users in your city and users without a city. Leave blank to monitor all cities."
+            : member ? "Without a city, your account appears to all moderators with monitoring access."
+            : "Your city does not limit system administrator access."}</p>
         </div>
         <div>
           <label for="profile-phone">Contact number</label>

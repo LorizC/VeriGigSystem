@@ -75,13 +75,6 @@ document.querySelector("#shade").onclick = closeDrawer;
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !confirmation.open && document.body.classList.contains("drawer")) closeDrawer();
 });
-document.querySelectorAll(".proposal select").forEach(select => {
-  select.onchange = () => {
-    select.closest("article").querySelectorAll("[data-view]").forEach(view => {
-      view.hidden = select.value !== "" && view.dataset.view !== select.value;
-    });
-  };
-});
 const deviceTheme = matchMedia("(prefers-color-scheme: dark)");
 const themeOptions = document.querySelectorAll('input[name="dashboard-theme"]');
 function applyTheme(theme) {
@@ -105,6 +98,12 @@ document.querySelector("#print-report")?.addEventListener("click", () => window.
 function closeEntryMenu(menu) {
   menu.open = false;
   menu.querySelector("summary").focus({ preventScroll: true });
+}
+
+for (const trigger of document.querySelectorAll(".view-permissions")) {
+  const dialog = document.getElementById(trigger.getAttribute("aria-controls"));
+  trigger.onclick = () => dialog.showModal();
+  dialog.querySelector("button").onclick = () => dialog.close();
 }
 
 for (const menu of document.querySelectorAll(".entry-menu")) {
@@ -172,8 +171,28 @@ if (recipients.length) {
 }
 
 const moderatorTabs = [...document.querySelectorAll('.moderator-tabs [role="tab"]')];
+const staffPath = document.querySelector(".staff-path");
+function updateStaffPath(tab) {
+  if (!staffPath || !tab) return;
+  const page = staffPath.children[2];
+  if (!page) return;
+  const label = tab.textContent.trim();
+  staffPath.querySelector(".staff-path-tab")?.remove();
+  if (label.toLowerCase() === page.textContent.toLowerCase()) {
+    page.setAttribute("aria-current", "page");
+    return;
+  }
+  page.removeAttribute("aria-current");
+  const item = document.createElement("span");
+  item.className = "staff-path-tab";
+  item.setAttribute("aria-current", "page");
+  item.textContent = label;
+  staffPath.append(item);
+}
+updateStaffPath(document.querySelector('main :is(.config-tabs,.log-categories) [aria-current="page"]'));
 function showModeratorCategory(key) {
   const current = moderatorTabs.find(tab => tab.dataset.category === key) || moderatorTabs[0];
+  updateStaffPath(current);
   for (const tab of moderatorTabs) {
     const active = tab === current;
     tab.setAttribute("aria-selected", String(active));

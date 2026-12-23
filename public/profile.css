@@ -107,7 +107,7 @@ main > * + .profile-page { margin-top: 18px }
 }
 .profile-heading { justify-content: space-between; flex-wrap: wrap }
 .profile-heading a svg { width: 14px }
-.profile-location { margin-top: 14px; gap: 7px }
+.profile-location { margin-top: 14px; gap: 7px; flex-wrap:wrap; overflow-wrap:anywhere }
 .profile-location svg { color: var(--link) }
 .profile-market p { margin-left: 25px; font-size: 14px }
 .profile-rating { gap: 20px }

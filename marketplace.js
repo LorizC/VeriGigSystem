@@ -246,12 +246,14 @@ async function load(user, section, query, config) {
   return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending, stage };
 }
 
+const { greetingName } = require("./dashboard-pages");
+
 function render({ market, user, section, csrf, esc, config }, cards, icon) {
   if (market.bookings) return bookings.render({ market, user, csrf, esc, config }, icon);
   if (market.ledger) return escrow.render(market, user, csrf, esc, cards);
   const { summary, rows, names, page, more, search } = market;
   if (summary) {
-    return `<div class="intro"><div><small>Client workspace</small><h2>Welcome, ${esc(user.name)}!</h2></div></div>
+    return `<div class="intro"><div><small>Client workspace</small><h2>Welcome back, ${esc(greetingName(user))}!</h2></div></div>
       ${cards([["Open jobs", summary.open || 0, "Projects"], ["Proposals", summary.applicants || 0, "people"],
         ["Awaiting review", summary.submitted || 0, "clock"], ["Completed", summary.completed || 0, "check"]])}
       <div class="workspace-grid market">
@@ -278,7 +280,6 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
     applicants: ["Compare proposals", "Selecting a freelancer closes applications and opens the listed milestones."],
     board: ["Open jobs", "Search by project title or skill. Clients can read your proposal even if your profile is private."],
     applications: ["My applications", "Track proposals and see which jobs have been awarded."],
-    "project-reports": ["Reported projects", "Review the listing and report. Recording an outcome does not remove a job or suspend an account."],
   }[section];
   let tools = "";
   if (section === "project-reports") tools = `<div class="period">
@@ -397,8 +398,11 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
       ${filters}<div class="market-list">${rows.map(card).join("") || work.empty(section,market,client,icon)}</div>${pagination}</section>`;
   }
   const link = (n, label) => `<a href="/dashboard/${section}?page=${n}&amp;q=${encodeURIComponent(search)}${market.pending ? "&amp;status=pending" : ""}">${label}</a>`;
-  return `<section class="market"><small>VeriGig · Live workspace</small>
-    <div class="intro"><h2>${intro[0]}</h2>${section === "postings" ? '<button type="button" id="open-publish" aria-haspopup="dialog" aria-controls="publish-work">Publish Work</button>' : ""}</div><p>${intro[1]}</p>
+  const heading = section === "project-reports"
+    ? "<p>Recording an outcome does not remove a job or suspend an account.</p>"
+    : `<small>VeriGig · Live workspace</small>
+      <div class="intro"><h2>${intro[0]}</h2>${section === "postings" ? '<button type="button" id="open-publish" aria-haspopup="dialog" aria-controls="publish-work">Publish Work</button>' : ""}</div><p>${intro[1]}</p>`;
+  return `<section class="market">${heading}
     ${tools}<div class="market-list">${rows.map(job =>
       `<article class="panel"><div class="intro"><h2>${esc(job.title)}</h2><span class="account-state">${esc(job.state)}</span></div>
       <p>${name(job.owner)} · ${esc(job.currency || "PHP")} ${job.budget.toLocaleString(config.language)} · ${esc(job.skills)}</p>
