@@ -80,6 +80,7 @@ function staff(person, esc, icon, role) {
         <h2>Contact information</h2><dl>
           ${row("mail", "Email", person.email || "Not shared")}
           ${row("phone", "Contact number", person.contactPhone || "Not shared")}
+          ${row("pin", "City or municipality", person.city || "Not shared")}
         </dl>
       </section>
     </div>
@@ -138,7 +139,10 @@ function render({ user, csrf, esc, market }, icon, role) {
           <dd>${esc(user.email)}${user.emailVerified !== false ? `<span class="profile-verified">${icon("check")}Verified</span>` : ""}</dd>
         </div>
         ${row("phone","Contact number",user.contactPhone,"contactPhone","Add phone number")}
-        ${!member ? row("pin","City or municipality",user.city,"city","Add city") : ""}
+        <div class="profile-row">
+          <dt>${icon("pin")}City or municipality</dt>
+          <dd>${esc(user.city || "")} <button ${openEditor("city")}>${user.city ? "Edit city" : "Add city"}</button></dd>
+        </div>
       </dl>
       <p class="profile-hint">${icon("shield")}Your sign-in email cannot be changed here.</p>
     </section>
@@ -153,9 +157,7 @@ function render({ user, csrf, esc, market }, icon, role) {
       <div class="profile-heading"><h2>Location and bookings</h2>
         <a href="/dashboard/preferences#location">Manage${icon("chevron")}</a>
       </div>
-      <div class="profile-location">${icon("pin")}${esc(user.city || "No city added")}
-        <button class="profile-add" ${openEditor("city")}>${user.city ? "Edit city" : "Add city"}</button>
-      </div>
+      <p>${preferences(user, user.role).city ? "Your shared profile includes your city when provided." : "Your city is hidden on your shared profile."}</p>
       ${client ? "" : `<p>${bookingStatus}</p>`}
     </section>
     ${reputationPanel(market?.reputation, label, icon)}

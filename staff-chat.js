@@ -23,10 +23,11 @@ async function profile(User, user, id) {
   if (!filter || typeof id !== "string" || !mongoose.isObjectIdOrHexString(id) ||
       id.toLowerCase() === user.id) return null;
   const person = await User.findOne({ ...filter, _id: id })
-    .select("firstName lastName name username role createdAt email emailVerified contactPhone privacy.staff +profilePhoto").lean();
+    .select("firstName lastName name username role createdAt email emailVerified contactPhone city privacy.staff +profilePhoto").lean();
   if (!person) return null;
   if (person.privacy?.staff?.email !== true || person.emailVerified === false) delete person.email;
   if (person.privacy?.staff?.phone !== true) delete person.contactPhone;
+  if (person.privacy?.staff?.city !== true) delete person.city;
   delete person.privacy;
   return person;
 }

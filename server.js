@@ -1029,11 +1029,11 @@ app.post("/dashboard/privacy", authenticated, privacy.save);
 require("./account-reports").install(app, authenticated, rateLimit);
 app.post("/dashboard/staff-privacy", authenticated, async (req, res) => {
   if (!staffChat.peerFilter(req.user)) return res.sendStatus(403);
-  const { staffEmail, staffPhone } = req.body;
-  if ([staffEmail, staffPhone].some(value => value !== undefined && value !== "on")) return res.sendStatus(400);
+  const { staffEmail, staffPhone, staffCity } = req.body;
+  if ([staffEmail, staffPhone, staffCity].some(value => value !== undefined && value !== "on")) return res.sendStatus(400);
   const result = await User.updateOne({
     _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole, suspended: { $ne: true },
-  }, { $set: { "privacy.staff": { email: staffEmail === "on", phone: staffPhone === "on" } } });
+  }, { $set: { "privacy.staff": { email: staffEmail === "on", phone: staffPhone === "on", city: staffCity === "on" } } });
   if (!result.matchedCount) return res.sendStatus(409);
   req.session.notice = "Staff profile privacy settings saved.";
   res.redirect(303, "/dashboard/preferences#privacy");

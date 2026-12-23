@@ -114,6 +114,7 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
     <form method="post" action="/dashboard/staff-privacy">${token}
       <label class="staff-choice"><input type="checkbox" name="staffEmail" ${user.privacy?.staff?.email === true ? "checked" : ""}>Verified email</label>
       <label class="staff-choice"><input type="checkbox" name="staffPhone" ${user.privacy?.staff?.phone === true ? "checked" : ""}>Contact number</label>
+      <label class="staff-choice"><input type="checkbox" name="staffCity" ${user.privacy?.staff?.city === true ? "checked" : ""}>City or municipality</label>
       <button>Save privacy settings</button>
     </form>
   </section>`;
