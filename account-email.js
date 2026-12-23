@@ -1,4 +1,9 @@
 const messages = {
+  link: {
+    title: "Confirm Google account linking",
+    instruction: "Enter this code in VeriGig only if you requested Google sign-in for your existing account. This will allow future sign-ins with Google.",
+    notice: "If you did not request this change, ignore this email and do not share the code.",
+  },
   signup: {
     title: "Verify your email address",
     instruction: "Thank you for registering with VeriGig. Enter the following code on the verification page to complete your registration.",

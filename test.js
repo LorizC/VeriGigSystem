@@ -32,7 +32,7 @@ async function request(path, data, expected, headers = {}) {
     assert.doesNotMatch(r.headers.get("set-cookie"), /expires=|max-age=/i);
   cookie = r.headers.get("set-cookie")?.split(";")[0] ?? cookie;
   const body = await r.text();
-  csrf = body.match(/name="csrf" value="(.*?)"/)?.[1] ?? csrf;
+  csrf = body.match(/data-csrf="(.*?)"/)?.[1] ?? body.match(/name="csrf" value="(.*?)"/)?.[1] ?? csrf;
   if (expected) return assert.equal(r.status, expected);
   assert.ok(r.status < 400, path + " " + body.slice(0, 120));
   return r.headers.get("location") || body;
@@ -57,7 +57,7 @@ async function run() {
   const email = randomUUID() + "@example.com",
     password = "Abcd.123";
   const signupPage = await request("/signup");
-  assert.match(signupPage, /<dialog open id="account-picker"[\s\S]*class="account-choice"[\s\S]*<\/dialog>[\s\S]*name="firstName"/);
+  assert.match(signupPage, /<div id="account-picker"[\s\S]*class="account-choice"[\s\S]*<\/div>[\s\S]*name="firstName"/);
   assert.doesNotMatch(signupPage, /name="role"[^>]*checked/);
   assert.match(signupPage, /id="freelancer-description">Find projects, send proposals/);
   assert.match(signupPage, /id="client-description">Post jobs, hire freelancers/);
@@ -76,7 +76,9 @@ async function run() {
     };
     const signupCode = await twice("/signup", { firstName: "Juan", lastName: "Cruz",
       email, password, confirm: password }, /signup code is (\d{6})/g);
-    await verifyCode(signupCode, "/login");
+    await verifyCode(signupCode, "/credentials");
+    await request("/credentials");
+    await request("/logout", {});
     await request("/login");
     const loginCode = await twice("/login", { email, password }, /login code is (\d{6})/g);
     await verifyCode(loginCode, "/dashboard");
@@ -109,9 +111,46 @@ async function run() {
     await request("/verify", { ...fields, digit0: (Number(code[0]) + 1) % 10 }),
     /Incorrect code/,
   );
-  assert.equal(await request("/verify", fields), "/login");
-  assert.match(await request("/login"), /<dialog [^>]*class="success-toast".*class="dismiss-card">OK</);
-  assert.doesNotMatch(await request("/login"), /success-toast/);
+  if (process.argv.includes("--client")) {
+    assert.equal(await request("/verify", fields), "/login");
+    assert.match(await request("/login"), /class="success-toast"/);
+    assert.doesNotMatch(await request("/login"), /success-toast/);
+  } else {
+    assert.equal(await request("/verify", fields), "/credentials");
+    assert.match(await request("/credentials"), /data-welcome="yes"/);
+    assert.doesNotMatch(await request("/credentials"), /data-welcome="yes"/);
+    assert.equal(await request("/logout", {}), "/login");
+    await request("/login");
+  }
+  if (process.argv.includes("--login-lock")) {
+    const mongoose = require("mongoose");
+    await mongoose.connect(process.env.TEST_URI || "mongodb://127.0.0.1:27017/auth_test");
+    const users = mongoose.connection.collection("users");
+    const other = randomUUID() + "@example.com";
+    try {
+      const { passwordHash } = await users.findOne({ email });
+      await users.insertOne({ email: other, passwordHash, role: "client", sessionVersion: 0, emailVerified: true });
+      const wrong = { email, password: "Wrong.123" };
+      for (let i = 0; i < 4; i++) assert.match(await request("/login", wrong), /Invalid email or password/);
+      const start = Date.now();
+      await request("/login", { ...wrong, email: " " + email.toUpperCase() + " " }, 429);
+      const { lockedUntil } = await users.findOne({ email });
+      assert.ok(lockedUntil >= start + 599000 && lockedUntil <= Date.now() + 601000);
+      await request("/login", { email, password }, 429);
+      assert.deepEqual((await users.findOne({ email })).lockedUntil, lockedUntil);
+      assert.equal(await request("/login", { email: other, password }), "/verify");
+      await users.updateOne({ email }, { $set: { lockedUntil: new Date(Date.now() - 1000) } });
+      await request("/login", wrong, 200);
+      assert.equal((await users.findOne({ email })).passwordFailures, 1);
+      assert.equal(await request("/login", { email, password }), "/verify");
+      assert.equal((await users.findOne({ email })).passwordFailures, undefined);
+      console.log("Per-email password cooldown tests passed");
+    } finally {
+      await users.deleteMany({ email: { $in: [email, other] } });
+      await mongoose.disconnect();
+    }
+    return;
+  }
   if (process.argv.includes("--duplicate-signup")) {
     const before = logs.length;
     const response = await request("/signup", {
@@ -131,6 +170,7 @@ async function run() {
   if (process.argv.includes("--sessions") || process.argv.includes("--missed-close"))
     return testSessions(email, password);
   const dashboard = await request("/dashboard");
+  assert.equal(dashboard.includes("Step 2 of 3 · Credential Verification Required"), !process.argv.includes("--client"));
   if (process.argv.includes("--settings")) return testSettings(email, password);
   assert.match(dashboard, /Juan Dela Cruz/);
   assert.match(dashboard, /aria-controls="sidebar"/);
@@ -141,6 +181,11 @@ async function run() {
   assert.match(dashboard, /action="\/logout"/);
   assert.doesNotMatch(dashboard, /Review queue|Access directory/);
   if (process.argv.includes("--client")) {
+    assert.doesNotMatch(dashboard, /id="staff-chat"/);
+    await request("/dashboard/staff-profile?peer=123", null, 403);
+    await request("/dashboard/messages", null, 403);
+    await request("/dashboard/chat/contacts", null, 403);
+    await request("/dashboard/chat/thread/123", { text: "Denied" }, 403);
     assert.match(dashboard, /Client workspace/);
     assert.match(dashboard, /id="category-postings">Hiring/);
     for (const page of ["insights", "matches", "escrow", "credential-review"])
@@ -259,7 +304,16 @@ async function testSettings(email, password) {
       }
       await request(path + "/options", body, expected);
     };
-    await save("general", { announcement: "<example>", support: "help@example.org" });
+    assert.match(await request(path + "?tab=general"), /id="logo-file" type="file"/);
+    await save("general", { logo: "data:image/png;base64,AAAA" }, 400);
+    const logo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAAAAADmVT4XAAAAJklEQVR4nO3BAQEAAACCIP+vbkhAAQAAAAAAAAAAAAAAAAAAAO8GQIAAAfnHrWYAAAAASUVORK5CYII=";
+    await save("general", { logo });
+    await save("general", { logo: "", announcement: "<example>", support: "help@example.org" });
+    const branded = await request("/dashboard");
+    assert.ok(branded.includes('rel="icon" href="' + logo + '"'));
+    assert.ok(branded.includes('src="' + logo + '"'));
+    await save("general", { logo: defaults.logo });
+    assert.ok((await request("/dashboard")).includes('/assets/Orbit.svg'));
     assert.match(await request("/dashboard"), /&lt;example&gt;/);
     await save("security", { idleMinutes: 9, passwordMin: 10, loginAttempts: 4, lockMinutes: 7 });
     const security = (await settings.findOne({ _id: "dashboard" })).options;
@@ -315,7 +369,7 @@ async function testSettings(email, password) {
       assert.match(await request("/dashboard/board"), /70%/);
       const upload = await fetch(base + "/dashboard/documents", { method: "POST",
         headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify({
-          csrf, title: "Certificate", kind: "Certificate", format: "PDF", file: Buffer.from("%PDF-1.4\n%%EOF").toString("base64"),
+          csrf, title: "Certificate", format: "PDF", file: Buffer.from("%PDF-1.4\n%%EOF").toString("base64"),
         }) });
       assert.equal(upload.status, 201);
       const workerSession = { cookie, csrf };
@@ -419,6 +473,7 @@ async function testJobs(email, password) {
     await request(privacyPath, { side: "moderator", audience: "market" }, 400);
     await request(privacyPath, { side: "client", audience: "everyone" }, 400);
     await request(clientPage, null, 404);
+    await request("/dashboard/account-reports", { account: String(owner._id), reason: "Hidden profile" }, 404);
     assert.match(await request("/dashboard/postings"), /&lt;layout&gt;/);
     const posted = await request("/dashboard/postings");
     assert.ok(posted.includes(title) && posted.includes("Published jobs"));
@@ -442,6 +497,14 @@ async function testJobs(email, password) {
     assert.match(await request(gigs + "?saved=1"), /No saved gigs/);
     const freelancerPage = "/dashboard/member?role=freelancer&id=" + worker.id;
     const shared = await request(clientPage);
+    assert.match(shared, /Report account/);
+    const accountReport = { account: String(owner._id), reason: "Concern about <account>" };
+    await request("/dashboard/account-reports", accountReport, 303);
+    await request("/dashboard/account-reports", accountReport, 303);
+    const accountReports = mongoose.connection.collection("accountreports");
+    assert.equal(await accountReports.countDocuments({ account: accountReport.account }), 1);
+    const reportDecision = { id: String((await accountReports.findOne({ account: accountReport.account }))._id), status: "Reviewed" };
+    await request("/dashboard/account-reports/review", reportDecision, 403);
     assert.ok(shared.includes('id="work-history"'));
     assert.match(shared, /Juan Dela Cruz/i);
     for (const hidden of [handle, profile.contactPhone, email, github, instagram, 'id="profile-editor"'])
@@ -484,13 +547,21 @@ async function testJobs(email, password) {
     const moderator = await signIn("moderator");
     const staffSettings = await request("/dashboard/preferences");
     assert.match(staffSettings, /id="tab-password"/);
-    assert.doesNotMatch(staffSettings, /id="tab-(privacy|location)"/);
+    assert.match(staffSettings, /id="tab-privacy"[\s\S]*action="\/dashboard\/staff-privacy"/);
+    assert.doesNotMatch(staffSettings, /id="tab-location"|action="\/dashboard\/privacy"/);
     await request(privacyPath, { side: "client", audience: "market" }, 403);
     await request(clientPage, null, 403);
     const unchanged = { currentPassword: password, password, confirm: password };
     await request("/dashboard/password", unchanged, 303);
     assert.match(await request("/dashboard/preferences"), /Choose a different password/);
     await request("/dashboard/project-reports", null, 403);
+    await request("/dashboard/account-reports/review", reportDecision, 403);
+    await users.updateOne({ _id: fixtureIds[1] }, { $set: { permissions: ["reportedUsers"] } });
+    assert.match(await request("/dashboard"), /Reported accounts<strong>1<\/strong>/);
+    assert.match(await request("/dashboard/cases"), /Concern about &lt;account&gt;/);
+    await request("/dashboard/account-reports/review", reportDecision, 303);
+    await request("/dashboard/account-reports/review", reportDecision, 409);
+    assert.match(await request("/dashboard"), /Reported accounts<strong>0<\/strong>[\s\S]*Account reports closed<\/span><strong>1/);
     await users.updateOne({ _id: fixtureIds[1] }, { $set: { permissions: ["reportedProjects"] } });
     const queue = await request("/dashboard/project-reports");
     assert.match(queue, /Check this listing/);
@@ -683,6 +754,7 @@ async function testJobs(email, password) {
     const jobIds = await jobs.distinct("_id", { title, owner: String(owner._id) });
     await mongoose.connection.collection("escrowfailures").deleteMany({ job: { $in: jobIds.map(String) } });
     await jobs.deleteMany({ title, owner: String(owner._id) });
+    await mongoose.connection.collection("accountreports").deleteMany({ account: String(owner._id) });
     await users.deleteMany({ _id: { $in: fixtureIds } });
     await mongoose.disconnect();
   }
@@ -713,6 +785,11 @@ async function testAccess(email, password) {
   try {
     const registered = await users.findOne({ email });
     assert.equal(registered.role, "freelancer");
+    await request("/dashboard/staff-privacy", { staffEmail: "on" }, 403);
+    await request("/dashboard/staff-profile?peer=123", null, 403);
+    await request("/dashboard/messages", null, 403);
+    await request("/dashboard/chat/contacts", null, 403);
+    await request("/dashboard/chat/thread/123", { text: "Denied" }, 403);
     assert.match(await request("/dashboard/notifications"), /All notifications/);
     const deletionPath = "/dashboard/deletion-request";
     const ask = { action: "request", currentPassword: password };
@@ -742,7 +819,104 @@ async function testAccess(email, password) {
     ]);
     assert.doesNotMatch(await request("/dashboard/my-log?account=" + insertedId), /fixture/);
     await users.updateOne({ email }, { $set: { role: "moderator", permissions: ["authLogs"] } });
+    const thread = "/dashboard/chat/thread/" + insertedId;
+    const chat = mongoose.connection.collection("staffmessages");
+    const self = String(registered._id);
+    const peer = String(insertedId);
+    const profilePath = "/dashboard/staff-profile?peer=" + peer;
+    const messagesPath = "/dashboard/messages?peer=" + peer;
+    try {
+      assert.match(await request("/dashboard"), /id="staff-chat"/);
+      await request(profilePath, null, 404);
+      await request(messagesPath, null, 404);
+      await request("/dashboard/staff-profile?peer=" + self, null, 404);
+      assert.match(await request("/dashboard/messages"), /class="chat-page"/);
+      await request(thread, { text: "Not staff" }, 403);
+      await users.updateOne({ _id: insertedId }, { $set: { role: "moderator" } });
+      const contacts = async () => JSON.parse(await request("/dashboard/chat/contacts"));
+      const directory = await contacts();
+      assert.ok(directory.some(p => p.id === peer && p.role === "moderator"));
+      const staffCard = await request(profilePath);
+      assert.ok(staffCard.includes('href="' + messagesPath + '">Message</a>'));
+      assert.ok(!staffCard.includes(target));
+      const staffPhoto = "data:image/jpeg;base64,/9j/2Q==";
+      await users.updateOne({ _id: insertedId }, { $set: { profilePhoto: staffPhoto } });
+      const photoContacts = JSON.parse(await request("/dashboard/chat/contacts?photos=1"));
+      assert.equal(photoContacts.find(p => p.id === peer).profilePhoto, staffPhoto);
+      assert.equal((await contacts()).find(p => p.id === peer).profilePhoto, undefined);
+      await users.updateOne({ _id: insertedId }, { $unset: { profilePhoto: 1 } });
+      assert.match(staffCard, /Test &lt;user&gt;/);
+      assert.match(staffCard, /Account details[\s\S]*Contact information[\s\S]*Not shared/);
+      assert.doesNotMatch(staffCard, /id="profile-editor"/);
+      assert.doesNotMatch(await request("/dashboard/account"), /name="staffEmail"/);
+      assert.match(await request("/dashboard/preferences"), /Share with System Admin and moderators/);
+      assert.equal(await request("/dashboard/staff-privacy", { staffEmail: "on" }), "/dashboard/preferences#privacy");
+      const savedPrivacy = await request("/dashboard/preferences");
+      assert.match(savedPrivacy, /name="staffEmail" checked/);
+      assert.doesNotMatch(savedPrivacy, /name="staffPhone" checked/);
+      await request("/dashboard/staff-privacy", {}, 303);
+      assert.doesNotMatch(await request("/dashboard/preferences"), /name="staffEmail" checked/);
+      await users.updateOne({ _id: insertedId }, { $set: {
+        firstName: "Staff", lastName: "Member", contactPhone: "09123456789",
+        createdAt: new Date(), "privacy.staff": { email: true, phone: true },
+      } });
+      const shared = await request(profilePath);
+      assert.match(shared, /Staff Member[\s\S]*Member since[\s\S]*09123456789/);
+      assert.ok(shared.includes(target));
+      await users.updateOne({ _id: insertedId }, { $unset: {
+        firstName: 1, lastName: 1, contactPhone: 1, createdAt: 1, privacy: 1,
+      } });
+      assert.ok((await request(messagesPath)).includes('data-peer-id="' + peer + '"'));
+      assert.ok(!directory.some(p => p.id === self));
+      await request("/dashboard/chat/thread/" + self, { text: "Self" }, 400);
+      await request(thread, { text: "Moderator message" }, 201);
+      const [moderator, moderatorPeer] = [peer, self].sort();
+      const modPair = { moderator, moderatorPeer };
+      assert.equal((await chat.findOne(modPair)).sender, self);
+      const reply = await chat.insertOne({ ...modPair, sender: peer, text: "Moderator reply", sentAt: new Date(), unread: true });
+      await chat.insertOne({ moderator: "other", moderatorPeer: peer, sender: peer, text: "Private", sentAt: new Date(), unread: true });
+      const modMessages = JSON.parse(await request(thread)).messages;
+      assert.equal(modMessages.length, 2);
+      assert.ok(modMessages.some(m => !m.mine && m.text === "Moderator reply"));
+      assert.ok((await contacts()).find(p => p.id === peer).unread);
+      await request(thread + "/seen", { id: String(reply.insertedId) }, 204);
+      assert.equal((await contacts()).find(p => p.id === peer).unread, false);
+      await users.updateOne({ _id: insertedId }, { $set: { role: "systemadmin" } });
+      assert.match(await request(profilePath), /class="profile-role">System Admin<\/span>/);
+      assert.ok((await contacts()).some(p => p.id === peer));
+      await request(thread, { text: "   " }, 400);
+      await request(thread, { text: "Hello <admin>", sender: peer }, 201);
+      const pair = { systemadmin: peer, moderator: self };
+      assert.equal((await chat.findOne(pair)).sender, self);
+      await chat.insertOne({ ...pair, sender: peer, text: "Reply", sentAt: new Date(), unread: true });
+      await chat.insertOne({ ...pair, moderator: "other", sender: peer, text: "Private", sentAt: new Date() });
+      const messages = JSON.parse(await request(thread)).messages;
+      assert.equal(messages.length, 2);
+      assert.ok(messages.some(m => m.mine && m.text === "Hello <admin>"));
+      assert.ok((await contacts()).find(p => p.id === peer).unread);
+      await request(thread + "/seen", { id: messages.find(m => !m.mine).id }, 204);
+      assert.equal((await contacts()).find(p => p.id === peer).unread, false);
+      await users.updateOne({ _id: insertedId }, { $set: { suspended: true } });
+      await request(profilePath, null, 404);
+      await request(messagesPath, null, 404);
+      await request(thread, null, 403);
+      await users.updateOne({ _id: insertedId }, { $set: { role: "moderator" }, $unset: { suspended: 1 } });
+      await users.updateOne({ email }, { $set: { role: "systemadmin" } });
+      await request("/dashboard/chat/thread/" + self, { text: "Self" }, 400);
+      await request(thread, { text: "Admin message" }, 201);
+      assert.match(await request(profilePath), /class="profile-role">Moderator<\/span>/);
+      await request(messagesPath, null, 200);
+      assert.equal(JSON.parse(await request(thread)).messages.length, 1);
+      await users.updateOne({ _id: insertedId }, { $set: { accessUntil: new Date(0) } });
+      await request(thread, null, 403);
+    } finally {
+      await chat.deleteMany({ $or: [{ systemadmin: peer }, { systemadmin: self }, { moderatorPeer: { $in: [peer, self] } }] });
+      await users.updateOne({ _id: insertedId }, { $set: { sessionVersion: 0 },
+        $unset: { role: 1, suspended: 1, accessUntil: 1, accessHistory: 1, permissions: 1 } });
+      await users.updateOne({ email }, { $set: { role: "moderator", permissions: ["authLogs"] } });
+    }
     const adminLogs = await request("/dashboard/auth-logs");
+    assert.doesNotMatch(await request("/dashboard/auth-logs?category=moderators"), /Privileged fixture|log-categories/);
     assert.match(adminLogs, /Separate account fixture/);
     assert.ok(!adminLogs.includes(unknown));
     assert.doesNotMatch(adminLogs, /Privileged fixture/);
@@ -851,6 +1025,12 @@ async function testAccess(email, password) {
       await users.updateOne({ email: target }, { $unset: { gigFeedback: 1 } });
     }
     const grouped = await request("/dashboard");
+    await request("/dashboard/accounts", null, 403);
+    await request("/dashboard/accounts", { action: "suspend" }, 403);
+    await request("/dashboard/accounts/removals", { decision: "approve" }, 403);
+    for (const label of ["Priority queue", "Escrow monitoring", "Dispute resolution", "My performance", "Recommendation feedback", "Verification status"])
+      assert.ok(grouped.includes(label));
+    assert.doesNotMatch(grouped, /System health|Moderator performance/);
     assert.match(grouped, /id="category-cases">Moderation/);
     for (const label of ["Account management", "Analytics", "Reviews", "Security logs"])
       assert.ok(grouped.includes(label));
@@ -937,6 +1117,16 @@ async function testAccess(email, password) {
     await users.updateOne({ email }, { $set: { permissions: ["monitor"] } });
     await request("/dashboard/admins", null, 403);
     const monitored = await request("/dashboard?days=30");
+    const todayOverview = await request("/dashboard?days=1");
+    assert.equal(todayOverview.match(/class="column"/g).length, 1);
+    const customOverview = await request("/dashboard?from=2024-02-28&to=2024-03-01&interval=daily");
+    assert.equal(customOverview.match(/class="column"/g).length, 3);
+    assert.match(customOverview, /Feb 29/);
+    assert.doesNotMatch(monitored, /Escrow monitoring|Pending credentials|Reported accounts|My performance/);
+    assert.match(await request("/dashboard?days=90"), /Weekly registrations/);
+    assert.match(await request("/dashboard?from=2025-01-01&to=2025-03-31&interval=monthly"), /Monthly registrations/);
+    assert.match(await request("/dashboard?from=2025-02-30&to=2025-03-01"), /Use a valid date range/);
+    assert.match(await request("/dashboard/users?role=client"), /value="client" selected/);
     assert.match(monitored, /Daily registrations/);
     assert.match(monitored, /Clients<strong>[\d,]+<\/strong>/);
     assert.match(monitored, /Freelancers<strong>[\d,]+<\/strong>/);
@@ -966,14 +1156,30 @@ async function testAccess(email, password) {
     const { insertedId: memberId } = await users.insertOne({ role: "client", email: "closure-" + randomUUID() + "@example.com", sessionVersion: 0 });
     const account = String(memberId);
     const entry = { account, requestedBy: account, version: 0, reason: "Voluntary account closure", at: new Date() };
-    const decide = (id, decision, status) => request("/dashboard/settings/removals", { id: String(id), currentPassword: password, decision }, status);
+    const decide = (id, decision, status) => request("/dashboard/accounts/removals", { id: String(id), currentPassword: password, decision }, status);
     try {
+      assert.match(overview, /href="\/dashboard\/accounts"/);
+      assert.match(overview, /href="\/dashboard\/accounts#deletions"/);
+      const accountsPath = "/dashboard/accounts";
+      const change = { currentPassword: password, id: account, action: "suspend", reason: "Pending account review", version: "0" };
+      await request(accountsPath, { ...change, id: String(registered._id) }, 403);
+      await request(accountsPath, change, 204);
+      const directory = await request(accountsPath + "?status=suspended&role=client&q=" + account);
+      assert.match(directory, /1 matching accounts/);
+      assert.match(directory, /value="reactivate"/);
+      await request(accountsPath, { ...change, action: "reactivate", reason: "Review completed", version: "1" }, 204);
+      entry.version = 2;
       const rejected = await removals.insertOne({ ...entry });
-      assert.match(await request("/dashboard/settings?tab=access"), /Requested by account owner/);
+      const queuePage = await request(accountsPath);
+      assert.match(queuePage, /id="moderator-tab-deletions"/);
+      assert.match(queuePage, /Requested by account owner/);
+      assert.doesNotMatch(await request("/dashboard/settings?tab=access"), /Requested by account owner/);
       await decide(rejected.insertedId, "reject", 303);
       assert.equal((await users.findOne({ _id: memberId })).role, "client");
       const pending = await removals.insertOne({ ...entry });
       await submitted.insertOne({ owner: account, state: "Disputed" });
+      await request(accountsPath, { ...change, action: "delete", version: "2", reason: "Test account cleanup",
+        confirmEmail: (await users.findOne({ _id: memberId })).email }, 422);
       await decide(pending.insertedId, "approve", 409);
       await submitted.deleteMany({ owner: account });
       await decide(pending.insertedId, "approve", 303);
@@ -988,6 +1194,9 @@ async function testAccess(email, password) {
     assert.match(await request("/dashboard/insights?days=30"), /Accounts by role/);
     for (const page of moderatorReports) await request("/dashboard/" + page, null, 403);
     assert.match(overview, /Daily registrations/);
+    for (const label of ["Active users", "User distribution", "Pending deletions", "Authentication trends", "Moderator performance", "System health", "Priority queue"])
+      assert.ok(overview.includes(label));
+    assert.doesNotMatch(overview, /Escrow monitoring|My performance|Verification status/);
     assert.equal(overview.match(/class="column"/g).length, 7);
     assert.match(overview, /Moderator permissions/);
     const coverage = overview.split('class="panel permission-summary"')[1].split("</article>")[0];
@@ -1002,8 +1211,24 @@ async function testAccess(email, password) {
     assert.doesNotMatch(overview, /Without features|Access directory|Sample data/);
     await request("/dashboard/users", null, 403);
     await request("/dashboard/settings", null, 200);
-    assert.match(await request("/dashboard/auth-logs"), /All accounts/);
-    assert.ok((await request("/dashboard/auth-logs?type=failed")).includes(unknown));
+    const defaultLogs = await request("/dashboard/auth-logs");
+    assert.match(await request("/dashboard/preferences"), /Terms and Conditions[\s\S]*FAQs[\s\S]*Submit report/);
+    await request("/dashboard/issue-reports", { reason: "  " }, 400);
+    await request("/dashboard/issue-reports", { reason: "x".repeat(501) }, 400);
+    assert.equal(await request("/dashboard/issue-reports", { reason: "Problem with <settings>" }), "/dashboard/preferences");
+    assert.match(await request("/dashboard/preferences"), /Report sent to moderators/);
+    assert.doesNotMatch(defaultLogs, /All accounts|category=all/);
+    assert.match(defaultLogs, /name="category" value="moderators"/);
+    const modsLog = await request("/dashboard/auth-logs?category=moderators&q=fixture&type=login");
+    assert.match(modsLog, /Privileged fixture/);
+    assert.doesNotMatch(modsLog, /Separate account fixture/);
+    assert.match(modsLog, /name="category" value="moderators"/);
+    assert.ok(modsLog.includes("category=users&amp;q=fixture&amp;type=login&amp;page=1"));
+    const usersLog = await request("/dashboard/auth-logs?category=users&q=fixture&type=login");
+    assert.match(usersLog, /Separate account fixture/);
+    assert.doesNotMatch(usersLog, /Privileged fixture/);
+    assert.ok(usersLog.includes('href="/dashboard/auth-logs?category=users">Clear'));
+    assert.ok(!(await request("/dashboard/auth-logs?category=all&type=failed")).includes(unknown));
     assert.match(await request("/dashboard/my-log"), /data-event="signup"/);
     const panel = await request("/dashboard/access");
     for (const key of ["directory", "assign", "activity"]) {

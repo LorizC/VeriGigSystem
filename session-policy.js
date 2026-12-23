@@ -40,6 +40,7 @@ function sessionPolicy(sessions) {
   async function check(req, page, mode = "request") {
     const now = Date.now();
     const filter = { _id: req.sessionID, endAt: { $gt: new Date(now) } };
+    if (mode === "poll") return sessions.findOne(filter, { projection: { endAt: 1 } });
     if (mode !== "request") filter.openPages = page;
     if (mode === "close") {
       // A replacement page can arrive before or after the previous page's beacon.

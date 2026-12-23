@@ -1,3 +1,7 @@
+.pref-help details { border-top:1px solid var(--line); margin-top:14px; padding-top:14px }
+.pref-help summary { cursor:pointer; font-weight:600 }
+.pref-help p { line-height:1.6; margin:10px 0 }
+.pref-help textarea { box-sizing:border-box; width:100%; resize:vertical; padding:12px; font:inherit; font-weight:400; color:inherit; background:transparent; border:1px solid var(--line); border-radius:10px }
 .privacy-settings { scroll-margin-top:24px }
 .privacy-settings > h2 { margin:0 0 6px }
 .privacy-settings p { font-size:14px; line-height:1.55 }
@@ -120,10 +124,10 @@ main > * + .personal-settings { margin-top: 16px }
   border:1px solid var(--line); border-radius:9px; min-width:0; width:100%; padding:11px 12px;
 }
 .pref-form form p { font-size:13px }
-.pref-content .pref-form .booking-choice {
+.pref-content .pref-form :is(.booking-choice,.staff-choice) {
   display:flex; gap:10px; padding-top:18px; border-top:1px solid var(--line);
 }
-.booking-choice input { width:18px; height:18px; margin:0; flex:none; accent-color:var(--pref-action) }
+:is(.booking-choice,.staff-choice) input { width:18px; height:18px; margin:0; flex:none; accent-color:var(--pref-action) }
 .pref-form button { background:var(--pref-action); color:white; margin-top:24px; padding:11px 18px }
 .pref-form button:hover, .privacy-actions button:hover { filter:brightness(1.1) }
 .pref-side { display:grid; gap:16px; min-width:0 }

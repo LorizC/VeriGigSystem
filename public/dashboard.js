@@ -394,7 +394,9 @@ confirmForm.addEventListener("submit", async event => {
       else location.assign("/dashboard/access" + location.search);
       return;
     }
-    confirmError.textContent = response.status === 409
+    confirmError.textContent = response.status === 422 && action === "delete"
+      ? "Settle active escrow before deleting this account."
+      : response.status === 409
       ? "The account changed or is no longer available. Refresh the page."
       : response.status === 400
       ? "Check the reason and access deadline before confirming."
@@ -459,7 +461,11 @@ upload?.addEventListener("submit", async event => {
     const response = await fetch(upload.action, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...Object.fromEntries(data), format, file: encoded }) });
     if (response.status === 201) location.reload();
-    else status.textContent = response.status === 409 ? "Remove an older credential first." : "Upload failed. Check the document or sign in again.";
+    else if (response.headers.get("content-type")?.includes("application/json")) status.textContent = (await response.json()).message;
+    else if (response.redirected || [401, 403].includes(response.status)) status.textContent = "Your session changed or expired. Reload this page and sign in again.";
+    else if (response.status === 413) status.textContent = `Choose a file no larger than ${upload.dataset.limit} MB.`;
+    else if (response.status === 429) status.textContent = "Too many uploads. Wait a minute before retrying.";
+    else status.textContent = response.status === 409 ? "Remove an older credential first." : "The server could not save the document. Please try again.";
   } catch {
     status.textContent = "Unable to upload this file.";
   } finally {

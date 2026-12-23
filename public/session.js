@@ -2,7 +2,7 @@
   const { page, idle } = document.currentScript.dataset;
   const idleMs = Number(idle);
   if (!page || !idleMs) return;
-  const csrf = document.querySelector('form[action="/logout"] input[name="csrf"]').value;
+  const csrf = document.body.dataset.csrf || document.querySelector('form[action="/logout"] input[name="csrf"]').value;
   const body = new URLSearchParams({ page, csrf });
   let deadline = Date.now() + idleMs;
   let timer, trailing, lastSent = 0, leaving = false, checking = false;

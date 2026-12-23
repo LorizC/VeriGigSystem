@@ -1,4 +1,4 @@
-async function load(section, User, Job, Credential) {
+async function load(section, User, Job, Credential, totalsOnly = false) {
   if (section === "insights") {
     const rows = await User.aggregate([
       { $match: { role: { $in: ["freelancer", "client", "moderator", "systemadmin"] } } },
@@ -20,7 +20,9 @@ async function load(section, User, Job, Credential) {
       } },
       { $lookup: { from: Job.collection.name, localField: "_id", foreignField: "_id",
         pipeline: [{ $match: { parent: null, invited: null } }, { $project: { title: 1 } }], as: "job" } },
-      { $unwind: "$job" }, { $sort: { _id: -1 } },
+      { $unwind: "$job" }, totalsOnly
+        ? { $group: { _id: null, yes: { $sum: "$yes" }, no: { $sum: "$no" }, saved: { $sum: "$saved" } } }
+        : { $sort: { _id: -1 } },
     ]);
     return { rows };
   }

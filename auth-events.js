@@ -31,6 +31,11 @@ async function recordAuth(user, type, detail, submittedEmail) {
 }
 
 const pageSize = 10;
+const categories = {
+  moderators: ["Moderators", "shield"],
+  users: ["Users", "people"],
+};
+const userRoles = ["freelancer", "client", "user"];
 function manilaDay(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
   const midnight = new Date(value + "T00:00:00Z");
@@ -41,7 +46,7 @@ function manilaDay(value) {
 function logUrl(events, page, history) {
   const path = events.personal ? "/dashboard/my-log" : "/dashboard/auth-logs";
   const params = new URLSearchParams();
-  for (const key of ["q", "type", "from", "to"]) if (events[key]) params.set(key, events[key]);
+  for (const key of ["category", "q", "type", "from", "to"]) if (events[key]) params.set(key, events[key]);
   params.set("page", page);
   if (history) params.set("history", history);
   return path + "?" + params.toString().replaceAll("&", "&amp;");
@@ -50,15 +55,21 @@ function logUrl(events, page, history) {
 async function authEvents(user, section, query) {
   const personal = section === "my-log";
   const filter = {};
+  let category;
   if (personal) filter.account = user._id;
-  else if (user.role === "moderator" && user.permissions?.includes("authLogs")) filter.role = { $in: ["freelancer", "client", "user"] };
-  else if (user.role !== "systemadmin") throw Error("Invalid log scope");
+  else if (user.role === "moderator" && user.permissions?.includes("authLogs")) filter.role = { $in: userRoles };
+  else if (user.role === "systemadmin") {
+    category = typeof query.category === "string" && Object.hasOwn(categories, query.category) ? query.category : "moderators";
+    // Keep historical events in the role the person held at the time.
+    if (category === "moderators") filter.role = "moderator";
+    if (category === "users") filter.role = { $in: userRoles };
+  } else throw Error("Invalid log scope");
   const type = typeof query.type === "string" && Object.hasOwn(labels, query.type) ? query.type : "";
   if (type) filter.type = type;
   const page = typeof query.page === "string" && /^[1-9]\d{0,5}$/.test(query.page) ? Number(query.page) : 1;
   const q = typeof query.q === "string" ? query.q.trim().slice(0, 254) : "";
   const start = manilaDay(query.from), end = manilaDay(query.to);
-  const events = { personal, type, page, q, from: start ? query.from : "", to: end ? query.to : "" };
+  const events = { personal, category, type, page, q, from: start ? query.from : "", to: end ? query.to : "" };
   if ((query.from && !start) || (query.to && !end) || (start && end && start > end))
     return { ...events, rows: [], error: "Choose valid dates with the start date on or before the end date." };
   if (start || end) {
@@ -88,14 +99,19 @@ async function authEvents(user, section, query) {
   return { ...events, rows: rows.slice(0, pageSize), more: rows.length > pageSize };
 }
 
-function renderAuthLog(events, esc, role) {
-  const { personal, type, page, rows, more, q, from, to, error } = events;
+function renderAuthLog(events, esc, role, icon) {
+  const { personal, category, type, page, rows, more, q, from, to, error } = events;
   const path = personal ? "/dashboard/my-log" : "/dashboard/auth-logs";
-  const scope = personal ? "Your account" : role === "moderator" ? "Freelancers and clients only" : "All accounts";
+  const scope = personal ? "Your account" : role === "moderator" || category === "users" ? "Freelancers and clients only" : "Moderators";
+  const tabs = category ? `<nav class="moderator-tabs log-categories" aria-label="Authentication log categories">
+    ${Object.entries(categories).map(([key, [label, glyph]]) =>
+      `<a href="${logUrl({ ...events, category: key }, 1)}" ${category === key ? 'aria-current="page"' : ""}>${icon(glyph)}${label}</a>`).join("")}
+  </nav>` : "";
   const link = (number, label) => `<a href="${logUrl(events, number)}">${label}</a>`;
-  return `<article class="panel monitor auth-log">
+  const panel = `<article class="panel monitor auth-log">
     <h2>${scope}</h2><p>Most recent first · Manila time · ${pageSize} records per page</p>
     <form method="get" action="${path}" class="search-users" role="search">
+      ${category ? `<input type="hidden" name="category" value="${category}">` : ""}
       <label class="log-query">Search<input type="search" name="q" maxlength="254" value="${esc(q)}"
         placeholder="${personal ? "Event or details" : "Email, role, event or details"}"></label>
       <label>Event <select name="type"><option value="">All events</option>
@@ -104,7 +120,7 @@ function renderAuthLog(events, esc, role) {
       </select></label>
       <label>From<input type="date" name="from" value="${from}"></label>
       <label>To<input type="date" name="to" value="${to}"></label>
-      <button>Apply filters</button><a href="${path}">Clear</a>
+      <button>Apply filters</button><a href="${path}${category ? "?category=" + category : ""}">Clear</a>
     </form>
     ${error ? `<p role="alert">${error}</p>` : rows.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Date and time</th>${personal ? "" : "<th>Account</th>"}<th>Event</th><th>Details</th></tr></thead>
@@ -115,6 +131,7 @@ function renderAuthLog(events, esc, role) {
       </tbody></table></div>` : "<p>No matching events.</p>"}
     <div class="results">${page > 1 ? link(page - 1, "Previous") : ""} Page ${page} ${more ? link(page + 1, "Next") : ""}</div>
   </article>`;
+  return tabs ? `<section class="moderator-hub">${tabs}<div>${panel}</div></section>` : panel;
 }
 
 module.exports = { AuthEvent, recordAuth, authEvents, renderAuthLog, logUrl };

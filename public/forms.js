@@ -19,36 +19,24 @@ for (const input of document.querySelectorAll('input[type="password"]')) {
   });
 }
 
-const dialog = document.querySelector("dialog:not(#account-picker)");
+const dialog = document.querySelector("dialog");
 if (dialog) dialog.showModal();
 const picker = document.getElementById("account-picker");
-if (picker && picker.showModal) {
-  picker.removeAttribute("open");
-  const change = document.getElementById("change-account");
-  const signup = picker.closest("form");
+if (picker) {
   const role = picker.querySelector("input[name=role]");
-  const choices = picker.querySelectorAll(".account-choice");
+  const choices = [...picker.querySelectorAll(".account-choice")];
   role.disabled = false;
-  change.hidden = false;
-  function updateChoice() {
-    signup.classList.toggle("choosing-account", !role.value);
-    for (const button of choices) {
-      const selected = button.value === role.value;
-      button.setAttribute("aria-pressed", String(selected));
-      if (selected) change.textContent = button.querySelector("strong").textContent + " \u00b7 Change account type";
-    }
+  function selectRole(value) {
+    role.value = value;
+    document.body.dataset.role = value;
+    for (const button of choices)
+      button.setAttribute("aria-pressed", String(button.value === value));
+    document.querySelector("h1").textContent = value === "client"
+      ? "Create your Client account" : "Create your VeriGig account";
   }
-  change.addEventListener("click", () => picker.showModal());
-  for (const button of choices) {
-    button.addEventListener("click", () => {
-      role.value = button.value;
-      updateChoice();
-      picker.close();
-      signup.elements.firstName.focus();
-    });
-  }
-  updateChoice();
-  if (!role.value) picker.showModal();
+  for (const button of choices)
+    button.addEventListener("click", () => selectRole(button.value));
+  selectRole(role.value || choices[0].value);
 }
 for (const field of document.querySelectorAll("input")) {
   const invalid = {
@@ -198,10 +186,20 @@ for (const form of document.forms) {
 
 const toast = document.querySelector(".success-toast, .error-toast");
 if (toast) {
-  const timer = setTimeout(() => toast.close(), 3500);
-  toast.querySelector(".dismiss-card").addEventListener("click", () => toast.close());
+  const button = toast.querySelector(".dismiss-card");
+  const unlockAt = Date.now() + 3000;
+  function updateCountdown() {
+    const seconds = Math.max(0, Math.ceil((unlockAt - Date.now()) / 1000));
+    button.disabled = seconds > 0;
+    button.textContent = seconds ? `Continue (${seconds}s)` : "Continue";
+    if (!seconds) clearInterval(timer);
+  }
+  const timer = setInterval(updateCountdown, 250);
+  updateCountdown();
+  toast.addEventListener("cancel", event => { if (button.disabled) event.preventDefault(); });
+  button.addEventListener("click", () => toast.close());
   toast.addEventListener("close", () => {
-    clearTimeout(timer);
+    clearInterval(timer);
     toast.remove();
     document.querySelector("form input:not([type=hidden],[type=radio])")?.focus();
   });

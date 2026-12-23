@@ -2,25 +2,21 @@ const caseKeys = ["credentials", "documents", "reportedUsers", "reportedProjects
 const hasCases = permissions => permissions?.some(key => caseKeys.includes(key));
 
 async function load(section, user, Job, Credential) {
-  if (section === "overview" && user.permissions.some(key => key === "metrics" || key === "reports")) {
-    const counts = await Job.aggregate([
-      { $match: { parent: null, invited: null } },
-      { $group: { _id: "$state", count: { $sum: 1 } } },
-      { $sort: { count: -1, _id: 1 } },
-    ]);
-    return { counts };
-  }
   if (!["cases", "queue", "verification", "guidance"].includes(section)) return;
   const has = key => user.permissions.includes(key);
   const review = {};
+  if (has("reportedUsers")) {
+    const { AccountReport, pending } = require("./account-reports");
+    review.accounts = await AccountReport.find(pending(user.id)).sort({ createdAt: 1 }).limit(30).select("account reason createdAt").lean();
+  }
   if (has("queue") || has("credentials") || has("verification")) {
     review.credentials = await Credential.find({ owner: { $ne: user.id } })
-      .select("kind status updatedAt").sort({ updatedAt: -1 }).limit(50).lean();
+      .select("kind format status updatedAt").sort({ updatedAt: -1 }).limit(50).lean();
   }
   return review;
 }
 
-function render({ user, review, esc }) {
+function render({ user, review, esc, csrf }) {
   const has = key => user.permissions.includes(key);
   const panels = [];
   let queue = "";
@@ -31,10 +27,10 @@ function render({ user, review, esc }) {
     queue = `<article class="panel review-queue"><h2>${heading}</h2>
       <p>Track the status of the 50 most recent credential submissions.</p>
       ${rows.length ? `<label>Status<select><option value="">All records</option>${statuses.map(s => `<option>${esc(s)}</option>`).join("")}</select></label>
-      <div class="review-records">${rows.map(row => `<div data-view="${esc(row.status)}"><span>${esc(row.kind)}</span><strong>${esc(row.status)}</strong></div>`).join("")}</div>` : "<p>No credential submissions yet.</p>"}</article>`;
+      <div class="review-records">${rows.map(row => `<div data-view="${esc(row.status)}"><span>${esc(row.kind || row.format || "Document")}</span><strong>${esc(row.status)}</strong></div>`).join("")}</div>` : "<p>No credential submissions yet.</p>"}</article>`;
   }
   if (has("reportedProjects")) panels.push('<article class="panel"><a href="/dashboard/project-reports">Review project reports</a><p>Check job postings that users have flagged.</p></article>');
-  if (has("reportedUsers")) panels.push('<article class="panel"><h2>Reported accounts</h2><p>No account reports available.</p></article>');
+  if (has("reportedUsers")) panels.push(require("./account-reports").panel(review.accounts, csrf, esc));
   if (["disputes","evidence","resolutions","resolutionHistory"].some(has))
     panels.push('<article class="panel"><a href="/dashboard/disputes">Escrow disputes and resolution history</a><p>Follow disagreements over work, milestones, or payment between clients and freelancers.</p></article>');
   const guidance = has("guidance") ? `<div class="review-actions"><article class="panel"><h2>Review guidance</h2>

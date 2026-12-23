@@ -39,7 +39,7 @@ const roles = { systemadmin: "System Admin", moderator: "Moderator", freelancer:
 
 const sidebarCategories = [
   ["Platform", ["insights", "matches", "escrow", "credential-review"]],
-  ["Administration", ["access", "users", "settings", "announcements"]],
+  ["Administration", ["access", "accounts", "users", "settings", "announcements"]],
   ["Moderation", ["cases", "queue", "verification", "guidance", "project-reports", "disputes"]],
   ["Security", ["auth-logs", "activity", "alerts"]],
   ["Hiring", ["postings", "applicants"]],
@@ -65,6 +65,30 @@ function sidebarLinks(pages, section) {
   }).join("");
 }
 
+function chatWindow(user, full, peer) {
+  return `<div id="staff-chat" data-staff-id="${user.id}" ${full ? `class="chat-page" data-peer-id="${peer?._id || ""}"` : ""}>
+  <button class="chat-launch" aria-label="Open staff messages" aria-expanded="false" aria-controls="chat-window">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a9 9 0 0 1-9 9 10 10 0 0 1-4-.9L3 21l1.4-4.8A9 9 0 1 1 21 11.5Z"/><path d="M8 10h8M8 14h5"/></svg>
+  </button>
+  <section id="chat-window" aria-labelledby="chat-title" ${full ? "" : "hidden"}>
+    <div class="chat-top"><button type="button" class="chat-back" aria-label="Back to contacts" hidden>←</button>
+      <h2 id="chat-title">Staff messages</h2>
+      <a class="chat-profile" hidden>View profile</a>
+      <a class="chat-max" href="/dashboard/messages" title="Maximize chat" aria-label="Maximize chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg>
+      </a>
+      <button class="chat-close" aria-label="Close messages">×</button></div>
+    <div class="chat-contacts"></div>
+    ${full ? '<div class="chat-welcome">Select a staff member to start messaging.</div>' : ""}
+    <div class="chat-history" hidden><button class="chat-older" hidden>Load earlier messages</button>
+      <div class="chat-log" role="log" aria-label="Conversation"></div></div>
+    <div class="chat-status" role="status"></div>
+    <form hidden><textarea aria-label="Message" rows="2" maxlength="1000" placeholder="Write a message…" required></textarea>
+      <button>Send</button></form>
+  </section>
+</div>`;
+}
+
 function renderDashboard(context) {
   const { user, csrf, esc, notice, workspace = "Orbit", pages, section } = context;
   const config = context.config || require("./system-settings").defaults;
@@ -72,27 +96,30 @@ function renderDashboard(context) {
   const avatar = user.profilePhoto ? `<img class="avatar" src="${esc(user.profilePhoto)}" alt="">` :
     `<b class="avatar" aria-hidden="true">${esc(user.name[0])}</b>`;
   const heading = roles[user.role] || "User";
+  const staffChat = user.role === "systemadmin" || user.role === "moderator";
   const freelancer = user.role === "freelancer" && userWorkspace();
   const title = pages.find(([key]) => key === section)[1][0];
   const links = sidebarLinks(pages, section);
   const latest = context.notifications?.[0];
+  const logo = esc(require("./system-settings").logoUrl(config.logo));
   const seen = user.noticesSeen;
   const unread = latest && (!seen?.at || latest.at > seen.at ||
     (+latest.at === +seen.at && String(latest._id) > String(seen.id)));
   return `<!doctype html>
 <html lang="${config.language}"><head>
-<link rel="icon" href="/assets/${config.logo}.svg">
+<link rel="icon" href="${logo}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} - ${esc(workspace)}</title><link rel="stylesheet" href="/assets/dashboard.css">
 ${["bookings","contracts"].includes(section) ? '<link rel="stylesheet" href="/assets/work.css">' : ""}
-${["account","member"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
+${["account","member","staff-profile"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
 ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : ""}
 <script defer src="/assets/session.js" data-page="${context.pageId || ""}" data-idle="${context.idleMs || ""}"></script>
 <script defer src="/assets/dashboard.js"></script>
+${staffChat ? '<link rel="stylesheet" href="/assets/staff-chat.css"><script defer src="/assets/staff-chat.js"></script>' : ""}
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}</head>
 <body class="${freelancer ? "freelancer" : ""}">
 <aside id="sidebar">
-  <strong class="brand"><img width="30" height="30" alt="" src="/assets/${config.logo}.svg"><span>${esc(workspace)}</span></strong>
+  <strong class="brand"><img width="30" height="30" alt="" src="${logo}"><span>${esc(workspace)}</span></strong>
   <nav aria-label="Workspace">
     <small>${freelancer ? "VeriGig / Freelancer" : heading}</small>
     ${links}
@@ -133,6 +160,7 @@ ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.
   ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ""}
   ${section === "account" ? require("./profile").render(context, icon, heading) : pageContent(context)}
 </main></div>
+${staffChat && section !== "messages" ? chatWindow(user, false) : ""}
 <dialog id="confirm-action" aria-labelledby="confirm-title" aria-describedby="confirm-message">
   <h2 id="confirm-title"></h2>
   <p id="confirm-message"></p>
@@ -242,6 +270,13 @@ function accessPanel({ monitoring, csrf, esc, available, config, history, histor
 
 function accountManagement(ctx) {
   const { user, section, monitoring, csrf, esc, available } = ctx;
+  if (section === "accounts") {
+    const { total, html, page } = monitoring.removals;
+    return categoryPanels([
+      ["accounts", "User accounts", "people", monitorPanel(monitoring, esc, section, csrf, ["monitor","suspendUsers","deleteUsers"])],
+      ["deletions", "Deletion requests (" + total + ")", "list", html],
+    ], "Account management", page > 1 ? "deletions" : "accounts");
+  }
   const categories = [];
   if (section === "users") categories.push(["users", "User monitoring", "people",
     monitorPanel(monitoring, esc, section, csrf, user.permissions || [])]);
@@ -346,8 +381,8 @@ function directoryActions(email, controls) {
   </details>`;
 }
 
-function userControls(row, csrf, permissions, esc) {
-  return `<form method="post" action="/dashboard/users" class="user-controls" data-account="${esc(row.email)}">
+function userControls(row, csrf, permissions, esc, path) {
+  return `<form method="post" action="${path}" class="user-controls" data-account="${esc(row.email)}">
     <input type="hidden" name="csrf" value="${csrf}">
     <input type="hidden" name="id" value="${row._id}">
     <input type="hidden" name="version" value="${row.sessionVersion ?? 0}">
@@ -356,24 +391,31 @@ function userControls(row, csrf, permissions, esc) {
   </form>`;
 }
 
-function monitorPanel({ rows, total, query, page, pages }, esc, section, csrf, permissions, available) {
-  const manage = section === "users" && (permissions.includes("suspendUsers") || permissions.includes("deleteUsers"));
+function monitorPanel({ rows, total, query, page, pages, roleFilter, status }, esc, section, csrf, permissions, available) {
+  const accounts = section === "accounts";
+  const manage = accounts || (section === "users" && (permissions.includes("suspendUsers") || permissions.includes("deleteUsers")));
   const dates = permissions.includes("monitor");
   const adminView = section === "access";
   const path = url(section);
-  const prompt = adminView ? "Search by name, email or account ID" : "Search by name or email";
+  const prompt = adminView || accounts ? "Search by name, email or account ID" : "Search by name or email";
   const date = value => value ? value.toLocaleString("en-PH", {
     timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short",
   }) : "Not recorded";
   const link = (number, label) =>
-    `<a href="${path}?q=${encodeURIComponent(query)}&amp;page=${number}">${label}</a>`;
+    `<a href="${path}?q=${encodeURIComponent(query)}&amp;page=${number}${roleFilter ? "&amp;role=" + roleFilter : ""}${status ? "&amp;status=" + status : ""}">${label}</a>`;
   return `<article class="panel monitor">
-    <h2>${adminView ? "Access directory" : "User monitoring"}</h2>
+    <h2>${adminView ? "Access directory" : accounts ? "User accounts" : "User monitoring"}</h2>
     <p>${adminView ? "Current Moderators" : "Standard accounts only"} ${manage || adminView ? "" : "&middot; Read only"} ${dates || adminView ? "&middot; Manila time" : ""}</p>
     <form method="get" action="${path}" class="search-users">
       <input type="search" name="q" pattern="${esc(searchPattern.source)}" title="Enter a name, email or account ID. Double hyphens and special operators are not allowed." maxlength="100" aria-label="${prompt}"
         placeholder="${prompt}" value="${esc(query)}">
-      <button>Search</button>${query ? `<a href="${path}">Clear</a>` : ""}
+      ${adminView ? "" : `<select name="role" aria-label="Account type"><option value="">All users</option>
+        <option value="client" ${roleFilter === "client" ? "selected" : ""}>Clients</option>
+        <option value="freelancer" ${roleFilter === "freelancer" ? "selected" : ""}>Freelancers</option></select>`}
+      ${accounts ? `<select name="status" aria-label="Account status"><option value="">All statuses</option>
+        <option value="active" ${status === "active" ? "selected" : ""}>Active</option>
+        <option value="suspended" ${status === "suspended" ? "selected" : ""}>Suspended</option></select>` : ""}
+      <button>Search</button>${query || roleFilter || status ? `<a href="${path}">Clear</a>` : ""}
     </form>
     <div class="results"><strong>${total} matching accounts</strong>
       ${page > 1 ? link(page - 1, "Previous") : ""} Page ${page} of ${pages}
@@ -386,7 +428,7 @@ function monitorPanel({ rows, total, query, page, pages }, esc, section, csrf, p
           <div><span>Role</span><p>${roles[row.role] || "Freelancer User"}</p></div>
           <div><span>Status</span><p><span class="account-state ${row.suspended ? "paused" : ""}">${row.suspended ? "Suspended" : "Active"}</span></p></div>
         </div>
-        ${manage ? directoryActions(esc(row.email), userControls(row, csrf, permissions, esc)) : ""}
+        ${manage ? directoryActions(esc(row.email), userControls(row, csrf, permissions, esc, path)) : ""}
       </section>`).join("") || "<p>No users found.</p>"}
   </article>`;
 }
@@ -399,7 +441,8 @@ function adminAccounts(rows, date, esc, csrf, available) {
     return `<section class="access-entry" id="admin-${row._id}">
       <div class="entry-info admin-record">
       ${directoryIdentity(row, esc, date)}
-      <div><span>Access ends</span><p>${accessDate(row.accessUntil)}</p></div>
+      <div><span>Access ends</span><p>${accessDate(row.accessUntil)}</p>
+        ${!row.suspended && (!row.accessUntil || row.accessUntil > new Date()) ? `<a href="/dashboard/staff-profile?peer=${row._id}">View profile</a>` : ""}</div>
       <details><summary>Permissions (${enabled.length})</summary>
         ${enabled.length ? permissionGroups(enabled).map(({title, keys}) => `<h3>${title}</h3><ul>${keys.map(key => `<li>${features.moderator[key]}</li>`).join("")}</ul>`).join("") : "<p>No permissions enabled.</p>"}
       </details>
@@ -458,6 +501,10 @@ function noticeRows(rows, config, esc) {
 }
 
 function pageContent(ctx) {
+  if (ctx.section === "messages") return chatWindow(ctx.user, true, ctx.staffProfile);
+  if (ctx.section === "staff-profile") {
+    return require("./profile").staff(ctx.staffProfile, ctx.esc, icon, roles[ctx.staffProfile.role]);
+  }
   if (ctx.section === "notifications") {
     const { page, pages, rows } = ctx.inbox;
     return `<section class="panel notice-inbox"><h2>All notifications</h2>
@@ -468,7 +515,7 @@ function pageContent(ctx) {
         ${page < pages ? `<a href="?page=${page + 1}">Next</a>` : ""}
       </nav>` : ""}</section>`;
   }
-  if (ctx.section === "member") return require("./profile").member(ctx.market.member, ctx.esc, icon);
+  if (ctx.section === "member") return require("./profile").member(ctx.market.member, ctx.esc, icon, ctx.csrf);
   if (ctx.market) return require("./marketplace").render(ctx, cards, icon);
   if (ctx.insights) return require("./admin-insights").render(ctx, { cards, bars, registrations });
   const { section, user, csrf, esc, history, monitoring, workspace = "Orbit" } = ctx;
@@ -480,7 +527,7 @@ function pageContent(ctx) {
       if (user.role === "freelancer") return `<section class="hero"><small>My workspace</small>
         <h2>Welcome, ${esc(user.name)}!</h2><p>Your email is verified. Open Account Profile to see your details.</p>
         <div class="planet" aria-hidden="true"><i></i></div></section>`;
-      return overview(ctx);
+      return require("./staff-overview").render(ctx, { bars, registrations, moderatorCoverage, icon, url, verbs, roles });
     case "access": return user.role === "systemadmin" ? accessPanel(ctx) : accountManagement(ctx);
     case "preferences": return require("./preferences").render(ctx, icon, roles[user.role]);
     case "settings": return settingsPanel(ctx, workspace);
@@ -488,7 +535,8 @@ function pageContent(ctx) {
     case "auth-logs":
     case "alerts":
     case "activity": return user.role === "moderator" ? securityLogs(ctx) :
-      require("./auth-events").renderAuthLog(ctx.events, esc, user.role);
+      require("./auth-events").renderAuthLog(ctx.events, esc, user.role, icon);
+    case "accounts":
     case "users": return accountManagement(ctx);
     case "announcements": return announcements(ctx);
     case "queue":
@@ -514,28 +562,27 @@ function cards(items) {
     <article class="panel"><span>${icon(glyph)}</span>${label}<strong>${value.toLocaleString("en-PH")}</strong></article>`).join("")}</div>`;
 }
 
-function bars(title, description, rows, max, report = false) {
+function bars(title, description, rows, max) {
   const ceiling = max || Math.max(1, ...rows.map(row => row[1]));
-  return `<article class="panel breakdown" ${report ? 'id="analytics" aria-label="Moderator analytics"' : ""}>
-    ${report ? '<div class="report-heading"><span>Analytics</span><button id="print-report" type="button">Print or save as PDF</button></div>' : ""}
+  return `<article class="panel breakdown">
     <h2>${title}</h2><p>${description}</p>
     ${rows.map(([label, count]) => `<div class="bar"><span>${label}</span><strong>${count.toLocaleString("en-PH")}</strong>
       <progress aria-label="${label}" value="${count}" max="${ceiling}"></progress></div>`).join("")}</article>`;
 }
 
-function registrations({series}) {
+function registrations({series, interval = "daily", subtitle = "New accounts per day · Manila time"}) {
   const peak = Math.max(1, ...series.map(row => row[1]));
-  return `<article class="panel trend"><h2>Daily registrations</h2><p>New accounts per day · Manila time</p>
+  return `<article class="panel trend"><h2>${interval[0].toUpperCase() + interval.slice(1)} registrations</h2><p>${subtitle}</p>
     <div class="plot">${series.map(([label, value], i) => {
       const height = value * 100 / peak;
-      const visible = series.length === 7 || i % 6 === 0;
+      const visible = series.length <= 7 || i % Math.ceil(series.length / 5) === 0;
       return `<div class="column" tabindex="0" aria-label="${label}, ${value} registrations">
         <span>${label} · ${value}</span>
         <svg viewBox="0 0 20 100" preserveAspectRatio="none" aria-hidden="true">
           <rect x="2" y="${100-height}" width="16" height="${height}" rx="1"/></svg>
         <time>${visible ? label : ""}</time></div>`;
     }).join("")}</div>
-    <p>${series.every(([,v]) => !v) ? "No registrations in this period." : "Hover or focus a day for its count."}</p></article>`;
+    <p>${series.every(([,v]) => !v) ? "No registrations in this period." : "Hover or focus a bar for its count."}</p></article>`;
 }
 
 function moderatorCoverage(admins) {
@@ -548,54 +595,4 @@ function moderatorCoverage(admins) {
         <progress aria-hidden="true" value="${count}" max="${admins.length || 1}"></progress>
         <strong>${count} / ${admins.length}</strong></div>`;
     }).join("")}</article>`;
-}
-
-function overview({user, pages, admins, stats, history, review, esc}) {
-  const owner = user.role === "systemadmin";
-  const has = key => owner ? key === "activity" : user.permissions.includes(key);
-  const work = pages.filter(([key]) => !["overview","account","my-log","preferences"].includes(key));
-  const days = stats?.series.length;
-  const summary = [], charts = [];
-  const counts = review?.counts;
-  const published = counts?.reduce((total, row) => total + row.count, 0);
-  if (counts) {
-    const total = published.toLocaleString("en-PH");
-    charts.push(bars("Published jobs by status",
-      published ? total + (published === 1 ? " job" : " jobs") + " · All time" : "No published jobs yet.",
-      counts.map(row => [esc(row._id), row.count]), published, true));
-  }
-  if (stats) {
-    summary.push([owner ? "Total accounts" : "Standard users", stats.total, "people"],
-      owner ? ["New registrations", stats.series.reduce((n, row) => n + row[1], 0), "profile"] : ["Clients", stats.clients, "profile"],
-      owner ? ["Signed in during period", stats.active, "clock"] : ["Freelancers", stats.freelancers, "people"]);
-    charts.push(registrations(stats));
-  }
-  if (owner) {
-    summary.push(["Moderators", admins.length, "shield"]);
-    charts.push(moderatorCoverage(admins));
-  } else if (work.length || counts) {
-    if (counts) summary.push(["Published jobs", published, "Projects"]);
-    if (!stats) summary.push(["Enabled features", user.permissions.length, "Dashboard"]);
-  }
-  if (has("activity")) {
-    const actions = {suspend:"Suspensions", reactivate:"Reactivations", delete:"Deletions", expire:"Expirations", grant:"New grants", update:"Permission edits", revoke:"Revocations", migrate:"Migrations"};
-    const changes = Object.entries(actions).map(([key,label]) =>
-      [label, history.filter(row => row.accessHistory.action === key).length]);
-    if (owner || history.length) charts.push(bars("Access changes", "Up to 30 latest events",
-      owner ? changes : changes.filter(([, count]) => count > 0)));
-  }
-  const intro = `<div class="intro"><div>${owner ? `<small>${roles[user.role]}</small>` : ""}
-    <h2>${owner ? "Workspace overview" : "Moderator overview"}</h2></div>
-    ${!owner && stats ? '<span class="period-label">Registrations</span>' : ""}
-    ${stats ? `<div class="period">${[7,30].map(n => `<a href="/dashboard?days=${n}" ${days === n ? 'aria-current="true"' : ""}>${n} days</a>`).join("")}</div>` : ""}</div>`;
-  if (!work.length && !counts) return intro + '<article class="panel"><h2>No features enabled</h2><p>Contact your System Admin to request access.</p></article>';
-  const shortcuts = `<div class="shortcuts">${work.map(([key,[label,glyph]]) => `<a href="${url(key)}">${icon(glyph)}${label}${icon("arrow")}</a>`).join("")}</div>`;
-  const recent = has("activity") ? `<article class="panel recent"><h2>Recent activity</h2>
-    ${history.slice(0,4).map(({accessHistory:e}) => `<div class="row"><strong>${verbs[e.action]} ${e.role === "auditor" ? "Auditor" : roles[e.role]}</strong>
-      <time>${e.at.toLocaleString("en-PH", {timeZone:"Asia/Manila",dateStyle:"medium",timeStyle:"short"})}</time></div>`).join("") || "<p>No changes recorded yet.</p>"}
-    <a href="${owner ? "/dashboard/access#activity" : has("authLogs") ? "/dashboard/auth-logs#activity" : "/dashboard/activity"}">View activity log →</a></article>` : "";
-  const panels = charts.length || recent ? `<div class="analytics">${charts.join("")}${recent}</div>` : "";
-  const links = work.length ? "<h2>Quick access</h2>" + shortcuts : "";
-  if (owner) return intro + cards(summary) + panels + links;
-  return `<section class="moderator-overview">${intro}${cards(summary)}${panels}${links}</section>`;
 }

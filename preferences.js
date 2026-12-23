@@ -6,7 +6,8 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
   const token = `<input type="hidden" name="csrf" value="${csrf}">`;
   const tabs = [
     ["general", "General", "settings"],
-    ...(member ? [["privacy", "Privacy", "lock"], ["location", "Location & bookings", "pin"]] : []),
+    ["privacy", "Privacy", "lock"],
+    ...(member ? [["location", "Location & bookings", "pin"]] : []),
     ["password", "Security", "shield"],
   ];
 
@@ -28,6 +29,30 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
           <span class="theme-label"><input type="radio" name="dashboard-theme" value="${value}">${title}</span>
         </label>`).join("")}
     </div>
+  </section>
+  <section class="panel pref-form pref-help">
+    <h2>Help and policies</h2>
+    <details><summary>Terms and Conditions</summary>
+      <p><strong>Draft for review</strong></p>
+      <p>Keep your account details accurate and your password private. Use VeriGig respectfully. Do not impersonate others, post misleading work or share anyone’s private information without permission.</p>
+      <p>Before starting work, clients and freelancers should agree on the scope, price, deadlines and milestones. Check funding status before starting each milestone and review the delivered work before approving payment.</p>
+      <p>Staff should use account information only for authorized tasks. Report suspected misuse below.</p>
+    </details>
+    <details><summary>FAQs</summary>
+      <h3>How do I change my password?</h3>
+      <p>Open <a href="#password">Security</a> in Personal settings and enter your current and new passwords.</p>
+      <h3>Who can see my contact details?</h3>
+      <p>Open <a href="#privacy">Privacy</a> to review and change what you share.</p>
+      ${member ? `<h3>How do I report a specific account?</h3>
+      <p>Open the member’s profile and use the report option. For a problem with VeriGig itself, use Report below.</p>` : ""}
+    </details>
+    <details><summary>Report</summary>
+      <p>Describe a problem with VeriGig for moderator review. Leave out passwords, verification codes and payment details.</p>
+      <form method="post" action="/dashboard/issue-reports">${token}
+        <label>What happened?<textarea name="reason" rows="4" maxlength="500" required placeholder="Include the page and what you were trying to do."></textarea></label>
+        <button>Submit report</button>
+      </form>
+    </details>
   </section>`;
 
   const location = member ? `<section class="panel pref-form">
@@ -83,7 +108,16 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
       </form>` : ""}
   </section>`;
 
-  const panels = { general, privacy: privacy.settings(user, csrf), location, password: security };
+  const sharing = member ? privacy.settings(user, csrf) : `<section class="panel pref-form">
+    <h2>Share with System Admin and moderators</h2>
+    <p>Choose which contact details other staff can see on your profile.</p>
+    <form method="post" action="/dashboard/staff-privacy">${token}
+      <label class="staff-choice"><input type="checkbox" name="staffEmail" ${user.privacy?.staff?.email === true ? "checked" : ""}>Verified email</label>
+      <label class="staff-choice"><input type="checkbox" name="staffPhone" ${user.privacy?.staff?.phone === true ? "checked" : ""}>Contact number</label>
+      <button>Save privacy settings</button>
+    </form>
+  </section>`;
+  const panels = { general, privacy: sharing, location, password: security };
   return `<div class="personal-settings">
     <div class="pref-tabs" role="tablist" aria-label="Settings categories">
       ${tabs.map(([key, label, glyph], i) => `<button type="button" role="tab" id="tab-${key}" aria-controls="pref-${key}"

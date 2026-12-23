@@ -6,6 +6,16 @@ A Node.js and Express app with email verification, password recovery, and a prot
 
 ## Quick start
 
+The VeriGig React interface lives in `frontend/`. Express serves the included build from `public/verigig/`. After editing the interface, run `npm ci --prefix frontend` once and `npm run build --prefix frontend` to refresh the served files. Open `/login`, `/signup`, `/signup#client-sign-up`, or `/forgot-password`. The server opens `/verify` for pending codes. Signed-in freelancers can open `/credentials` for multi-file upload and `/dashboard/credentials` for review status.
+
+Run `node frontend/smoke.mjs` with Edge and local MongoDB installed to exercise the interface. It creates sample accounts and documents in `verigig_ui_test`. Checking “Keep me signed in” allows the session cookie to persist for up to two hours, subject to the configured idle timeout.
+
+### Google sign-in
+
+Create a [Google Identity Services web client](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid). Authorize the exact JavaScript origins used by the browser, including `http://localhost`, `http://localhost:3000` and the deployed HTTPS origin. Set `GOOGLE_CLIENT_ID` in the server environment and restart. The popup flow uses a JavaScript callback and needs no client secret. Leave the ID blank to disable it.
+
+For registration, choose Freelancer or Client and accept the terms before using Google. VeriGig verifies the ID token and binds the Google subject to one account. Linking an existing verified email requires a separate email code and confirmation. Staff use password sign-in. Google-only accounts can set a password through Forgot password for actions requiring password confirmation. Non-Gmail accounts outside Google Workspace must confirm their email even if login codes are disabled.
+
 Use Node.js 22 or 24 with npm and a running MongoDB Community Server. You can also use MongoDB Atlas.
 
 From the folder containing `package.json`, install the locked dependencies and create your local configuration.
@@ -121,7 +131,11 @@ The test checks incorrect and correct verification codes, the one-time success p
 
 The server validates input independently of browser filtering and uses fixed MongoDB query keys with validated scalar values. Pending signups store a bcrypt password hash and a keyed digest of the verification code. Verification consumes the pending record before creating a unique user.
 
-The server listens on loopback. Under System Admin > Settings > Security, set the attempt limit (1-20), window and cooldown (1-120 minutes), and email code lifetime (1-15 minutes). Defaults are five submissions, ten minutes and five minutes respectively. Signup, login, recovery, each OTP purpose and reset submission have separate per-IP counters. Successful requests count. The last allowed submission starts the full cooldown. Changing either rate setting clears in-memory counters. Failed login passwords also trigger an account lock under the same policy. Existing account locks and previously issued codes retain their original deadlines.
+The server listens on loopback. Under System Admin > Settings > Security, set the attempt limit (1-20), window and cooldown (1-120 minutes), and email code lifetime (1-15 minutes). Defaults are five attempts, ten minutes and five minutes respectively.
+
+Five consecutive incorrect passwords lock the email address for ten minutes by default. The timer starts on the fifth failure. Retries during the lock do not extend it. A correct password outside the lock clears the count, and the first failure after expiry starts a new count. A separate per-IP burst limit protects login against 60 failed submissions in one minute.
+
+Signup, recovery, each OTP purpose and reset submission have separate per-IP counters. Successful submissions count for these steps. Changing either rate setting clears their in-memory counters. Existing account locks and previously issued codes retain their original deadlines.
 
 Before deployment, review these settings.
 

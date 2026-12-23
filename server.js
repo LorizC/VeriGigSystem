@@ -9,6 +9,7 @@ const bcrypt = require("bcrypt"),
 const nodemailer = require("nodemailer"),
   { rateLimit } = require("express-rate-limit");
 const app = express();
+const google = require("./google-signin");
 module.exports = app;
 app.use(async (req, res, next) => {
   if (!(await ready)) return res.sendStatus(503);
@@ -42,6 +43,7 @@ const User = mongoose.models.User || mongoose.model(
   new mongoose.Schema(
     {
       firstName: String,
+      business: String,
       lastName: String,
       username: String,
       usernameKey: { type: String, unique: true, sparse: true },
@@ -51,7 +53,8 @@ const User = mongoose.models.User || mongoose.model(
       profilePhoto: { type: String, select: false },
       name: { type: String, required: true, maxlength: 101 },
       email: { type: String, required: true, unique: true },
-      passwordHash: { type: String, required: true },
+      googleId: { type: String, unique: true, sparse: true, select: false },
+      passwordHash: { type: String, required() { return !this.googleId; } },
       resetHash: String,
       resetExpires: Date, resetMailAt: Date,
       sessionVersion: { type: Number, default: 0 },
@@ -108,6 +111,7 @@ async function hashPassword(value) {
   return "sha384:" + (await bcrypt.hash(encoded(value), 12));
 }
 function checkPassword(value, stored) {
+  if (!stored) return false;
   if (stored.startsWith("sha384:"))
     return bcrypt.compare(encoded(value), stored.slice(7));
   return bcrypt.compare(Buffer.byteLength(value) <= 72 ? value : "", stored);
@@ -124,17 +128,34 @@ const esc = (v) =>
         c
       ],
   );
-app.use(
-  helmet({
+const googleOrigin = "https://accounts.google.com/gsi/";
+const googleHeaders = helmet({
+  strictTransportSecurity: production ? undefined : false,
+  crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+  contentSecurityPolicy: { directives: {
+    upgradeInsecureRequests: production ? [] : null,
+    scriptSrc: ["'self'", googleOrigin + "client"],
+    frameSrc: ["'self'", googleOrigin],
+    connectSrc: ["'self'", googleOrigin],
+    styleSrc: ["'self'", "'unsafe-inline'", googleOrigin + "style"],
+  } },
+});
+const standardHeaders = helmet({
     strictTransportSecurity: production ? undefined : false,
     contentSecurityPolicy: {
       directives: { upgradeInsecureRequests: production ? [] : null },
     },
-  }),
-);
+  });
+app.use((req, res, next) => {
+  const headers = google.clientId && ["/login", "/signup", "/forgot-password", "/auth/google", "/verify"].includes(req.path)
+    ? googleHeaders : standardHeaders;
+  headers(req, res, next);
+});
 app.post("/dashboard/profile", express.urlencoded({ extended: false, limit: "512kb" }));
+app.post("/dashboard/settings/options", express.urlencoded({ extended: false, limit: "128kb" }));
 app.use(express.urlencoded({ extended: false, limit: "10kb" }));
-app.use("/dashboard/documents", express.json({ limit: "7mb" }));
+// A 10 MB credential takes about 13.34 MB after base64 encoding.
+app.use("/dashboard/documents", express.json({ limit: "14mb" }));
 app.use("/assets", express.static("public"));
 app.use(
   session({
@@ -197,15 +218,49 @@ function notification(message, success = false) {
   const role = success ? "status" : "alert";
   return `<dialog aria-label="${success ? "Account created" : "Account error"}" class="${style}"><span role="${role}">${esc(message)}</span><button type="button" class="dismiss-card">OK</button></dialog>`;
 }
+const authLayout = require("./auth-layout");
+function designPage(req, res, title, fallback, options) {
+  const data = { csrf: req.session.csrf, minimum: req.config.passwordMin,
+    roles: [canRegister(req.config, "freelancer") && "sign-up", canRegister(req.config, "client") && "client-sign-up"].filter(Boolean).join(","),
+    ...options };
+  if (google.clientId && !["credentials", "verify-email"].includes(options.screen)) {
+    req.session.googleNonce = token();
+    data.google = google.clientId;
+    data.nonce = req.session.googleNonce;
+    res.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
+  const attributes = Object.entries(data).map(([key, value]) => `data-${key}="${esc(String(value || ""))}"`).join(" ");
+  res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>${title} | VeriGig</title><link rel="icon" href="/assets/favicon.png">
+    <link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/verigig/app.css">
+    ${req.pageId ? `<script defer src="/assets/session.js" data-page="${req.pageId}" data-idle="${req.idleMs}"></script>` : ""}
+    <script type="module" src="/assets/verigig/app.js"></script></head><body ${attributes}>${fallback}</body></html>`);
+}
 function page(req, res, title, body, msg = "") {
   body = body.replaceAll('autocomplete="new-password" minlength="8"', `autocomplete="new-password" minlength="${req.config.passwordMin}"`).replace(/8.50: letter/g, req.config.passwordMin + "-50: letter");
   msg = msg.replace(/8.50 characters/g, req.config.passwordMin + "-50 characters");
+  const message = msg || (body.includes('class="success-toast"') ? "Account created! You can now log in." : "");
   if (msg === duplicateEmail || msg === invalidCredentials) {
     body = notification(msg) + body;
     msg = "";
   }
+  const pending = req.session.pending;
+  const verifying = body.startsWith('<h1 id="heading">');
+  const screen = verifying ? "verify-email" : title === "Login" ? "sign-in" :
+    title === "Forgot Password" ? "forgot-password" : title === "Sign Up" && body.includes("account-picker") ?
+      (req.body?.role === "client" || !canRegister(req.config, "freelancer") ? "client-sign-up" : "sign-up") : "";
+  if (screen) return designPage(req, res, title, authLayout(title, body, esc(msg)), {
+    screen, message: verifying ? res.locals.codeError : message,
+    toast: body.includes('class="success-toast"') ? "success" : body.includes('class="error-toast"') ? "error" : "",
+    ...(verifying && {
+      role: pending.role, email: pending.email, linking: pending.linking ? "yes" : "",
+      back: pending.purpose === "login" ? "/login" : pending.purpose === "reset" ? "/forgot-password" :
+        pending.role === "client" ? "/signup#client-sign-up" : "/signup",
+      instructions: `Enter the six-digit code ${preview ? "from the server terminal" : pending.purpose === "reset" ? "sent if your account is eligible" : "sent to " + pending.email}. It expires in ${req.config.otpMinutes} minutes.`,
+    }),
+  });
   res.send(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/assets/style.css"><script defer src="/assets/forms.js"></script></head><body><main><h1>${title}</h1>${msg ? `<p role="status">${esc(msg)}</p>` : ""}${body}</main></body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/favicon.png"><script defer src="/assets/forms.js"></script></head><body>${authLayout(title, body, esc(msg))}</body></html>`,
   );
 }
 const form = (req, action, fields, button) =>
@@ -247,7 +302,7 @@ const login = (req, res, msg = "", created = false) =>
           "password",
           'autocomplete="current-password"',
         ),
-      "Login",
+      "Sign In",
     ) +
       '<a href="/forgot-password">Forgot password?</a><a href="/signup">Create account</a>',
     msg,
@@ -260,8 +315,7 @@ function accountChoices(req) {
     ["client", "Client", req.config.clientDescription],
   ].filter(([role]) => canRegister(req.config, role));
   const selected = roles.find(([role]) => role === req.body?.role)?.[0];
-  return `<button type="button" id="change-account" aria-haspopup="dialog" hidden>Choose account type</button>
-    <dialog open id="account-picker" aria-labelledby="account-heading">
+  return `<div id="account-picker" aria-labelledby="account-heading">
     <fieldset class="account-choices"><legend id="account-heading">Choose your account type</legend>
     ${roles.map(([role, title, description]) => `<button type="button" class="account-choice" value="${role}"
         aria-pressed="${role === selected}" aria-labelledby="${role}-title" aria-describedby="${role}-description">
@@ -271,7 +325,7 @@ function accountChoices(req) {
     <input type="hidden" name="role" disabled value="${selected || ""}">
     <noscript><label>Account type<select required name="role"><option value="">Choose account type</option>
       ${roles.map(([role, title]) => `<option value="${role}">${title}</option>`).join("")}</select></label></noscript>
-    <a href="/login">Back to login</a></dialog>`;
+    </div>`;
 }
 const signup = (req, res, msg = "") =>
   !canRegister(req.config, "freelancer") && !canRegister(req.config, "client")
@@ -333,8 +387,10 @@ const Pending = mongoose.models.Pending || mongoose.model(
     role: { type: String, enum: ["freelancer", "client"] },
     email: String,
     firstName: String,
+    business: String,
     lastName: String,
     passwordHash: String,
+    googleId: String, googleName: String, linking: Boolean,
     digest: String,
     tries: Number,
     expires: { type: Date, expires: 0 },
@@ -374,9 +430,62 @@ const validName = (s) =>
   s.length >= 2 &&
   s.length <= 50 &&
   /^\p{L}[\p{L}\p{M}]*(?:[ ’'-]\p{L}[\p{L}\p{M}]*)*$/u.test(s);
+const publicRole = role => role === "freelancer" || role === "client";
+const googleFailure = "Google sign-in could not be completed. Try again or use email sign-in.";
+app.post("/auth/google", authLimit(), async (req, res) => {
+  const nonce = req.session.googleNonce;
+  delete req.session.googleNonce;
+  let profile;
+  try {
+    profile = await google.identity(req.body.credential, nonce);
+  } catch {
+    // Never put credentials or verification errors containing tokens into logs.
+    profile = null;
+  }
+  if (!profile || !validEmail(profile.email)) {
+    await recordAuth(null, "failed", "Google verification failed");
+    return login(req, res.status(401), googleFailure);
+  }
+  const { googleId, email, firstName, lastName, name, hosted } = profile;
+  const { role, terms, business } = req.body;
+  if (req.config.maintenance) return res.status(503).send("Maintenance in progress.");
+  if (role && (!publicRole(role) || terms !== "true" || !canRegister(req.config, role)))
+    return login(req, res.status(403), "Choose an available account type and accept the terms to register.");
+  await expireAccess(User.collection);
+  const user = await User.findOne({ googleId }).select("+googleId") ||
+    await User.findOne({ email }).select("+googleId");
+  if (user) {
+    if (!publicRole(user.role) || user.suspended || user.email !== email ||
+        (user.googleId && user.googleId !== googleId) || !user.emailVerified ||
+        (user.accessUntil && user.accessUntil <= new Date())) {
+      await recordAuth(user, "failed", "Google account unavailable");
+      return login(req, res.status(403), googleFailure);
+    }
+    if (user.lockedUntil > new Date()) return loginTimeout(req, res, user.lockedUntil);
+    if (!user.googleId || req.config.loginOtp || !hosted)
+      return issueCode(req, res, "login", { userId: user._id, sessionVersion: user.sessionVersion,
+        email, googleId, linking: !user.googleId });
+    return finishLogin(req, res, user, { verified: false, viaGoogle: true });
+  }
+  if (!role) return login(req, res, "No account found. Select Sign up and choose Freelancer or Client.");
+  if (!name) return signup(req, res, "Google did not supply a name. Register with your email instead.");
+  const details = { googleId, email, firstName, lastName, role,
+    business: role === "client" && typeof business === "string" ? business.trim().slice(0, 120) : undefined };
+  if (req.config.verifyEmail || req.config.loginOtp || !hosted)
+    return issueCode(req, res, "signup", { ...details, googleName: name });
+  try {
+    const registered = await User.create({ ...details, name, emailVerified: true, permissions: [] });
+    await recordAuth(registered, "signup", "Google account verified");
+    return finishLogin(req, res, registered, { verified: false, viaGoogle: true, newAccount: true });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    return login(req, res, duplicateEmail);
+  }
+});
 app.post("/signup", authLimit(), async (req, res) => {
   const { password, confirm } = req.body;
   const role = req.body.role === "client" ? "client" : "freelancer";
+  const business = role === "client" && typeof req.body.business === "string" ? req.body.business.trim().slice(0, 120) : undefined;
   if (!canRegister(req.config, role)) return res.status(403).send("Registration is closed for this account type.");
   const firstName = capitalize(req.body.firstName);
   const lastName = capitalize(req.body.lastName);
@@ -401,7 +510,7 @@ app.post("/signup", authLimit(), async (req, res) => {
     );
   if (!req.config.verifyEmail) {
     try {
-      await User.create({ role, email: e, firstName, lastName, name: firstName + " " + lastName,
+      await User.create({ role, business, email: e, firstName, lastName, name: firstName + " " + lastName,
         passwordHash: await hashPassword(password), emailVerified: false });
     } catch (error) {
       if (error.code === 11000) return signup(req, res, duplicateEmail);
@@ -411,6 +520,7 @@ app.post("/signup", authLimit(), async (req, res) => {
     return res.redirect(303, "/login");
   }
   return issueCode(req, res, "signup", {
+    business,
     role,
     email: e,
     firstName,
@@ -423,7 +533,8 @@ const mailCooldown = 30000;
 async function issueCode(req, res, purpose, details) {
   const signingIn = purpose === "login";
   const deliveryKey = hash(JSON.stringify([req.sessionID, purpose, details.email,
-    details.userId, details.sessionVersion, details.firstName, details.lastName, details.role]));
+    details.userId, details.sessionVersion, details.firstName, details.lastName, details.role, details.business,
+    details.googleId, details.linking]));
   // Release only the delivery lock. The original code keeps its normal lifetime.
   await Pending.updateOne({ deliveryKey, $or: [{ retryAt: { $lte: new Date() } }, { tries: 0 }] },
     { $unset: { deliveryKey: 1 } });
@@ -439,7 +550,7 @@ async function issueCode(req, res, purpose, details) {
     expires: new Date(Date.now() + req.config.otpMinutes * 60000),
   } }, { upsert: true, returnDocument: "after" });
   const id = pending._id;
-  if (id !== candidate && purpose === "signup" && !await checkPassword(req.body.password, pending.passwordHash))
+  if (id !== candidate && purpose === "signup" && !details.googleId && !await checkPassword(req.body.password, pending.passwordHash))
     return signup(req, res, "Please wait 30 seconds before registering with a different password.");
   try {
     if (id === candidate && purpose === "reset") {
@@ -457,19 +568,22 @@ async function issueCode(req, res, purpose, details) {
       } else if (details.userId) {
         await Pending.deleteOne({ _id: id });
       }
-    } else if (id === candidate) await send(details.email, purpose, code, req.config.otpMinutes);
+    } else if (id === candidate) await send(details.email, details.linking ? "link" : purpose, code, req.config.otpMinutes);
   } catch {
     await Pending.deleteOne({ _id: id });
     const retry = signingIn ? login : signup;
     return retry(req, res, "Email delivery failed. Please try again later.");
   }
-  req.session.pending = { id, purpose, userId: details.userId,
-    submittedEmail: signingIn ? req.body.email.trim() : undefined };
+  req.session.pending = { id, purpose, userId: details.userId, email: details.email, role: details.role,
+    remember: signingIn && req.body.remember === "true",
+    linking: details.linking,
+    submittedEmail: signingIn ? (details.googleId ? details.email : req.body.email.trim()) : undefined };
   res.redirect(303, "/verify");
 }
 const recoveryNav = '<nav class="recovery-nav" aria-label="Password recovery"><a href="/forgot-password">Back</a><a href="/login">Back to login</a></nav>';
 function verify(req, res, msg = "") {
   if (!req.session.pending?.id) return res.redirect("/login");
+  res.locals.codeError = msg;
   const signingIn = req.session.pending.purpose === "login";
   const recovery = req.session.pending.purpose === "reset";
   const start = recovery ? "/forgot-password" : signingIn ? "/login" : "/signup";
@@ -482,17 +596,36 @@ function verify(req, res, msg = "") {
     req,
     res,
     recovery ? "Password recovery" : signingIn ? "Login" : "Sign up",
-    `<dialog aria-labelledby="heading"><h2 id="heading">${recovery ? "Verify your reset code" : signingIn ? "Verify your login" : "Verify your email"}</h2><p>${recovery ? "If the account is eligible, a reset code will be sent. " : ""}Enter the six-digit code ${preview ? "from the server terminal" : "sent to your email"}. It expires in ${req.config.otpMinutes} minutes.</p><p role="alert">${esc(msg)}</p>${form(req, "/verify", '<div class="digits">' + boxes + "</div>", "Verify code")}${recovery ? recoveryNav : `<a href="${start}">Start over</a>`}</dialog><a href="${start}">Back to ${recovery ? "password recovery" : signingIn ? "login" : "signup"}</a>`,
+    `<h1 id="heading">${recovery ? "Verify your reset code" : signingIn ? "Verify your login" : "Verify your email"}</h1><p>${recovery ? "If the account is eligible, a reset code will be sent. " : ""}Enter the six-digit code ${preview ? "from the server terminal" : "sent to your email"}. It expires in ${req.config.otpMinutes} minutes.</p><p role="alert">${esc(msg)}</p>${form(req, "/verify", '<div class="digits">' + boxes + "</div>", "Verify code")}${recovery ? recoveryNav : `<a href="${start}">Start over</a>`}`,
   );
 }
 app.get("/verify", (req, res) => verify(req, res));
+app.post("/resend-code", authLimit(), async (req, res) => {
+  const pending = req.session.pending;
+  if (!pending) return res.redirect(303, "/login");
+  if (pending.purpose === "reset") return res.redirect(303, "/forgot-password");
+  const code = String(crypto.randomInt(1000000)).padStart(6, "0");
+  const now = new Date();
+  const challenge = await Pending.findOneAndUpdate({
+    _id: pending.id, retryAt: { $lte: now }, expires: { $gt: now }, tries: { $gt: 0 },
+  }, { $set: { digest: otpHash(pending.id, code), retryAt: new Date(Date.now() + mailCooldown) } });
+  if (!challenge) return verify(req, res, "Wait 30 seconds or start over if your code expired.");
+  try {
+    await send(challenge.email, challenge.linking ? "link" : challenge.purpose, code, Math.ceil((challenge.expires - now) / 60000));
+  } catch {
+    return verify(req, res, "Unable to send a new code. Please try again later.");
+  }
+  res.redirect(303, "/verify");
+});
 app.post("/verify", (req, res, next) => {
   const pending = req.session.pending;
   if (!pending?.id) return res.redirect("/login");
   const check = pending.purpose === "reset" ? resetCodeLimit : pending.purpose === "login" ? loginCodeLimit : signupCodeLimit;
   return check(req, res, next);
 }, async (req, res) => {
-  const { id, purpose, submittedEmail } = req.session.pending || {};
+  const { id, purpose, submittedEmail, remember } = req.session.pending || {};
+  if (req.session.pending.linking && req.body.linkGoogle !== "yes")
+    return verify(req, res, "Confirm that you want to link your Google account.");
   const failedCode = async detail => {
     if (purpose !== "login") return;
     const account = await User.findOne({ _id: req.session.pending.userId, role: { $ne: "deleted" } }).select("role");
@@ -544,26 +677,47 @@ app.post("/verify", (req, res, next) => {
     return res.redirect(303, "/reset-password");
   }
   if (purpose === "login") {
-    const user = await User.findOne({ _id: data.userId, role: { $ne: "deleted" } });
+    const user = await User.findOne({ _id: data.userId, role: { $ne: "deleted" } }).select("+googleId");
     if (!user || user.suspended || user.sessionVersion !== data.sessionVersion) {
       await recordAuth(user, "failed", "Sign-in session invalidated", submittedEmail);
       return login(req, res, "Please log in again.");
     }
-    return finishLogin(req, res, user);
+    if (data.googleId) {
+      if (!publicRole(user.role) || user.email !== data.email || !user.emailVerified ||
+          req.config.maintenance || user.lockedUntil > new Date() ||
+          (user.accessUntil && user.accessUntil <= new Date())) return login(req, res, googleFailure);
+      if (data.linking) {
+        try {
+          const result = await User.updateOne({ _id: user._id, sessionVersion: data.sessionVersion,
+            email: data.email, role: user.role, suspended: { $ne: true }, googleId: { $exists: false } },
+            { $set: { googleId: data.googleId } });
+          if (!result.modifiedCount) return login(req, res, googleFailure);
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+          return login(req, res, googleFailure);
+        }
+        await req.notify(user.id, "securityAlerts", "Google sign-in was linked to your VeriGig account.");
+      } else if (user.googleId !== data.googleId) return login(req, res, googleFailure);
+    }
+    return finishLogin(req, res, user, { remember, viaGoogle: !!data.googleId });
   }
   if (!canRegister(req.config, data.role)) return res.sendStatus(403);
   const { firstName, lastName, email, passwordHash } = data;
   try {
     const registered = await User.create({
+      googleId: data.googleId,
+      business: data.business,
       firstName,
       lastName,
-      name: firstName + " " + lastName,
+      name: data.googleName || firstName + " " + lastName,
       email,
       passwordHash,
       role: data.role === "client" ? "client" : "freelancer",
       permissions: [],
     });
-    await recordAuth(registered, "signup", "Email verified");
+    await recordAuth(registered, "signup", data.googleId ? "Google and email verified" : "Email verified");
+    if (data.googleId || registered.role === "freelancer")
+      return finishLogin(req, res, registered, { viaGoogle: !!data.googleId, newAccount: true });
   } catch (err) {
     if (err.code !== 11000) throw err;
     return login(
@@ -576,35 +730,54 @@ app.post("/verify", (req, res, next) => {
   res.redirect(303, "/login");
 });
 let dummyHash;
-app.post("/login", authLimit(), async (req, res) => {
+function loginTimeout(req, res, until) {
+  const seconds = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 1000));
+  const minutes = Math.ceil(seconds / 60);
+  res.status(429).set("Retry-After", String(seconds));
+  return login(req, res, "Too many incorrect passwords for this email. Try again in " +
+    minutes + (minutes === 1 ? " minute." : " minutes."));
+}
+// Separate burst protection from the persistent failed-password counter.
+const loginBurst = rateLimit({ windowMs: 60000, limit: 60, skipSuccessfulRequests: true,
+  requestWasSuccessful: (_req, res) => !res.locals.passwordFailed });
+app.post("/login", loginBurst, async (req, res) => {
   const e = email(req.body.email),
     p = req.body.password;
   await expireAccess(User.collection);
   const u = validEmail(e) ? await User.findOne({ email: e }) : null;
+  if (u?.lockedUntil > new Date()) {
+    await recordAuth(u, "failed", "Password cooldown active", e);
+    return loginTimeout(req, res, u.lockedUntil);
+  }
   const ok = await checkPassword(
     validLoginPassword(p) ? p : "",
     u?.passwordHash || dummyHash,
   );
-  if (!u || u.suspended || u.lockedUntil > new Date() || !ok || !validLoginPassword(p)) {
-    if (u && !u.suspended && !(u.lockedUntil > new Date())) {
+  if (!u || !u.passwordHash || u.suspended || !ok || !validLoginPassword(p)) {
+    res.locals.passwordFailed = true;
+    let updated;
+    if (u?.passwordHash && !u.suspended) {
       const period = req.config.lockMinutes * 60000;
-      const cutoff = new Date(Date.now() - period);
-      const fresh = { $gt: [{ $ifNull: ["$failureSince", new Date(0)] }, cutoff] };
-      const updated = await User.collection.findOneAndUpdate({ _id: u._id, sessionVersion: u.sessionVersion,
+      updated = await User.collection.findOneAndUpdate({ _id: u._id, sessionVersion: u.sessionVersion,
         $or: [{ lockedUntil: null }, { lockedUntil: { $lte: new Date() } }] }, [
-        { $set: { failureSince: { $cond: [fresh, "$failureSince", "$$NOW"] },
-          passwordFailures: { $cond: [fresh, { $add: ["$passwordFailures", 1] }, 1] } } },
+        { $set: { passwordFailures: { $cond: ["$lockedUntil", 1,
+          { $add: [{ $ifNull: ["$passwordFailures", 0] }, 1] }] } } },
         { $set: { lockedUntil: { $cond: [{ $gte: ["$passwordFailures", req.config.loginAttempts] },
           { $add: ["$$NOW", period] }, "$$REMOVE"] } } },
       ], { returnDocument: "after" });
       if (updated?.lockedUntil) req.notify(u.id, "securityAlerts", "Sign-in temporarily locked after repeated failed password attempts.");
     }
     await recordAuth(u, "failed", "Invalid credentials", validEmail(e) ? req.body.email.trim() : undefined);
+    if (updated?.lockedUntil) return loginTimeout(req, res, updated.lockedUntil);
     return login(req, res, invalidCredentials);
   }
+  const verified = await User.updateOne({ _id: u._id, sessionVersion: u.sessionVersion,
+    $or: [{ lockedUntil: null }, { lockedUntil: { $lte: new Date() } }] },
+    { $unset: { passwordFailures: 1, failureSince: 1, lockedUntil: 1 } }, { timestamps: false });
+  if (!verified.matchedCount) return login(req, res, invalidCredentials);
   if (req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress.");
   if (!req.config.loginOtp && u.emailVerified && ["client", "freelancer"].includes(u.role))
-    return finishLogin(req, res, u, false);
+    return finishLogin(req, res, u, { verified: false });
   return issueCode(req, res, "login", {
     email: u.email,
     userId: u._id,
@@ -612,9 +785,10 @@ app.post("/login", authLimit(), async (req, res) => {
   });
 });
 
-async function finishLogin(req, res, u, verified = true) {
+async function finishLogin(req, res, u, { verified = true, viaGoogle = false, newAccount = false,
+  remember = !newAccount && req.body.remember === "true" } = {}) {
   if (req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress.");
-  if (u.lockedUntil > new Date()) return login(req, res, invalidCredentials);
+  if (u.lockedUntil > new Date()) return loginTimeout(req, res, u.lockedUntil);
   if (req.config.singleSession) {
     const current = await User.findOneAndUpdate({ _id: u._id, sessionVersion: u.sessionVersion },
       { $inc: { sessionVersion: 1 } }, { returnDocument: "after" });
@@ -623,16 +797,19 @@ async function finishLogin(req, res, u, verified = true) {
   }
   if (req.session.userId) await sessions.beforeLogin(req.sessionID);
   await sessionAction(req, "regenerate");
+  if (remember) req.session.cookie.maxAge = 7200000;
   req.session.userId = String(u._id);
   req.session.version = u.sessionVersion;
   req.session.csrf = token();
+  const onboarding = u.role === "freelancer" && (newAccount || !u.emailVerified);
+  if (onboarding) req.session.welcomeFreelancer = true;
   await sessionAction(req, "save");
   await sessions.start(req.sessionID, u, req.idleMs);
-  await recordAuth(u, "login", verified ? "Password and email code verified" : "Password verified");
+  const method = viaGoogle ? "Google" : "Password";
+  await recordAuth(u, "login", method + (verified ? " and email code verified" : " verified"));
   await User.updateOne({ _id: u._id, sessionVersion: u.sessionVersion },
-    { $set: { lastLoginAt: new Date(), emailVerified: true },
-      $unset: { passwordFailures: 1, failureSince: 1, lockedUntil: 1 } }, { timestamps: false });
-  res.redirect("/dashboard");
+    { $set: { lastLoginAt: new Date(), emailVerified: true } }, { timestamps: false });
+  res.redirect(onboarding ? "/credentials" : "/dashboard");
 }
 function sessionAction(req, method) {
   return new Promise((resolve, reject) => {
@@ -707,6 +884,15 @@ const privacy = require("./market-privacy");
 const { networks, profileUrl } = require("./social-links");
 const credentials = require("./credentials");
 credentials.install(app, authenticated, rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => req.user.id }));
+app.get("/credentials", authenticated, (req, res) => {
+  if (req.user.role !== "freelancer") return res.sendStatus(403);
+  const welcome = req.session.welcomeFreelancer;
+  delete req.session.welcomeFreelancer;
+  designPage(req, res, "Verify credentials", '<a href="/dashboard/credentials">My credentials</a>', {
+    welcome: welcome ? "yes" : "",
+    screen: "credentials", formats: req.config.formats, limit: req.config.uploadMB,
+  });
+});
 async function authenticated(req, res, next) {
   if (req.session.userId) await expireAccess(User.collection);
   const u = req.session.userId ? await User.findById(req.session.userId)
@@ -723,6 +909,10 @@ async function authenticated(req, res, next) {
   if (["client", "freelancer"].includes(u.role) && ["client", "freelancer"].includes(req.session.workspaceRole))
     u.role = req.session.workspaceRole;
   req.pages = navigation(u);
+  if (staffChat.peerFilter(u)) {
+    if (req.params.section === "messages") req.pages.push(["messages", ["Messages", "bell"]]);
+    if (req.params.section === "staff-profile") req.pages.push(["staff-profile", ["Staff profile", "profile"]]);
+  }
   if (req.params.section === "notifications") req.pages.push(["notifications", ["Notifications", "bell"]]);
   if (req.params.section === "member" && privacy.roles.includes(u.role))
     req.pages.push(["member", [privacy.labels[privacy.other(u.role)] + " profile", "profile"]]);
@@ -732,8 +922,10 @@ async function authenticated(req, res, next) {
   }
   if (req.method === "GET" && !req.pages.some(([key]) => key === (req.params.section || "overview")))
     return res.sendStatus(403);
-  req.pageId = req.method === "GET" && /^\/dashboard(?:\/[^/]+)?\/?$/.test(req.path) ? token() : undefined;
-  if (!await sessions.check(req, req.pageId)) {
+  // Keep the credential uploader in the open tab set when leaving the dashboard.
+  req.pageId = req.method === "GET" && /^\/(?:dashboard(?:\/[^/]+)?|credentials)\/?$/.test(req.path) ? token() : undefined;
+  const polling = req.path.startsWith("/dashboard/chat/") && (req.method === "GET" || req.path.endsWith("/seen"));
+  if (!await sessions.check(req, req.pageId, polling ? "poll" : "request")) {
     await sessions.expire({ _id: req.sessionID });
     await sessionAction(req, "destroy");
     res.clearCookie("auth.sid");
@@ -742,6 +934,9 @@ async function authenticated(req, res, next) {
   req.user = u;
   next();
 }
+const staffChat = require("./staff-chat");
+staffChat.install(app, authenticated, User, rateLimit);
+
 function notificationScope(req) {
   return { $or: [{ account: req.user.id }, { audience: { $in: ["all", req.baseRole] } }] };
 }
@@ -781,12 +976,29 @@ app.post("/session/:mode", async (req, res) => {
 });
 
 app.post("/dashboard/privacy", authenticated, privacy.save);
+require("./account-reports").install(app, authenticated, rateLimit);
+app.post("/dashboard/staff-privacy", authenticated, async (req, res) => {
+  if (!staffChat.peerFilter(req.user)) return res.sendStatus(403);
+  const { staffEmail, staffPhone } = req.body;
+  if ([staffEmail, staffPhone].some(value => value !== undefined && value !== "on")) return res.sendStatus(400);
+  const result = await User.updateOne({
+    _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole, suspended: { $ne: true },
+  }, { $set: { "privacy.staff": { email: staffEmail === "on", phone: staffPhone === "on" } } });
+  if (!result.matchedCount) return res.sendStatus(409);
+  req.session.notice = "Staff profile privacy settings saved.";
+  res.redirect(303, "/dashboard/preferences#privacy");
+});
 app.post("/dashboard/jobs", authenticated, rateLimit({
   windowMs: 60000, limit: 30, keyGenerator: req => req.user.id,
 }), marketplace.submit);
 app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) => {
   const u = req.user;
   const requested = req.params.section || "overview";
+  let staffProfile;
+  if (requested === "staff-profile" || (requested === "messages" && req.query.peer !== undefined)) {
+    staffProfile = await staffChat.profile(User, u, req.query.peer);
+    if (!staffProfile) return res.status(404).send("This staff member is unavailable.");
+  }
   // Legacy bookmarks have already passed the route's individual permission check.
   if (u.role === "moderator" && ["metrics", "reports"].includes(requested))
     return res.redirect("/dashboard#analytics");
@@ -812,10 +1024,13 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
     ? await require("./admin-insights").load("credential-review", User, Job, credentials.Credential) : null;
   const insights = ["insights", "matches"].includes(section)
     ? await require("./admin-insights").load(section, User, Job, credentials.Credential) : null;
-  const stats = (overview || section === "insights") && (owner || (u.role === "moderator" && u.permissions?.includes("monitor")))
-    ? await accountStats(User, owner, req.query.days === "30" ? 30 : 7) : null;
+  const overviewData = overview && (owner || u.role === "moderator")
+    ? await require("./staff-overview").load(req, { User, Job, Credential: credentials.Credential, AuthEvent,
+      Removal: operations.Removal, Settings, sessionCollection, preview }) : null;
+  const stats = overviewData?.stats || (section === "insights" && owner
+    ? await accountStats(User, true, req.query.days === "30" ? 30 : 7) : null);
   const admins = owner && overview
-    ? await User.find({ role: { $in: Object.keys(features) } }).select("email role permissions sessionVersion accessUntil").sort({ email: 1 })
+    ? await User.find({ role: "moderator", suspended: { $ne: true } }).select("name role permissions").sort({ name: 1 })
     : [];
   const canAudit = u.role === "systemadmin" || (u.role === "moderator" && u.permissions?.includes("activity"));
   const showHistory = owner ? section === "access" : ["activity", "auth-logs"].includes(section);
@@ -825,35 +1040,43 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const history = canAudit && (overview || showHistory) ? await User.aggregate([
     { $project: { accessHistory: 1 } },
     { $unwind: { path: "$accessHistory", includeArrayIndex: "entry" } },
+    ...(overviewData ? [{ $match: { "accessHistory.at": overviewData.range.match } }] : []),
     { $sort: { "accessHistory.at": -1, _id: -1, entry: -1 } },
-    { $skip: (historyPage - 1) * 30 },
+    { $skip: overview ? 0 : (historyPage - 1) * 30 },
     { $limit: overview ? 30 : 31 },
   ]) : [];
   let monitoring;
   const adminView = owner && section === "access";
-  if (section === "users" || adminView) {
+  const accounts = owner && section === "accounts";
+  if (section === "users" || adminView || accounts) {
     const rawQuery = req.query.q ?? "";
     if (typeof rawQuery !== "string" || rawQuery.length > 100 || !searchPattern.test(rawQuery))
       return res.status(400).send("Use a name, email or account ID without special operators.");
     const query = rawQuery.trim();
     const size = 20;
     const filter = adminView ? { role: "moderator" } : { $or: [{ role: { $in: ["freelancer", "client"] } }, { role: { $exists: false } }] };
+    const roleFilter = !adminView && ["client","freelancer"].includes(req.query.role) ? req.query.role : "";
+    if (roleFilter === "client") filter.role = "client";
+    if (roleFilter === "freelancer") filter.$or = [{ role: "freelancer" }, { role: { $exists: false } }];
+    const status = accounts && ["active","suspended"].includes(req.query.status) ? req.query.status : "";
+    if (status) filter.suspended = status === "suspended" ? true : { $ne: true };
     if (query) {
       const literal = new RegExp(query.replace(/[^a-zA-Z0-9 ]/g, char => "\\" + char), "i");
       const matches = [{ name: literal }, { email: literal }];
-      if (adminView && /^[a-f0-9]{24}$/i.test(query)) matches.push({ _id: query });
+      if ((adminView || accounts) && /^[a-f0-9]{24}$/i.test(query)) matches.push({ _id: query });
       filter.$and = [{ $or: matches }];
     }
     const total = await User.countDocuments(filter);
     const pages = Math.max(1, Math.ceil(total / size));
     const page = Math.min(pages, Math.max(1, parseInt(req.query.page, 10) || 1));
-    const canManage = !adminView && (u.permissions.includes("suspendUsers") || u.permissions.includes("deleteUsers"));
+    const canManage = accounts || (!adminView && (u.permissions.includes("suspendUsers") || u.permissions.includes("deleteUsers")));
     const fields = adminView ? "name email createdAt lastLoginAt permissions accessUntil role sessionVersion _id" :
-      "name email role suspended " + (u.permissions.includes("monitor") ? "createdAt lastLoginAt " : "") +
+      "name email role suspended " + (accounts || u.permissions.includes("monitor") ? "createdAt lastLoginAt " : "") +
       (canManage ? "_id sessionVersion" : "-_id");
     const rows = await User.find(filter).select(fields)
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean();
-    monitoring = { rows, total, query, page, pages };
+    monitoring = { rows, total, query, page, pages, roleFilter, status };
+    if (accounts) monitoring.removals = await operations.removalPanel(req, esc);
   }
   const notice = req.session.notice;
   delete req.session.notice;
@@ -885,7 +1108,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
     review.documents = credentialPanel;
     credentialPanel = "";
   }
-  res.send(renderDashboard({ pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
+  res.send(renderDashboard({ overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
 });
 app.post("/dashboard/gigs", authenticated, async (req, res) => {
   const workspace = userWorkspace();
@@ -929,6 +1152,10 @@ async function confirmActor(req, res) {
     _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole,
   }).select("passwordHash");
   if (!actor) { res.sendStatus(403); return false; }
+  if (!actor.passwordHash) {
+    res.status(401).send("Use Forgot password to set a password before confirming this change.");
+    return false;
+  }
   if (!validLoginPassword(password) || !(await checkPassword(password, actor.passwordHash))) {
     res.locals.passwordFailed = true;
     res.status(401).send("Enter your current password to confirm this change.");
@@ -1029,12 +1256,14 @@ app.post("/dashboard/settings/grants", authenticated, confirmationLimit, async (
   res.redirect(303, "/dashboard/settings?tab=access");
 });
 
-app.post("/dashboard/users", authenticated, confirmationLimit, async (req, res) => {
+app.post(["/dashboard/users", "/dashboard/accounts"], authenticated, confirmationLimit, async (req, res) => {
   const { action, id, version } = req.body;
   const deleting = action === "delete";
   if (!["delete", "suspend", "reactivate"].includes(action)) return res.sendStatus(400);
   const required = deleting ? "deleteUsers" : "suspendUsers";
-  if (req.user.role !== "moderator" || !req.user.permissions.includes(required) || req.user.id === id)
+  const allowed = req.path === "/dashboard/accounts" ? req.user.role === "systemadmin"
+    : req.user.role === "moderator" && req.user.permissions.includes(required);
+  if (!allowed || req.user.id === id)
     return res.sendStatus(403);
   const reason = req.body.reason;
   if (typeof id !== "string" || !/^[a-f\d]{24}$/.test(id) ||
@@ -1063,6 +1292,7 @@ app.post("/dashboard/users", authenticated, confirmationLimit, async (req, res) 
     req.session.notice = "Deletion submitted for System Admin approval.";
     return res.status(204).end();
   }
+  if (deleting && await operations.activeEscrow(id)) return res.sendStatus(422);
   const update = deleting ? operations.deletionUpdate(event) : {
     $set: { suspended: action === "suspend", suspendedUntil: action === "suspend" && req.config.suspensionDays ? new Date(Date.now() + req.config.suspensionDays * policy.day) : null, updatedAt: event.at },
     $unset: { resetHash: 1, resetExpires: 1 },
@@ -1071,7 +1301,7 @@ app.post("/dashboard/users", authenticated, confirmationLimit, async (req, res) 
   };
   const result = await User.collection.updateOne(filter, update);
   if (!result.modifiedCount) return res.sendStatus(409);
-  if (deleting) await credentials.Credential.deleteMany({ owner: id });
+  if (deleting) await operations.cleanDeletedAccount(id);
   req.session.notice = { delete: "Account deleted.", suspend: "Account suspended.",
     reactivate: "Account reactivated." }[action];
   return res.status(204).end();
@@ -1164,6 +1394,7 @@ app.post("/logout", async (req, res) => {
 });
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
+  if (err.type === "entity.too.large") return res.status(413).send("Upload too large.");
   console.error("Request failed:", err.name);
   res.status(500).send("Something went wrong.");
 });

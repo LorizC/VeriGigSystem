@@ -53,6 +53,39 @@ function reputationPanel(rating, role, icon) {
     </div></section>`;
 }
 
+function staff(person, esc, icon, role) {
+  const name = [person.firstName, person.lastName].filter(Boolean).join(" ") || person.name || person.username || "Staff member";
+  const initials = name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+  const row = (glyph, label, value) => `<div class="profile-row"><dt>${icon(glyph)}${label}</dt><dd>${esc(value)}</dd></div>`;
+  return `<div class="profile-page">
+    <section class="profile-card profile-identity">
+      <div class="profile-cover" aria-hidden="true"></div>
+      <div class="profile-portrait">
+        ${person.profilePhoto ? `<img src="${esc(person.profilePhoto)}" class="avatar" alt="">` : `<span class="avatar" aria-hidden="true">${esc(initials)}</span>`}
+      </div>
+      <h2>${esc(name)}</h2>
+      ${person.username ? `<p>@${esc(person.username)}</p>` : ""}
+      <span class="profile-role">${role}</span>
+      <a class="profile-primary" href="/dashboard/messages?peer=${person._id}">Message</a>
+    </section>
+    <div class="profile-column">
+      <section class="profile-card profile-contact">
+        <h2>Account details</h2><dl>
+          ${row("profile", "Full name", name)}
+          ${row("shield", "Role", role)}
+          ${person.createdAt ? row("clock", "Member since", person.createdAt.toLocaleDateString("en-PH", { dateStyle: "long", timeZone: "Asia/Manila" })) : ""}
+        </dl>
+      </section>
+      <section class="profile-card profile-contact">
+        <h2>Contact information</h2><dl>
+          ${row("mail", "Email", person.email || "Not shared")}
+          ${row("phone", "Contact number", person.contactPhone || "Not shared")}
+        </dl>
+      </section>
+    </div>
+  </div>`;
+}
+
 function render({ user, csrf, esc, market }, icon, role) {
   const client = user.role === "client";
   const member = client || user.role === "freelancer";
@@ -69,7 +102,7 @@ function render({ user, csrf, esc, market }, icon, role) {
   const shortcut = (glyph, path, text) => `<a href="/dashboard/${path}">${icon(glyph)}${text}${icon("chevron")}</a>`;
   const shortcuts = `<section class="profile-card profile-links" aria-label="Account shortcuts">
     ${shortcut("settings", "preferences", "Personal settings")}
-    ${member ? shortcut("profile", "preferences#privacy", "Profile privacy") : ""}
+    ${shortcut("profile", "preferences#privacy", "Profile privacy")}
     ${shortcut("shield", "preferences#password", "Change password")}
     ${shortcut("clock", "my-log", "My activity")}
   </section>`;
@@ -176,7 +209,7 @@ function render({ user, csrf, esc, market }, icon, role) {
   </div>`;
 }
 
-function member(view, esc, icon) {
+function member(view, esc, icon, csrf) {
   const role = view.side === "client" ? "Client" : "Freelancer";
   const social = socialList(view.socialLinks, esc);
   const details = [
@@ -194,6 +227,13 @@ function member(view, esc, icon) {
       ${view.handle ? `<p>${esc(view.handle)}</p>` : ""}
       <span class="profile-role">${role}</span>
       ${view.bookable ? `<a class="profile-primary" href="/dashboard/bookings#provider-${view.id}">${icon("Calendar")}Request a booking</a>` : ""}
+      <details class="member-report"><summary>Report account</summary>
+        <form action="/dashboard/account-reports" method="post">
+          <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="account" value="${view.id}">
+          <label>Reason for reporting<textarea name="reason" maxlength="500" rows="4" required></textarea></label>
+          <button>Send to moderators</button>
+        </form>
+      </details>
     </section>
     <div class="profile-column">
       ${details.length || (!view.showRating && !social && !view.history) ? `<section class="profile-card profile-contact">
@@ -209,4 +249,4 @@ function member(view, esc, icon) {
   </div>`;
 }
 
-module.exports = { render, member };
+module.exports = { render, member, staff };

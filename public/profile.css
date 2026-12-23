@@ -150,7 +150,8 @@ main > * + .profile-page { margin-top: 18px }
 #remove-photo { color: #b22b47 }
 .dark #remove-photo { color: #ffabb5 }
 #profile-editor label { font-weight: 600; margin-bottom: 6px }
-#profile-editor input:not([type=hidden],[type=file]) {
+.profile-identity a.profile-primary { border-radius:10px }
+#profile-editor input:not([type=hidden],[type=file],[type=checkbox]) {
   width: 100%; min-width: 0; background: var(--bg); color: var(--ink); font: inherit;
   padding: 10px 12px; border-radius: 9px; border: 1px solid var(--line);
 }

@@ -13,15 +13,18 @@ const canReview = user => user.role === "moderator" && user.permissions.includes
 function install(app, authenticated, limit) {
   app.post("/dashboard/documents", authenticated, limit, async (req, res) => {
     const { user, config } = req;
-    const { kind, title, format, file } = req.body;
-    if (user.role !== "freelancer") return res.sendStatus(403);
-    if (!list(config.credentialTypes).includes(kind) || !list(config.formats).includes(format) ||
-        typeof title !== "string" || !title.trim() || title.length > 100 || typeof file !== "string") return res.sendStatus(400);
+    const { title, format, file } = req.body;
+    if (user.role !== "freelancer") return res.status(403).json({ message: "Switch to your freelancer account to upload credentials." });
+    if (!list(config.formats).includes(format))
+      return res.status(400).json({ message: `Choose a supported file format (${config.formats}).` });
+    if (typeof title !== "string" || !title.trim() || title.length > 100 || typeof file !== "string")
+      return res.status(400).json({ message: "Choose a file and provide a title of up to 100 characters." });
     const buffer = Buffer.from(file, "base64");
-    if (buffer.length > config.uploadMB * 1048576 || !buffer.subarray(0, 8).toString("hex").startsWith(signatures[format]))
-      return res.status(400).send("Check file format and size.");
+    if (buffer.length > config.uploadMB * 1048576) return res.status(413).send("Upload too large.");
+    if (!buffer.subarray(0, 8).toString("hex").startsWith(signatures[format]))
+      return res.status(400).json({ message: `The file contents do not match the ${format} format. Export the document again and retry.` });
     if (await Credential.countDocuments({ owner: user.id }) >= 20) return res.status(409).send("Remove an older credential first.");
-    await Credential.create({ owner: user.id, title: title.trim(), kind, format, file: buffer });
+    await Credential.create({ owner: user.id, title: title.trim(), format, file: buffer });
     res.status(201).end();
   });
   app.get("/dashboard/documents/:id", authenticated, async (req, res) => {
@@ -49,19 +52,36 @@ function install(app, authenticated, limit) {
 
 async function panel(req, section, esc) {
   const { user, config } = req;
+  if (user.role === "freelancer" && section === "overview") {
+    const submitted = await Credential.exists({ owner: user.id, $or: [
+      { status: "Pending" }, { status: "Verified", expires: null },
+      { status: "Verified", expires: { $gt: new Date() } },
+    ] });
+    return submitted ? "" : `<section class="panel credential-reminder">
+      <strong>Step 2 of 3 · Credential Verification Required</strong>
+      <a href="/credentials">Upload credentials →</a>
+    </section>`;
+  }
   const own = user.role === "freelancer" && section === "credentials";
   if (!own && !(section === "cases" && canReview(user))) return "";
   const docs = await Credential.find(own ? { owner: user.id } : { status: "Pending", owner: { $ne: user.id } })
     .sort({ createdAt: 1 }).limit(30).lean();
   const token = `<input type="hidden" name="csrf" value="${req.session.csrf}">`;
-  return `<article class="panel market monitor"><h2>${own ? "My credentials" : "Pending credential documents"}</h2>
+  return `<article class="panel market monitor"><h2>${own ? "Verify your credentials &amp; documents" : "Pending credential documents"}</h2>
     ${own ? `<p>${esc(config.formats)} · Up to ${config.uploadMB} MB. Authorized document reviewers can download your submission.</p>
+      <a href="/credentials">Open document verification and upload multiple files</a>
+      <div class="document-entry">
       <form class="grant" id="credential-upload" method="post" action="/dashboard/documents" data-limit="${config.uploadMB}">${token}
-      <label>Type<select name="kind">${list(config.credentialTypes).map(v => `<option>${esc(v)}</option>`).join("")}</select></label>
+      <h3>Upload supporting documents</h3>
       <label>Credential title<input name="title" type="text" required maxlength="100"></label>
       <label>Document<input type="file" name="file" required accept="${list(config.formats).map(f => types[f]).join(",")}"></label>
-      <p role="status"></p><button>Submit for review</button></form>` : "<p>Download each freelancer’s supporting document, then verify or reject it. Files have not been scanned for malware.</p>"}
-    ${docs.map(doc => `<details><summary>${esc(doc.kind)} · ${esc(doc.title)} · ${doc.expires && doc.expires < new Date() ? "Expired" : doc.status}</summary>
+      <p role="status"></p><button>Submit for review</button></form>
+      <section class="document-guide"><h3>How verification works</h3>
+        <strong>1. Upload a credential</strong><p>Choose a file and give it a clear title.</p>
+        <strong>2. Wait for review</strong><p>A reviewer checks your document. You can track its status here.</p>
+        <strong>3. Share your skills</strong><p>Use verified credentials to support your skill offerings.</p>
+      </section></div>${docs.length ? "<h3>My credentials</h3>" : ""}` : "<p>Download each freelancer’s supporting document, then verify or reject it. Files have not been scanned for malware.</p>"}
+    ${docs.map(doc => `<details><summary>${doc.kind ? esc(doc.kind) + " · " : ""}${esc(doc.title)} · ${doc.expires && doc.expires < new Date() ? "Expired" : doc.status}</summary>
       ${doc.expires ? `<p>Expires ${doc.expires.toLocaleDateString(config.language, { timeZone: config.zone })}</p>` : ""}
       <a href="/dashboard/documents/${doc._id}" download>Download ${doc.format}</a>
       <form class="grant" action="/dashboard/document-review" method="post">${token}<input type="hidden" name="id" value="${doc._id}">

@@ -6,7 +6,7 @@ const choice = (label, options) => ({ label, options, value: options[0] });
 const text = (label, value = "", max = 250) => ({ label, value, max });
 const tabs = {
   general: ["General", "Branding and public information", {
-    logo: choice("Logo and favicon", ["Orbit", "Check", "Briefcase"]),
+    logo: text("Logo and favicon", "Orbit"),
     language: choice("Language and regional formatting", ["en-PH", "en-US", "en-GB"]),
     zone: choice("Time zone for notices and settings history", ["Asia/Manila", "UTC", "Asia/Singapore", "America/New_York", "Europe/London"]),
     support: text("Support email", "", 254),
@@ -27,7 +27,7 @@ const tabs = {
   security: ["Security", "Password and sign-in protection", {
     passwordMin: number("Minimum new password length", 8, 8, 50),
     idleMinutes: number("Session inactivity limit in minutes", 5, 1, 60),
-    loginAttempts: number("Maximum submissions per step (signup, login, recovery and codes) and failed passwords per account", 5, 1, 20),
+    loginAttempts: number("Consecutive wrong passwords per email and submission limit per signup, recovery or code step", 5, 1, 20),
     lockMinutes: number("Attempt window and cooldown in minutes", 10, 1, 120),
     otpMinutes: number("Email code lifetime in minutes", 5, 1, 15),
     loginOtp: toggle("Require an email code for every login · always required for staff and unverified accounts", true),
@@ -68,9 +68,8 @@ const tabs = {
     refreshHours: number("Refresh recommendations after hours · 0 refreshes on every visit", 0, 0, 168),
   }],
   verification: ["Verification & disputes", "Credentials and case handling", {
-    credentialTypes: text("Credential types, separated by commas", "Certificate, Degree, License", 500),
     formats: choice("Allowed document formats", ["PDF, PNG, JPEG", "PDF", "PNG, JPEG"]),
-    uploadMB: number("Maximum file size in MB", 2, 1, 5),
+    uploadMB: number("Maximum file size in MB", 10, 1, 10),
     credentialDays: number("Credential validity in days · 0 for no expiry", 365, 0, 3650),
     resolutionDays: number("Dispute resolution target in days", 7, 1, 90),
     evidenceRequired: toggle("Require party evidence before a recommendation"),
@@ -93,12 +92,31 @@ const defaults = Object.fromEntries(Object.entries(fields).map(([key, field]) =>
 const list = value => value.split(",").map(entry => entry.trim()).filter(Boolean);
 const day = 86400000;
 
+const presets = ["Orbit", "Check", "Briefcase"];
+function logoUrl(value) {
+  return presets.includes(value) ? `/assets/${value}.svg` : value;
+}
+
+function validLogo(value) {
+  if (presets.includes(value)) return true;
+  if (typeof value !== "string" || value.length > 96000 || !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return false;
+  const png = Buffer.from(value.slice(22), "base64");
+  return png.length > 45 && png.subarray(0, 16).toString("hex") === "89504e470d0a1a0a0000000d49484452" &&
+    png.readUInt32BE(16) === 128 && png.readUInt32BE(20) === 128 &&
+    png.subarray(-12).toString("hex") === "0000000049454e44ae426082";
+}
+
 function parse(tab, body, previous) {
   if (!Object.hasOwn(tabs, tab)) return;
   const next = { ...previous };
   for (const [key, f] of Object.entries(tabs[tab][2])) {
     const raw = body[key];
     if (body.intent === "reset") next[key] = f.value;
+    else if (key === "logo") {
+      if (raw === "" || raw === undefined) continue;
+      if (!validLogo(raw)) return;
+      next.logo = raw;
+    }
     else if (typeof f.value === "boolean") {
       if (raw !== undefined && raw !== "on") return;
       next[key] = raw === "on";
@@ -114,7 +132,7 @@ function parse(tab, body, previous) {
   if (next.support && !emailPattern.test(next.support)) return;
   if (!next.freelancerDescription || !next.clientDescription) return;
   if (Math.max(next.minimumDeposit, next.minBudget) > next.maxBudget ||
-      !list(next.categories).length || !list(next.credentialTypes).length ||
+      !list(next.categories).length ||
       !next.skillWeight && !next.ratingWeight && !next.experienceWeight) return;
   return next;
 }
@@ -124,7 +142,7 @@ async function save(Settings, req, changes) {
   const before = { workspace: old.workspace || "Orbit", allowedGrants: old.allowedGrants || Object.keys(features), ...req.config };
   const diff = Object.entries({ ...changes, ...changes.options }).filter(([k, v]) =>
     k !== "options" && JSON.stringify(before[k]) !== JSON.stringify(v)).map(([key, value]) =>
-    ({ key, before: before[key], after: value }));
+    ({ key, before: auditValue(key, before[key]), after: auditValue(key, value) }));
   if (!diff.length) return true;
   const revision = old.revision || 0;
   try {
@@ -140,6 +158,10 @@ async function save(Settings, req, changes) {
   }
 }
 
+function auditValue(key, value) {
+  return key === "logo" && !presets.includes(value) ? "Uploaded logo" : value;
+}
+
 function render(ctx, workspacePanel, grantPanel) {
   const { config, csrf, esc, settingsView } = ctx;
   const { tab, revision, changes, extra } = settingsView;
@@ -149,6 +171,14 @@ function render(ctx, workspacePanel, grantPanel) {
   const [, title, specs] = tabs[tab];
   const inputs = Object.entries(specs).map(([key, f]) => {
     const value = config[key];
+    if (key === "logo") return `<div class="logo-upload">
+      <img id="logo-preview" width="72" height="72" src="${esc(logoUrl(value))}" alt="Logo preview">
+      <div><label>${f.label}<input id="logo-file" type="file" accept="image/png,image/jpeg,image/webp" aria-describedby="logo-status"></label>
+      <small id="logo-status" role="status">PNG, JPEG or WebP up to 5 MB. Square images work best.</small></div>
+      <input type="hidden" name="logo" value="">
+      <button class="secondary" id="logo-reset" type="button">Use default logo</button>
+      <script defer src="/assets/logo-upload.js"></script>
+    </div>`;
     if (typeof value === "boolean") return `<label class="switch-line"><input type="checkbox" name="${key}" ${value ? "checked" : ""}>${f.label}</label>`;
     const control = f.options ? `<select name="${key}">${f.options.map(o => `<option ${value === o ? "selected" : ""}>${o}</option>`).join("")}</select>`
       : `<input name="${key}" value="${esc(value)}" ${typeof value === "number" ? `type="number" min="${f.min}" max="${f.max}" required` :
@@ -173,4 +203,4 @@ function render(ctx, workspacePanel, grantPanel) {
     </form></article>${tab === "access" ? grantPanel : ""}${extra || ""}${audit}</div>`;
 }
 
-module.exports = { tabs, defaults, parse, save, render, list, day };
+module.exports = { tabs, defaults, parse, save, render, list, day, logoUrl };

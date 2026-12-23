@@ -20,6 +20,7 @@
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "express-session": "^1.18.0",
+    "google-auth-library": "^11.4.1",
     "helmet": "^8.0.0",
     "mongoose": "^8.0.0",
     "nodemailer": "^7.0.0",

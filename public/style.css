@@ -80,18 +80,6 @@ a {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
-#account-picker[open]:not(:modal) {
-  position: static;
-  padding: 0;
-  border: none;
-}
-#change-account[hidden],
-.choosing-account > :not(#account-picker, #change-account) { display: none }
-#change-account {
-  background: #eef1ff;
-  color: #263ca9;
-  font-size: 14px;
-}
 .account-choices {
   border: 0;
   padding: 0;
@@ -259,7 +247,6 @@ p {
   color: var(--accent);
   font-weight: 600;
   box-shadow: 0 20px 64px #13224740;
-  animation: dismiss 300ms ease 3.2s forwards;
 }
 .error-toast[open] {
   --accent: #b91c1c;
@@ -267,7 +254,7 @@ p {
   border-color: #fda4af;
 }
 .dismiss-card {
-  width: 120px;
+  width: 160px;
   margin: auto;
   padding: 10px 16px;
   background: var(--accent);
@@ -276,9 +263,7 @@ p {
   background: var(--accent);
   filter: brightness(0.88);
 }
-@keyframes dismiss {
-  to { opacity: 0; visibility: hidden; }
-}
+.dismiss-card:disabled { cursor: wait; opacity: .6 }
 
 .recovery-nav {
   display: flex;
@@ -296,4 +281,79 @@ p {
 }
 .recovery-nav a:first-child:hover {
   background: #edf0ff;
+}
+
+/* VeriGig account and verification screens */
+body {
+  display:block;
+  padding:0;
+  background:#f4f2ee;
+  color:#111118;
+  font:14px/1.5 Inter, "Segoe UI", sans-serif;
+}
+.auth {
+  background:#120f1d;
+  min-height:100dvh;
+  display:grid;
+  grid-template-columns:44.444% minmax(0,1fr);
+  grid-template-rows:auto 1fr;
+  color:white;
+}
+.auth header, .pitch { padding:0 clamp(28px,3.89vw,56px) }
+.auth header { padding-top:48px }
+.brand { display:flex; align-items:center; gap:11px; margin:0; color:inherit; font-size:21px; font-weight:800; text-decoration:none; width:fit-content }
+.brand i, .pitch i, .verification main i {
+  display:grid;
+  place-items:center;
+  width:40px;
+  height:40px;
+  background:#4f46e5;
+  border-radius:12px;
+  font:700 13px system-ui;
+}
+.auth header small { display:block; margin:-9px 0 0 51px; font-size:9px; letter-spacing:.7px; color:#a5b4fc }
+.pitch { display:flex; flex-direction:column; align-items:start; padding-block:40px 44px }
+.pitch.client, [data-role=client] .freelancer { display:none }
+[data-role=client] .pitch.client { display:flex }
+.pitch > span { margin-top:auto; border-radius:30px; background:#1f1b2e; color:#6ee7b7; font-size:10px; font-weight:600; padding:5px 12px }
+.pitch h2 { font-size:clamp(32px,3.3vw,42px); line-height:1.19; margin:22px 0; font-weight:800 }
+.pitch p { max-width:490px; color:#a5a3b5; margin:0 0 12px; line-height:22px }
+.pitch div { display:grid; grid-template-columns:40px auto; column-gap:14px; margin-top:15px }
+.pitch i { grid-row:span 2; background:#2a1e4d }
+.pitch div:nth-of-type(2) i { background:#0a362c }
+.pitch div:nth-of-type(3) i { background:#1e1b4b }
+.pitch small, .pitch footer { color:#9493a8; font-size:12px }
+.pitch footer { margin-top:auto; padding-top:40px }
+.entry {
+  grid-area:1/2/3/3;
+  display:grid;
+  place-items:center;
+  padding:32px 24px;
+  background:linear-gradient(#fff6ee,#faf9f7 55%,white);
+  color:#111118;
+}
+main { border:1px solid #efece7; border-radius:24px; box-shadow:0 12px 36px #0d0a1a12; min-width:0 }
+main h1 { font-size:26px; font-weight:800; line-height:1.2 }
+main h1 + p { margin:-10px 0 22px; color:#6b6b7b }
+main a { color:#4f46e5; text-decoration:none; font-weight:600 }
+main a:hover { text-decoration:underline }
+input, select { border-color:#ddd8d0; border-radius:12px; font-family:inherit }
+input[type=email], .password-field input { padding-left:40px; background:url(email.svg) no-repeat 14px center }
+.password-field input { background-image:url(lock.svg) }
+form > button:last-child { background:#4f46e5; border-radius:40px }
+form > button:last-child:hover { background:#3730a3 }
+.account-choices { display:flex; padding:4px; border-radius:30px; background:#f4f2ee }
+.account-choices legend, .account-choice small { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+.account-choice { justify-content:center; margin:0; background:transparent; border:0; border-radius:30px; padding:10px; font-size:13px }
+.account-choice[aria-pressed=true] { background:white; box-shadow:0 2px 6px #0d0a1a14 }
+.verification header { display:flex; align-items:center; justify-content:space-between; background:white; padding:18px 5%; border-bottom:1px solid #e4e2dc }
+.verification b { color:#4f46e5; background:#eef2ff; padding:4px 10px; border-radius:20px; font-size:11px }
+.verification main { width:min(480px,92%); margin:clamp(32px,10vh,110px) auto; text-align:center }
+.verification main i { margin:0 auto 20px; background:#eef2ff }
+.verification main img { width:22px }
+@media (max-width:767px) {
+  .auth { grid-template-columns:100%; grid-template-rows:auto auto 1fr }
+  .auth header { padding:20px }
+  .entry { grid-area:2/1; padding:32px 16px }
+  .pitch { padding:32px 20px }
 }
