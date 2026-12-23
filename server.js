@@ -367,7 +367,17 @@ const forgot = (req, res, msg = "") =>
       '<a href="/login">Back to login</a>',
     msg,
   );
-app.get("/", (req, res) => res.sendFile("index.html", { root: "public/verigig" }));
+// Vercel serves public assets separately from the Express function.
+app.get("/", (req, res) => res.send(`<!doctype html>
+<html lang="en"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VeriGig | Find freelance skills and projects</title>
+  <meta name="description" content="Explore freelance services, discover project matches and manage work with milestone escrow on VeriGig.">
+  <link rel="icon" href="/assets/verigig/favicon.png">
+  <link rel="stylesheet" href="/assets/verigig/app.css">
+  <script type="module" src="/assets/verigig/app.js"></script>
+</head><body><div id="root"></div></body></html>`));
 app.get("/skills", (req, res) => res.redirect("/#/skills" + new URL(req.originalUrl, BASE_URL).search));
 app.get("/login", (req, res) => {
   const created = req.session.accountCreated;
