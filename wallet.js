@@ -1,19 +1,19 @@
 const crypto = require("node:crypto");
 const { verifyMessage, getAddress } = require("ethers");
 
-// Linking proves the freelancer controls the address by signing a one-time message.
+// Linking proves the account holder controls the address by signing a one-time message.
 // Payouts stay simulated: the address is shown on payout screens and never receives funds.
 const short = address => address ? address.slice(0, 6) + "…" + address.slice(-4) : "";
 const pattern = /^0x[0-9a-fA-F]{40}$/;
 
 function message(user, address, nonce, issued) {
-  return `VeriGig wallet link\n\nSign this message to link ${address} to your VeriGig freelancer account.\nThis does not send a transaction or cost gas.\n\nAccount: ${user.id}\nNonce: ${nonce}\nIssued: ${issued}`;
+  return `VeriGig wallet link\n\nSign this message to link ${address} to your VeriGig account.\nThis does not send a transaction or cost gas.\n\nAccount: ${user.id}\nNonce: ${nonce}\nIssued: ${issued}`;
 }
 
 function install(app, authenticated, User, limit) {
   app.post("/dashboard/wallet", authenticated, limit, async (req, res) => {
     const { user, body } = req;
-    if (user.role !== "freelancer") return res.status(403).json({ message: "Switch to your freelancer account to link a wallet." });
+    if (!["freelancer", "client"].includes(user.role)) return res.status(403).json({ message: "Only freelancer and client accounts can link a wallet." });
     if (body.action === "unlink") {
       await User.updateOne({ _id: user._id }, { $unset: { wallet: 1, walletKey: 1 } });
       delete req.session.walletChallenge;

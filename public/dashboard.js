@@ -1,3 +1,33 @@
+// ---------- Result popup: opens after a form post, closes after 10 seconds or on Continue ----------
+(() => {
+  const flash = document.getElementById("flash");
+  if (flash) {
+    const count = flash.querySelector("[data-flash-count]");
+    const bar = flash.querySelector(".flash-bar i");
+    const total = Number(flash.dataset.seconds) || 10;
+    let left = total * 10, paused = false;
+    flash.showModal();
+    // Pause while the pointer or keyboard focus is on the popup so it can be read.
+    flash.addEventListener("pointerenter", () => { paused = true; });
+    flash.addEventListener("pointerleave", () => { paused = false; });
+    const timer = setInterval(() => {
+      if (paused) return;
+      left -= 1;
+      count.textContent = `Closes in ${Math.ceil(left / 10)}s`;
+      bar.style.width = (left / (total * 10)) * 100 + "%";
+      if (left <= 0) flash.close();
+    }, 100);
+    flash.addEventListener("close", () => clearInterval(timer));
+    flash.querySelector("[data-flash-close]").onclick = () => flash.close();
+    flash.addEventListener("click", event => { if (event.target === flash) flash.close(); });
+  }
+  // Each dashboard form remembers its page, so a failed action can return there with the popup.
+  document.addEventListener("submit", event => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement) || form.method.toLowerCase() !== "post" || form.elements.return) return;
+    form.append(Object.assign(document.createElement("input"), { type: "hidden", name: "return", value: location.pathname + location.search }));
+  }, true);
+})();
 const sidebar = document.querySelector("#sidebar");
 for (const form of document.querySelectorAll(".rating-step form")) {
   form.addEventListener("submit", event => {

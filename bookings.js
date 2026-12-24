@@ -202,4 +202,4 @@ function bookingDialog(config, csrf, icon, prefill, esc) {
       <div class="work-actions"><button type="button" data-dismiss>Cancel</button><button name="action" value="book">Request booking</button></div>
     </form></dialog>`;
 }
-module.exports = { load, submit, render, scores, reputation, workHistory, cityKey };
+module.exports = { load, submit, render, scores, reputation, workHistory, cityKey, ratingRows };

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const logs = () => require("./system-logs");
 const policy = require("./system-settings");
 const { passwordCharacters } = require("./input-rules");
 const Notice = mongoose.model("Notice", new mongoose.Schema({
@@ -34,10 +35,19 @@ function deletionUpdate(event) {
 async function cleanup(Settings, transport) {
   const options = { ...policy.defaults, ...(await Settings.findById("dashboard").select("options").lean())?.options };
   const users = mongoose.model("User");
-  await users.updateMany({ suspended: true, suspendedUntil: { $lte: new Date() } },
-    { $set: { suspended: false }, $unset: { suspendedUntil: 1 }, $inc: { sessionVersion: 1 } });
+  const due = await users.find({ suspended: true, suspendedUntil: { $lte: new Date() } }).select("email").limit(500).lean();
+  if (due.length) {
+    const ended = await users.updateMany({ _id: { $in: due.map(u => u._id) }, suspended: true },
+      { $set: { suspended: false }, $unset: { suspendedUntil: 1 }, $inc: { sessionVersion: 1 } });
+    if (ended.modifiedCount) for (const account of due) await logs().record({ actor: "system", category: "accounts", action: "auto-reactivate",
+      target: String(account._id), targetLabel: account.email, details: "Suspension period ended" });
+  }
   if (options.logDays > 0) await mongoose.model("AuthEvent").deleteMany({ at: { $lt: new Date(Date.now() - policy.day * options.logDays) } });
-  if (options.deletedDays > 0) await users.collection.deleteMany({ role: "deleted", deletedAt: { $lt: new Date(Date.now() - policy.day * options.deletedDays) } });
+  if (options.deletedDays > 0) {
+    const purged = await users.collection.deleteMany({ role: "deleted", deletedAt: { $lt: new Date(Date.now() - policy.day * options.deletedDays) } });
+    if (purged.deletedCount) await logs().record({ actor: "system", category: "accounts", action: "purge",
+      details: `${purged.deletedCount} deleted ${purged.deletedCount === 1 ? "account" : "accounts"} removed after ${options.deletedDays} days` });
+  }
   if (options.milestoneAlerts) {
     const jobs = mongoose.model("Job");
     for (let n = 0; n < 20; n++) {
@@ -130,6 +140,8 @@ function install(app, auth, limit, confirm, Settings) {
         (audience.includes("all") && audience.length > 1) ||
         typeof message !== "string" || !message.trim() || message.trim().length > 500) return res.sendStatus(400);
     await Notice.create({ audience, message: message.trim(), author: req.user.id, authorRole: req.user.role });
+    await logs().record({ actor: req.user.id, category: "content", action: "announcement", targetLabel: "Audience · " + audience.join(", "),
+      details: message.trim().slice(0, 200) });
     req.session.notice = "Announcement posted.";
     res.redirect(303, "/dashboard/announcements");
   });
@@ -139,6 +151,7 @@ function install(app, auth, limit, confirm, Settings) {
     if (req.body.action === "withdraw") {
       const result = await Removal.deleteOne({ account, requestedBy: account });
       if (!result.deletedCount) return res.sendStatus(409);
+      await logs().record({ actor: account, category: "accounts", action: "deletion-withdrawn", target: account, targetLabel: req.user.email, details: "Withdrawn by the account owner" });
       req.session.notice = "Deletion request withdrawn.";
     } else {
       if (req.body.action !== "request") return res.sendStatus(400);
@@ -148,6 +161,8 @@ function install(app, auth, limit, confirm, Settings) {
       ] });
       try {
         await Removal.create({ account, requestedBy: account, version: req.session.version, reason: "Voluntary account closure" });
+        await logs().record({ actor: account, category: "accounts", action: "deletion-requested", target: account, targetLabel: req.user.email,
+          reason: "Voluntary account closure", details: "Requested by the account owner" });
       } catch (err) {
         if (err.code !== 11000) throw err;
         return res.status(409).send("A deletion request is already pending.");
@@ -158,6 +173,7 @@ function install(app, auth, limit, confirm, Settings) {
   });
   app.get("/dashboard/settings/report", auth, owner, async (req, res) => {
     const counts = (name, key) => mongoose.model(name).aggregate([{ $group: { _id: "$" + key, count: { $sum: 1 } } }]);
+    await logs().record({ actor: req.user.id, category: "security", action: "report", details: "Account, project and sign-in totals" });
     res.attachment("verigig-report.json").json({ at: new Date(), accounts: await counts("User", "role"),
       jobs: await counts("Job", "state"), authentication: await counts("AuthEvent", "type") });
   });
@@ -166,6 +182,7 @@ function install(app, auth, limit, confirm, Settings) {
     if (typeof key !== "string" || key.length < 16 || key.length > 150 || key === req.body.currentPassword) return res.sendStatus(400);
     if (!await confirm(req, res)) return;
     const backup = await require("./backup").create(mongoose.connection.db, key);
+    await logs().record({ actor: req.user.id, category: "security", action: "backup", details: "Encrypted database backup" });
     res.attachment("verigig-" + Date.now() + ".vgb").send(backup);
   });
   app.post("/dashboard/settings/options", secured, async (req, res) => {
@@ -197,7 +214,12 @@ function install(app, auth, limit, confirm, Settings) {
       const event = { at: new Date(), actor: req.user.id, action: "delete", role: account.role, reason: request.reason, permissions: [] };
       if (!(await User.collection.updateOne(filter, deletionUpdate(event))).modifiedCount) return res.sendStatus(409);
       await cleanDeletedAccount(request.account);
-    } else if (request.account === request.requestedBy && req.config.inApp) {
+    } else {
+      const account = await mongoose.model("User").findById(request.account).select("email").lean();
+      await logs().record({ actor: req.user.id, category: "accounts", action: "deletion-rejected", target: request.account,
+        targetLabel: account?.email, reason: request.reason, details: "Account remains open" });
+    }
+    if (req.body.decision !== "approve" && request.account === request.requestedBy && req.config.inApp) {
       await Notice.create({ account: request.account, message: "Your account deletion request was declined. Your account remains open." });
     }
     req.session.notice = req.body.decision === "approve" ? "Account deleted." : "Deletion request rejected.";

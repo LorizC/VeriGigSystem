@@ -172,15 +172,17 @@ async function run() {
   const dashboard = await request("/dashboard");
   assert.equal(dashboard.includes("Step 2 of 3 · Credential Verification Required"), !process.argv.includes("--client"));
   if (process.argv.includes("--settings")) return testSettings(email, password);
+  if (process.argv.includes("--messages")) return testMessages(email, password);
   assert.match(dashboard, /Welcome back, Juan!?<\/h[12]>/);
   assert.match(dashboard, /aria-controls="sidebar"/);
-  assert.match(dashboard, /<h2 id="category-my-log">Personal<\/h2>/);
+  assert.match(dashboard, /<h2 id="category-(my-log|inbox)">Personal<\/h2>/);
   assert.doesNotMatch(dashboard, /class="nav-category"[^>]*>\s*<h2[^>]*>Administration/);
   assert.match(dashboard, /popovertarget="notifications"/);
-  if (process.argv.includes("--client")) assert.match(dashboard, /popovertarget="settings"/);
+  // Both marketplace menus open Settings from the gear beside the name.
+  assert.match(dashboard, /<a href="\/dashboard\/preferences" aria-label="Settings"/);
+  if (process.argv.includes("--client")) assert.match(dashboard, /href="\/dashboard\/talent"[^>]*>Find Talent</);
   else {
-    // The freelancer menu's gear opens Settings, and the list leads with Personal without Settings or Account Profile.
-    assert.match(dashboard, /<a href="\/dashboard\/preferences" aria-label="Settings"/);
+    // The freelancer list leads with Personal without Settings or Account Profile.
     assert.ok(dashboard.indexOf('id="category-my-log"') < dashboard.indexOf('id="category-board"'));
     assert.doesNotMatch(dashboard, /id="sidebar"[\s\S]*href="\/dashboard\/credentials"[\s\S]*<\/aside>/);
     assert.doesNotMatch(dashboard, /data-section="credentials"/);
@@ -281,6 +283,139 @@ async function run() {
   console.log("Authentication tests passed");
 }
 run().finally(() => server.kill());
+
+async function testMessages(email, password) {
+  const mongoose = require("mongoose");
+  await mongoose.connect(process.env.TEST_URI || "mongodb://127.0.0.1:27017/auth_test");
+  const db = mongoose.connection, users = db.collection("users");
+  const owner = await users.findOne({ email });
+  const ids = [];
+  const json = { Accept: "application/json" };
+  // Run with --client: the signed-in owner is the client. Few sign-ins, to stay under the code limit.
+  async function member(role, name, extra = {}, login = true) {
+    const address = randomUUID() + "@example.com";
+    const { insertedId } = await users.insertOne({ email: address, name, role, sessionVersion: 0, emailVerified: true,
+      passwordHash: owner.passwordHash, permissions: [], ...extra });
+    ids.push(insertedId);
+    if (!login) return { id: String(insertedId) };
+    cookie = csrf = "";
+    await request("/login");
+    await completeLogin(address, password);
+    await request("/dashboard");
+    return { cookie, csrf, id: String(insertedId) };
+  }
+  const as = who => ({ cookie, csrf } = who);
+  const send = async (to, text, expected) => {
+    const r = await fetch(base + "/dashboard/inbox/send", { method: "POST", headers: { cookie, ...json },
+      body: new URLSearchParams({ csrf, to, text }) });
+    const body = await r.json();
+    if (expected) assert.equal(r.status, expected, JSON.stringify(body));
+    return body;
+  };
+  const getJson = async path => (await fetch(base + path, { headers: { cookie, ...json } })).json();
+  try {
+    const tag = randomUUID().slice(0, 8);
+    await users.updateOne({ _id: owner._id }, { $set: { name: "Mara Client " + tag } });
+    const client = { cookie, csrf, id: String(owner._id) };
+    const freelancer = await member("freelancer", "Rico Freelancer " + tag);
+    const other = await member("freelancer", "Lia Freelancer " + tag);
+    const hidden = await member("client", "Hidden Client " + tag, { privacy: { client: { audience: "private" } } }, false);
+    const partner = await member("freelancer", "Partner Only " + tag, { privacy: { freelancer: { audience: "partners" } } }, false);
+
+    // Client to freelancer: the page, the header link and the message itself.
+    as(client);
+    const empty = await request("/dashboard/inbox");
+    assert.match(empty, /<h1>Messages<\/h1>/);
+    assert.match(empty, /href="\/dashboard\/inbox"[^>]*aria-label="Messages"/);
+    assert.match(empty, /id="ib-new"/);
+    const sent = await send(freelancer.id, "Hi Rico, are you free next week?", 200);
+    assert.equal(sent.message.mine, true);
+    await send(freelancer.id, "  ", 400);
+    await send(freelancer.id, "x".repeat(2001), 400);
+    await send(client.id, "Talking to myself", 400);
+    await send("not-an-id", "Hello", 400);
+
+    // The freelancer sees one unread conversation, reads it and replies.
+    as(freelancer);
+    const home = await request("/dashboard");
+    assert.match(home, /aria-label="Messages, 1 unread"/);
+    const thread = await request("/dashboard/inbox?with=" + client.id);
+    assert.match(thread, /Hi Rico, are you free next week\?/);
+    assert.match(thread, /Mara Client/);
+    // No project together yet, so the client's profile isn't open to this freelancer.
+    assert.doesNotMatch(thread, /View profile/);
+    assert.doesNotMatch(await request("/dashboard"), /Messages, 1 unread/);
+    const reply = await send(client.id, "Yes, I can start Monday.", 200);
+    as(client);
+    const polled = await getJson(`/dashboard/inbox/poll?with=${freelancer.id}&after=${sent.message.id}`);
+    assert.deepEqual(polled.messages.map(m => [m.text, m.mine]), [["Yes, I can start Monday.", false]]);
+    assert.equal(polled.messages[0].id, reply.message.id);
+    assert.equal((await getJson(`/dashboard/inbox/poll?with=${freelancer.id}&after=${reply.message.id}`)).messages.length, 0);
+
+    // Freelancer to freelancer and client to client.
+    as(freelancer);
+    await send(other.id, "Want to team up on a bigger project?", 200);
+    as(other);
+    assert.match(await request("/dashboard/inbox"), /Rico Freelancer/);
+    as(client);
+    await send(hidden.id, "Hello", 400);
+    const found = await getJson("/dashboard/inbox/search?q=" + tag);
+    const names = found.map(p => p.name);
+    assert.ok(names.includes("Rico Freelancer " + tag) && names.includes("Lia Freelancer " + tag));
+    assert.ok(!names.some(n => n.startsWith("Hidden Client") || n.startsWith("Partner Only")));
+    assert.ok(!names.includes("Mara Client " + tag));
+    // Partners-only members need a project together first.
+    await send(partner.id, "Hello", 400);
+    const job = await db.collection("jobs").insertOne({ title: "Messages " + tag, owner: client.id, state: "Open",
+      applications: [{ applicant: partner.id, pitch: "Interested" }], budget: 1000 });
+    await send(partner.id, "Thanks for applying!", 200);
+    await db.collection("jobs").deleteOne({ _id: job.insertedId });
+
+    // Blocking stops both sides until unblocked; reports reach moderators.
+    as(freelancer);
+    await request("/dashboard/inbox/block", { with: client.id, action: "block" }, 303);
+    assert.match(await request("/dashboard/inbox?with=" + client.id), /You blocked this member/);
+    await send(client.id, "Still there?", 400);
+    as(client);
+    await send(freelancer.id, "Hello again", 400);
+    as(freelancer);
+    await request("/dashboard/inbox/block", { with: client.id, action: "unblock" }, 303);
+    await send(client.id, "Unblocked now", 200);
+    await request("/dashboard/inbox/report", { with: client.id, reason: "Asked to pay outside escrow" }, 303);
+    assert.ok(await db.collection("accountreports").findOne({ account: client.id, reporter: freelancer.id, reason: /outside escrow/ }));
+    await request("/dashboard/inbox/report", { with: hidden.id, reason: "Never messaged" }, 303);
+    assert.equal(await db.collection("accountreports").countDocuments({ account: hidden.id }), 0);
+
+    // The Edit Client Profile page saves names with the other profile fields; bad names are refused.
+    as(client);
+    assert.match(await request("/dashboard/edit-profile"), /id="client-profile"[\s\S]*name="firstName"[\s\S]*name="facebook"/);
+    assert.equal(await request("/dashboard/profile", { form: "client", firstName: "Mara", lastName: "Santos", username: "", contactPhone: "09123456789", city: "Baguio City", facebook: "" }), "/dashboard/account");
+    const renamed = await users.findOne({ _id: owner._id });
+    assert.equal(renamed.name, "Mara Santos");
+    assert.equal(renamed.contactPhone, "09123456789");
+    assert.equal(await request("/dashboard/profile", { form: "client", firstName: "1", lastName: "Santos", username: "", contactPhone: "" }), "/dashboard/edit-profile");
+    assert.equal((await users.findOne({ _id: owner._id })).name, "Mara Santos");
+    as(freelancer);
+    await request("/dashboard/profile", { form: "client", firstName: "Rico", lastName: "Reyes", username: "", contactPhone: "" }, 403);
+    // Message buttons, and staff cannot use member messages.
+    const listing = await db.collection("jobs").insertOne({ title: "Messages open " + tag, owner: client.id, state: "Open", applications: [], budget: 500 });
+    assert.match(await request("/dashboard/inbox?with=" + client.id), /View profile/);
+    assert.match(await request(`/dashboard/member?role=client&id=${client.id}`), new RegExp(`/dashboard/inbox\\?with=${client.id}`));
+    await db.collection("jobs").deleteOne({ _id: listing.insertedId });
+    await users.updateOne({ _id: ids[0] }, { $set: { role: "moderator" } });
+    await request("/dashboard/inbox/search?q=abc", null, 403);
+    console.log("messages ok");
+  } finally {
+    const text = [...ids.map(String), String(owner._id)];
+    const conversations = await db.collection("conversations").find({ members: { $in: text } }).toArray();
+    await db.collection("directmessages").deleteMany({ conversation: { $in: conversations.map(c => c._id) } });
+    await db.collection("conversations").deleteMany({ members: { $in: text } });
+    await db.collection("accountreports").deleteMany({ $or: [{ account: { $in: text } }, { reporter: { $in: text } }] });
+    await db.collection("notices").deleteMany({ account: { $in: text } }).catch(() => {});
+    await users.deleteMany({ _id: { $in: ids } });
+    await mongoose.disconnect();
+  }
+}
 
 async function testSettings(email, password) {
   const mongoose = require("mongoose");
@@ -441,7 +576,7 @@ async function testJobs(email, password) {
   try {
     await request("/dashboard/board", null, 403);
     const emptyPostings = await request("/dashboard/postings");
-    assert.match(emptyPostings, /id="open-publish"[^>]*>Publish Work<\/button>/);
+    assert.match(emptyPostings, /id="open-publish"[^>]*>Post a Project<\/button>/);
     assert.match(emptyPostings, /<dialog id="publish-work"[\s\S]*name="action" value="publish"[\s\S]*<\/dialog>[\s\S]*No published jobs yet/);
     const handle = "vg" + randomUUID().slice(0, 8);
     const github = "https://github.com/" + handle;
@@ -463,8 +598,10 @@ async function testJobs(email, password) {
     assert.equal(stored.contactEmail, undefined);
     assert.equal(stored.city, "Baguio City");
     const savedProfile = await request("/dashboard/account");
-    assert.match(savedProfile, /<dialog id="profile-dialog"/);
-    assert.match(savedProfile, /data-edit="photo"/);
+    // Clients edit on the Edit Client Profile page, linked from the profile.
+    assert.match(savedProfile, /href="\/dashboard\/edit-profile#photo"/);
+    assert.match(savedProfile, /class="vg-card profile-links"[\s\S]*Profile privacy[\s\S]*My activity/);
+    assert.doesNotMatch(savedProfile, /Switch to Freelancer/);
     assert.match(savedProfile, /No ratings yet/);
     assert.ok(savedProfile.includes(photo));
     assert.ok(savedProfile.includes("@" + handle) && savedProfile.includes(email));
@@ -490,12 +627,25 @@ async function testJobs(email, password) {
     await request("/dashboard/account-reports", { account: String(owner._id), reason: "Hidden profile" }, 404);
     assert.match(await request("/dashboard/postings"), /&lt;layout&gt;/);
     const posted = await request("/dashboard/postings");
-    assert.ok(posted.includes(title) && posted.includes("Published jobs"));
+    assert.ok(posted.includes(title) && posted.includes("My Projects"));
     const duplicate = { action: "publish", title, skills: "CSS", budget: "7500", note: "Close this listing" };
     await request(path, duplicate, 303);
     const closing = await jobs.findOne({ title, brief: duplicate.note });
     await request(path, { action: "close", job: String(closing._id) }, 303);
     assert.match(await request("/dashboard/postings"), />Closed<\/span>/);
+    // Owners edit open listings and delete listings nobody was hired for.
+    const draft = { action: "publish", title: "Edit me " + title, skills: "CSS", budget: "7500", note: "First draft" };
+    await request(path, draft, 303);
+    const editing = String((await jobs.findOne({ title: draft.title }))._id);
+    assert.match(await request("/dashboard/postings"), new RegExp('data-open="edit-' + editing + '"'));
+    await request(path, { ...draft, action: "edit", job: editing, note: "Second draft", budget: "8000", city: "Baguio" }, 303);
+    const edited = await jobs.findOne({ title: draft.title });
+    assert.ok(edited.brief === "Second draft" && edited.budget === 8000 && edited.city === "Baguio" && edited.state === "Open");
+    await request(path, { ...draft, action: "edit", job: String(closing._id) }, 409);
+    await request(path, { action: "delete", job: String(closing._id) }, 303);
+    await request(path, { action: "delete", job: editing }, 303);
+    assert.equal(await jobs.countDocuments({ title: { $in: [draft.title] } }) + await jobs.countDocuments({ _id: closing._id }), 0);
+    await request(path, { action: "delete", job: editing }, 409);
     const worker = await signIn("freelancer");
     await request("/dashboard/postings", null, 403);
     const gigs = "/dashboard/gigs";
@@ -613,7 +763,6 @@ async function testJobs(email, password) {
       ({ cookie, csrf } = client);
       assert.match(await request("/dashboard/contracts"), /Layout complete/);
       assert.match(await request("/dashboard/contracts?stage=review&q=" + encodeURIComponent(title)), /Layout complete/);
-      assert.doesNotMatch(await request("/dashboard/contracts?stage=finished"), /Layout complete/);
       await request(path, { action, job, block: block++, note: "Adjust spacing" }, 303);
       if (action === "revise") await request(privacyPath, { ...partnerPrefs, shareSignInEmail: "on", fundedLinksOnly: "on" }, 303);
     }
@@ -661,12 +810,13 @@ async function testJobs(email, password) {
     await request("/dashboard/board");
     await request("/dashboard/postings", null, 403);
     await request("/dashboard/switch", { role: "client" }, 303);
-    const toRate = "/dashboard/contracts?stage=rate";
-    assert.match(await request(toRate), /Final step · Rate the freelancer/);
+    // Clients rate freelancers from My Projects, with an optional review for the freelancer's profile.
+    const toRate = "/dashboard/postings?status=completed";
+    assert.match(await request(toRate), /Rate freelancer[\s\S]*name="rating"[\s\S]*name="review"/);
     await request(path, { action: "rate", job, rating: 4 }, 303);
     await request(path, { action: "rate", job, rating: 1 }, 409);
     assert.doesNotMatch(await request(toRate), /name="rating"/);
-    assert.match(await request("/dashboard/contracts?stage=finished"), /Your rating · ★ 4\/5[\s\S]*Rating locked/);
+    assert.match(await request(toRate), /Your rating · ★ 4\/5/);
     await request(path, { action: "preferences", city: "Baguio" }, 303);
     ({ cookie, csrf } = worker);
     const workerAccount = await request("/dashboard/account");
@@ -1261,6 +1411,21 @@ async function testAccess(email, password) {
       await submitted.deleteMany({ owner: account });
       await decide(pending.insertedId, "approve", 303);
       assert.equal((await users.findOne({ _id: memberId })).role, "deleted");
+      // System logs list each account action; Account management shows them under Account activity.
+      const logged = await request("/dashboard/system-logs?category=accounts&q=" + account);
+      for (const label of ["Account suspended", "Account reactivated", "Deletion request rejected", "Account deleted"])
+        assert.ok(logged.includes(label), label);
+      assert.match(logged, /Pending account review/);
+      assert.doesNotMatch(await request("/dashboard/system-logs?category=settings&q=" + account), /Account suspended/);
+      assert.match(await request("/dashboard/system-logs?action=suspend&q=" + account), /Account suspended/);
+      const activityTab = await request(accountsPath);
+      assert.match(activityTab, /id="moderator-tab-account-activity"[\s\S]*id="account-activity"/);
+      const csv = await fetch(base + "/dashboard/system-logs/export?category=accounts&q=" + account, { headers: { cookie } });
+      assert.equal(csv.status, 200);
+      const csvText = await csv.text();
+      assert.match(csvText, /^Date,Category,Event/);
+      assert.ok(csvText.includes(account) && csvText.includes("Account deleted"));
+      assert.match(await request("/dashboard/system-logs"), /<h2>System logs<\/h2>/);
     } finally {
       await submitted.deleteMany({ owner: account });
       await removals.deleteMany({ account });

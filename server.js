@@ -1,4 +1,5 @@
 require("dotenv").config();
+const http = require("node:http");
 const express = require("express"),
   mongoose = require("mongoose");
 const session = require("express-session"),
@@ -218,6 +219,33 @@ app.use((req, res, next) => {
   req.session.csrf ||= token();
   next();
 });
+// A dashboard form the browser submits normally shows a failure in the same popup as a
+// success, on the page it came from, instead of a plain error page. Requests made by
+// scripts (wallet, uploads, inline profile edits) keep their status codes and bodies.
+const failureText = {
+  400: "Some details are missing or invalid. Check the form and try again.",
+  403: "You can't do that from this account.",
+  404: "That item is no longer available.",
+  409: "This action is unavailable. Refresh the page to check the current status.",
+  413: "That upload is too large.",
+  429: "Too many attempts. Wait a moment and try again.",
+};
+app.use((req, res, next) => {
+  if (req.method !== "POST" || !req.path.startsWith("/dashboard") || !req.session.userId ||
+      req.get("Sec-Fetch-Mode") !== "navigate") return next();
+  const send = res.send.bind(res);
+  res.send = body => {
+    if (res.statusCode < 400) return send(body);
+    const plain = typeof body === "string" && body.length <= 300 && !/^\s*[<{[]/.test(body) && body !== http.STATUS_CODES[res.statusCode];
+    req.session.notice = plain ? body : failureText[res.statusCode] || "That didn't work. Refresh the page and try again.";
+    req.session.noticeTone = "error";
+    const back = typeof req.body?.return === "string" &&
+      /^\/(dashboard(\/[\w-]+)*|credentials)(\?[\w=&%.+~,-]{0,300})?$/.test(req.body.return) ? req.body.return : "/dashboard";
+    res.status(303).set("Location", back);
+    return send("");
+  };
+  next();
+});
 app.use((req, res, next) => {
   if (
     req.method === "POST" &&
@@ -233,6 +261,10 @@ app.use((req, res, next) => {
 });
 app.use(async (req, res, next) => {
   req.settings = await Settings.findById("dashboard").select("-changes").lean();
+  // Lists saved before the five newer categories were added still hold the old default: upgrade those,
+  // and leave lists an admin customised alone.
+  if (req.settings?.options?.categories === "Design, Development, Writing, Marketing, Other")
+    req.settings.options.categories = policy.defaults.categories;
   req.config = { ...policy.defaults, ...req.settings?.options };
   req.idleMs = req.config.idleMinutes * 60000;
   req.notify = (account, type, message) => operations.notify(req.config, account, type, message, preview ? null : transport);
@@ -942,6 +974,11 @@ app.get("/dashboard/earnings/export", authenticated, async (req, res) => {
   res.set("Content-Disposition", 'attachment; filename="verigig-payouts.csv"').type("text/csv")
     .send(await require("./freelancer-pages").exportCsv(mongoose.model("Job"), req.user));
 });
+app.get("/dashboard/spending/export", authenticated, async (req, res) => {
+  if (req.user.role !== "client" || !userWorkspace()) return res.sendStatus(403);
+  res.set("Content-Disposition", 'attachment; filename="verigig-spending.csv"').type("text/csv")
+    .send(await require("./client-pages").exportCsv(mongoose.model("Job"), req.user));
+});
 app.get("/credentials", authenticated, async (req, res) => {
   if (req.user.role !== "freelancer") return res.sendStatus(403);
   const welcome = req.session.welcomeFreelancer;
@@ -1038,6 +1075,9 @@ app.post("/session/:mode", async (req, res) => {
 
 app.post("/dashboard/privacy", authenticated, privacy.save);
 require("./account-reports").install(app, authenticated, rateLimit);
+const directMessages = require("./messages");
+const systemLogs = require("./system-logs");
+directMessages.install(app, authenticated, rateLimit);
 app.post("/dashboard/staff-privacy", authenticated, async (req, res) => {
   if (!staffChat.peerFilter(req.user)) return res.sendStatus(403);
   const { staffEmail, staffPhone, staffCity } = req.body;
@@ -1080,8 +1120,15 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const Job = mongoose.model("Job");
   const work = workspace && (overview || Object.hasOwn(workspace.pages, section))
     ? await workspace.load(Job, u, section, req.query, req.config) : null;
-  const extra = workspace ? await require("./freelancer-pages").load({ Job, user: u, section, query: req.query, config: req.config, market, session: req.session }) : null;
+  const pageArgs = { Job, user: u, section, query: req.query, config: req.config, market, session: req.session };
+  const extra = workspace ? await require("./freelancer-pages").load(pageArgs) :
+    u.role === "client" && userWorkspace() ? await require("./client-pages").load(pageArgs) : null;
+  const messaging = privacy.roles.includes(u.role) && userWorkspace();
+  const dm = messaging && section === "inbox" ? await directMessages.load(Job, u, req.query) : null;
+  const dmUnread = messaging ? await directMessages.unreadCount(u) : 0;
   const review = u.role === "moderator" ? await moderation.load(section, u) : null;
+  const logs = owner && section === "system-logs" ? await systemLogs.query(req.query) : null;
+  const accountActivity = owner && section === "accounts" ? await systemLogs.query({ category: "accounts" }, { size: 15 }) : null;
   const credentialInsights = section === "cases" && req.pages.some(([key]) => key === "credential-review")
     ? await require("./admin-insights").load("credential-review", User, Job, credentials.Credential) : null;
   const insights = section === "matches"
@@ -1142,7 +1189,9 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
     if (accounts) monitoring.removals = await operations.removalPanel(req, esc);
   }
   const notice = req.session.notice;
+  const noticeTone = req.session.noticeTone === "error" ? "error" : "success";
   delete req.session.notice;
+  delete req.session.noticeTone;
   const settings = req.settings;
   const settingsView = section === "settings" ? await operations.view(req, esc, preview) : null;
   const noticeScope = notificationScope(req);
@@ -1171,7 +1220,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
     review.documents = credentialPanel;
     credentialPanel = "";
   }
-  res.send(renderDashboard({ extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
+  res.send(renderDashboard({ logs, accountActivity, dm, dmUnread, extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, noticeTone, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
 });
 app.post("/dashboard/gigs", authenticated, async (req, res) => {
   const workspace = userWorkspace();
@@ -1239,8 +1288,9 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
     const inline = req.get("Accept") === "application/json";
     if (inline && !saved) return res.status(422).json({ message });
     req.session.notice = message;
+    if (!saved) req.session.noticeTone = "error";
     if (inline) return res.sendStatus(204);
-    return res.redirect(303, req.body.form === "freelancer" && !saved ? "/dashboard/edit-profile" : "/dashboard/account");
+    return res.redirect(303, ["freelancer", "client"].includes(req.body.form) && !saved ? "/dashboard/edit-profile" : "/dashboard/account");
   };
   const { username, contactPhone } = req.body;
   if (typeof username !== "string" || typeof contactPhone !== "string") return res.sendStatus(400);
@@ -1277,6 +1327,12 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
     Object.assign(unset, edits.unset);
     if (edits.set.jobSkills !== req.user.jobSkills) unset.matchCache = 1;
   }
+  if (req.body.form === "client") {
+    if (req.user.role !== "client") return res.sendStatus(403);
+    const names = require("./freelancer-pages").nameFields(req.body);
+    if (typeof names === "string") return finish(names);
+    Object.assign(fields, names);
+  }
   if (username) fields.usernameKey = username.toLowerCase();
   else unset.usernameKey = 1;
   const { photo, removePhoto } = req.body;
@@ -1308,6 +1364,7 @@ app.post("/dashboard/password", authenticated, confirmationLimit, async (req, re
   const { password, confirm, currentPassword } = req.body;
   if (!validPassword(password) || password.length < req.config.passwordMin || password !== confirm || password === currentPassword) {
     req.session.notice = "Choose a different password that meets the requirements and enter it twice.";
+    req.session.noticeTone = "error";
     return res.redirect(303, "/dashboard/preferences#password");
   }
   const changed = await User.findOneAndUpdate({
@@ -1324,6 +1381,10 @@ app.post("/dashboard/password", authenticated, confirmationLimit, async (req, re
   res.redirect(303, "/login");
 });
 operations.install(app, authenticated, confirmationLimit, confirmActor, Settings);
+app.get("/dashboard/system-logs/export", authenticated, async (req, res) => {
+  if (req.user.role !== "systemadmin") return res.sendStatus(403);
+  res.attachment("verigig-system-logs.csv").type("text/csv").send(await systemLogs.exportCsv(req.query));
+});
 app.post("/dashboard/settings/grants", authenticated, confirmationLimit, async (req, res) => {
   if (req.user.role !== "systemadmin") return res.sendStatus(403);
   const allowedGrants = [req.body.permissions ?? []].flat();
@@ -1361,7 +1422,7 @@ app.post(["/dashboard/users", "/dashboard/accounts"], authenticated, confirmatio
     filter.suspended = action === "reactivate" ? true : { $ne: true };
   }
   if (!await confirmActor(req, res)) return;
-  const subject = await User.findOne(filter).select("role");
+  const subject = await User.findOne(filter).select("role email");
   if (!subject) return res.sendStatus(409);
   filter.role = subject.role;
   const event = { at: new Date(), actor: req.user.id, action, role: subject.role, reason, permissions: [] };
@@ -1369,6 +1430,8 @@ app.post(["/dashboard/users", "/dashboard/accounts"], authenticated, confirmatio
   // The non-login marker satisfies the unique email index.
   if (deleting && req.config.reviewDeletion) {
     await operations.Removal.updateOne({ account: id }, { $set: { requestedBy: req.user.id, reason, version: Number(version), at: new Date() } }, { upsert: true });
+    await systemLogs.record({ actor: req.user.id, category: "accounts", action: "deletion-requested", target: id, targetLabel: subject.email, reason,
+      details: "Submitted for System Admin approval" });
     req.session.notice = "Deletion submitted for System Admin approval.";
     return res.status(204).end();
   }

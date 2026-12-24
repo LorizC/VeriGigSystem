@@ -144,6 +144,7 @@ async function profiles(Job, viewer, ids, { directory = false, detail = false } 
         rate: person.rate || 0, showCredentials: prefs.credentials !== false }),
     };
     if (detail && prefs.photo) view.photo = person.profilePhoto;
+    if (detail) view.emailVerified = person.emailVerified !== false;
     if (detail) {
       const selected = Object.keys(networks).filter(key => prefs[key] === true && person.socialLinks?.[key]);
       const phone = contactMode(prefs.phone);

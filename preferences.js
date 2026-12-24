@@ -17,6 +17,14 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
     <div><h2>${esc(user.name)}</h2><p>${user.username ? "@" + esc(user.username) + " · " : ""}${freelancer ? "Freelancer" : role}</p></div>
     <a href="/dashboard/account">View profile ${icon("arrow")}</a>
   </section>
+  ${member ? `<section class="panel pref-workspace" aria-labelledby="workspace-heading">
+    <div><h2 id="workspace-heading">Workspace</h2>
+      <p>You're using VeriGig as a <strong>${freelancer ? "Freelancer" : "Client"}</strong>. ${freelancer
+        ? "Switch to Client to post projects, hire freelancers and fund escrow."
+        : "Switch to Freelancer to find projects, send proposals and offer your skills."} You can switch back at any time.</p></div>
+    <form method="post" action="/dashboard/switch">${token}
+      <button class="pref-switch" name="role" value="${freelancer ? "client" : "freelancer"}">${icon("swap")}Switch to ${freelancer ? "Client" : "Freelancer"}</button></form>
+  </section>` : ""}
   <section class="panel pref-appearance">
     <h2 id="theme-heading">Appearance</h2>
     <p>Choose a theme for this browser. System follows your device settings.</p>

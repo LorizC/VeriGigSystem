@@ -102,27 +102,60 @@ async function submit(req, res) {
     await mongoose.model("User").updateOne({ _id: id }, { $set: { jobSkills: req.body.skills.trim() }, $unset: { matchCache: 1 } });
     return done(req.body.source === "overview" ? "overview" : "board", "Matching skills saved.");
   }
-  if (action === "publish" && client) {
+  // Fields shared by publishing and editing a listing. Returns null when the request is malformed.
+  function listing() {
     const title = clean(req.body.title, 90);
-    const skills = clean(req.body.skills, 120);
+    const skills = clean(req.body.skills, 250);
     const budget = clean(req.body.budget, 8);
-    if (!title || !skills || !note || !/^[1-9]\d{0,7}$/.test(budget)) return res.sendStatus(400);
+    if (!title || !skills || !note || !/^[1-9]\d{0,7}$/.test(budget)) return null;
     const categories = list(config.categories);
     const category = req.body.category ?? categories[0];
     const allowed = skillsOf(config.skills);
     if (!categories.includes(category) || !skillsOf(skills).length ||
-        (allowed.length && skillsOf(skills).some(skill => !allowed.includes(skill)))) return res.sendStatus(400);
+        (allowed.length && skillsOf(skills).some(skill => !allowed.includes(skill)))) return null;
     const steps = typeof req.body.steps === "string" ? req.body.steps.split(/\r?\n/).map(v => v.trim()).filter(Boolean) : [];
-    if (steps.length > config.milestones || steps.some(v => v.length > 90) ||
-        +budget < config.minBudget || +budget > config.maxBudget || +budget < config.minimumDeposit * Math.max(1, steps.length))
-      return res.status(400).send("Check budget and milestone limits.");
-    if (config.maxJobs && await Job.countDocuments({ owner: id, state: "Open" }) >= config.maxJobs)
-      return res.status(409).send("Close an existing posting before publishing another.");
+    const limits = !(steps.length > config.milestones || steps.some(v => v.length > 90) ||
+        +budget < config.minBudget || +budget > config.maxBudget || +budget < config.minimumDeposit * Math.max(1, steps.length));
     const milestones = steps.map((label, i) => ({ title: label,
       budget: Math.floor(+budget / steps.length) + (i < +budget % steps.length ? 1 : 0) }));
-    const city = clean(req.body.city, 80);
-    await Job.create({ owner: id, title, skills, category, city, brief: note, budget: +budget, currency: config.currency,
-      fee: config.fee, milestones, expires: config.listingDays ? new Date(Date.now() + config.listingDays * day) : null });
+    return { limits, fields: { title, skills, category, city: clean(req.body.city, 80), brief: note }, budget: +budget, milestones };
+  }
+  // Owners edit or delete a listing nobody has been hired for. Once freelancers have sent
+  // proposals, the budget and milestones they quoted against stay fixed.
+  if ((action === "edit" || action === "delete") && client) {
+    if (!validId(job)) return res.sendStatus(400);
+    const own = { _id: job, owner: id, parent: null, invited: null, worker: { $exists: false }, "chain.0": { $exists: false } };
+    if (action === "delete") {
+      // Listings with a report still under review stay available to moderators.
+      const removed = await Job.findOneAndDelete({ ...own, state: { $in: ["Open", "Closed", "Expired"] },
+        reports: { $not: { $elemMatch: { outcome: "Pending" } } } }).lean();
+      if (!removed) return res.status(409).send("This listing can't be deleted. Listings with a hired freelancer, escrow history or a report under review stay on record.");
+      for (const a of removed.applications) await req.notify(a.applicant, "jobAlerts", "A listing you applied to was removed: " + removed.title);
+      return done("postings", "Listing deleted.");
+    }
+    const input = listing();
+    if (!input) return res.sendStatus(400);
+    const current = await Job.findOne({ ...own, state: "Open" }).select("applications budget milestones").lean();
+    if (!current) return res.status(409).send("Only open listings without a hired freelancer can be edited. Refresh the page to check the current status.");
+    const quoted = current.applications.length > 0;
+    if (!quoted && !input.limits) return res.status(400).send("Check budget and milestone limits.");
+    const set = { ...input.fields };
+    if (!quoted) Object.assign(set, { budget: input.budget, milestones: input.milestones });
+    const changed = await Job.findOneAndUpdate({ ...own, state: "Open", "applications.0": quoted ? { $exists: true } : { $exists: false } },
+      { $set: set }, { returnDocument: "after" }).lean();
+    if (!changed) return res.status(409).send("This listing changed while you were editing. Refresh the page and try again.");
+    for (const a of changed.applications) await req.notify(a.applicant, "jobAlerts", "A listing you applied to was updated: " + changed.title);
+    return done("postings", "Listing updated.");
+  }
+  if (action === "publish" && client) {
+    const input = listing();
+    if (!input) return res.sendStatus(400);
+    if (!input.limits) return res.status(400).send("Check budget and milestone limits.");
+    if (config.maxJobs && await Job.countDocuments({ owner: id, state: "Open" }) >= config.maxJobs)
+      return res.status(409).send("Close an existing posting before publishing another.");
+    const { title, skills } = input.fields;
+    await Job.create({ owner: id, ...input.fields, budget: input.budget, currency: config.currency,
+      fee: config.fee, milestones: input.milestones, expires: config.listingDays ? new Date(Date.now() + config.listingDays * day) : null });
     if (config.jobAlerts && config.recommendations) {
       const candidates = await mongoose.model("User").find({ role: "freelancer", suspended: { $ne: true }, jobSkills: { $exists: true } }).select("jobSkills").lean();
       for (const person of candidates) if (skillsOf(skills).some(skill => skillsOf(person.jobSkills).includes(skill)))
@@ -176,7 +209,7 @@ async function submit(req, res) {
     const review = client ? clean(req.body.review, 300) : "";
     if (review) update.$set.review = review;
     message = "Rating submitted and locked. Your work is complete.";
-    page = !client && workspaceOn() ? "projects?status=completed#rating-" + job : "contracts?stage=finished#rating-" + job;
+    page = workspaceOn() ? (client ? "postings?status=completed#rating-" : "projects?status=completed#rating-") + job : "contracts?stage=finished#rating-" + job;
   } else if (role === "moderator" && permissions.includes("reportedProjects") && action === "review") {
     if (!validId(report) || !reviewOptions.includes(outcome)) return res.sendStatus(400);
     Object.assign(filter, { owner: { $ne: id }, reports: { $elemMatch: {
@@ -206,6 +239,7 @@ async function load(user, section, query, config, session) {
     if (member.showRating) member.reputation = await bookings.reputation(Job, member.id, member.side === "client");
     if (member.showHistory) member.history = await bookings.workHistory(Job, member.id, member.side === "client", query.historyPage, member.showRating);
     if (member.side === "freelancer") member.public = await require("./freelancer-pages").publicData(Job, member, session);
+    else if (workspaceOn()) member.public = await require("./client-pages").publicData(Job, member, user);
     return { member };
   }
   if (["bookings","account"].includes(section) && ["client","freelancer"].includes(user.role))
@@ -241,8 +275,8 @@ async function load(user, section, query, config, session) {
   };
   if (!Object.hasOwn(filters, section)) return;
   const filter = filters[section];
-  // In the freelancer workspace, Escrow lists only projects still in progress. My projects holds the rest.
-  const escrowOnly = section === "contracts" && !client && workspaceOn();
+  // In the redesigned workspaces, Escrow lists only projects still in progress. My projects holds the rest.
+  const escrowOnly = section === "contracts" && workspaceOn();
   if (escrowOnly) filter.state = { $in: activeStates };
   const pending = section === "project-reports" && query.status === "pending";
   if (pending) filter.reports.$elemMatch.outcome = "Pending";

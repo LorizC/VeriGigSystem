@@ -266,7 +266,7 @@ a.vg-pill:hover,.vg-home button[data-open=edit-skills]:not(.black):hover { text-
 .vg-preview-bar a:not(.vg-btn) { color:#c7d2fe }
 .vg-public .vg-dark>div span { color:#aaa9bb }
 .vg-public .vg-dark>div b { color:white }
-.vg-public .member-report summary { cursor:pointer; font-size:12px; color:var(--muted) }
+.vg-public .member-report summary { cursor:pointer; font-size:12px; font-weight:600; color:#b91c1c }
 .vg-public .member-report form { display:grid; gap:10px; border:0; padding:0; margin:8px 0 0 }
 .vg-public .member-report textarea { width:100%; padding:10px; border-radius:10px; border:1px solid var(--line); background:var(--bg); font:inherit }
 .vg-public .profile-contact .vg-line svg { width:16px; height:16px; color:var(--muted) }
@@ -389,3 +389,13 @@ a.vg-chip[aria-current="page"] span { background:rgba(255,255,255,.18); color:wh
 .vg-stars span { display:block; padding:9px 0; border:1px solid var(--line); border-radius:10px; text-align:center; font-weight:600; font-size:13px }
 .vg-stars input:checked + span { background:#4f46e5; border-color:#4f46e5; color:white }
 .vg-stars input:focus-visible + span { outline:2px solid #a5b4fc; outline-offset:2px }
+
+/* Header message link with unread count, beside the notification bell. */
+.vg-msg-link { position:relative; display:grid; place-items:center; padding:4px; color:inherit; border-radius:9px }
+.vg-msg-link[aria-current=page] { color:#463be6; background:#eef2ff }
+.vg-msg-count { position:absolute; top:-4px; right:-6px; min-width:16px; height:16px; padding:0 4px; box-sizing:border-box; border-radius:9px; background:#dc2626; color:white; font-size:9.5px; font-weight:700; display:grid; place-items:center }
+
+.vg-shell #sidebar .nav-badge { margin-left:auto; min-width:18px; height:18px; padding:0 5px; box-sizing:border-box; border-radius:9px; background:#dc2626; color:white; font-size:10px; font-weight:700; display:inline-grid; place-items:center }
+body.vg-shell .personal-settings { --pref-action:#4f46e5; --pref-link:#4338ca; --pref-tint:#eef2ff }
+body.vg-shell.dark .personal-settings { --pref-link:#b6b2ff; --pref-tint:#26244a }
+@media (max-width:640px) { .vg-preview-bar span:nth-child(2) { flex:1 1 100%; order:3 } }

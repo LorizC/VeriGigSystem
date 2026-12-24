@@ -191,11 +191,20 @@ async function load({ Job, user, section, query, config, market, session }) {
 }
 
 // Fields from the Edit Freelancer Profile form. Returns an error message or the update.
-function profileFields(body, config) {
+// First and last name, checked the same way for freelancer and client profiles.
+function nameFields(body) {
   const text = (value, max) => typeof value === "string" && value.trim().length <= max ? value.trim() : null;
   const first = text(body.firstName, 50), last = text(body.lastName, 50);
   if (!first || !last || first.length < 2 || last.length < 2 || !namePattern.test(first) || !namePattern.test(last))
     return "Enter your first and last name using 2–50 letters each.";
+  return { firstName: first, lastName: last, name: first + " " + last };
+}
+
+function profileFields(body, config) {
+  const text = (value, max) => typeof value === "string" && value.trim().length <= max ? value.trim() : null;
+  const names = nameFields(body);
+  if (typeof names === "string") return names;
+  const { firstName: first, lastName: last } = names;
   const headline = text(body.headline, 80), bio = text(body.bio, 500), skills = text(body.skills, 250);
   if (headline === null) return "Keep your headline to 80 characters.";
   if (bio === null) return "Keep your bio to 500 characters.";
@@ -247,13 +256,14 @@ const metric = (label, value, detail, tone, href) => `<${href ? `a href="${href}
   ${label}<strong>${value}</strong>${pill(detail, tone)}</${href ? "a" : "div"}>`;
 const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 
-function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "" } = {}) {
+function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false } = {}) {
   const address = user.wallet?.address;
   return `<article class="vg-card vg-wallet" ${id ? `id="${id}"` : ""} data-csrf="${csrf}">
     <div class="vg-rowline vg-between"><h2>${title}</h2>${address ? pill("Connected", "mint") : pill("Not linked", "gold")}</div>
     ${address ? `<p>Address: <code title="${esc(address)}">${esc(short(address))}</code></p>` :
-      "<p>Link MetaMask to show your payout address to clients and on payout receipts.</p>"}
-    <p class="vg-hint">Escrow on VeriGig is simulated. Approved milestones release test credits recorded against this address, and no real funds or gas are used.</p>
+      `<p>${client ? "Link MetaMask to show freelancers the address your escrow deposits are recorded against." : "Link MetaMask to show your payout address to clients and on payout receipts."}</p>`}
+    <p class="vg-hint">${client ? "Escrow on VeriGig is simulated. Deposits use test credits recorded against this address, and no real funds or gas are used." :
+      "Escrow on VeriGig is simulated. Approved milestones release test credits recorded against this address, and no real funds or gas are used."}</p>
     <div class="vg-rowline">
       <button type="button" class="vg-btn ${address ? "light" : ""}" data-wallet="connect">${address ? "Switch Wallet" : "Connect MetaMask"}</button>
       ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}
@@ -343,8 +353,6 @@ function account(ctx, icon) {
           ${shortcut("settings", "preferences", "Personal settings")}${shortcut("profile", "preferences#privacy", "Profile privacy")}
           ${shortcut("Calendar", "preferences#location", "Location and bookings")}${shortcut("shield", "preferences#password", "Change password")}
           ${shortcut("clock", "my-log", "My activity")}
-          <form action="/dashboard/switch" method="post"><input type="hidden" name="csrf" value="${csrf}">
-            <button name="role" value="client">${icon("swap")}Switch to Client</button></form>
         </nav>
       </div>
     </div>
@@ -441,7 +449,7 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
         ${facts.length ? `<p class="vg-hint">${facts.join(" · ")}</p>` : ""}
         ${view.bio ? `<p class="vg-bio">${esc(view.bio)}</p>` : ""}
       </div>
-      <div class="vg-actions">${hire}</div>
+      <div class="vg-actions">${preview ? "" : `<a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>`}${hire}</div>
     </article>
     <div class="vg-columns">
       <div class="vg-feed">
@@ -459,7 +467,7 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
         ${details.length || social ? `<article class="vg-card profile-contact"><h2>Shared details</h2>
           ${details.map(([glyph, title, value]) => `<div class="vg-line"><div><small>${title}</small><b>${esc(value)}</b></div>${icon(glyph)}</div>`).join("")}
           ${social}</article>` : ""}
-        ${profile.historyPanel(history, "freelancer", esc, preview ? null : view.id)}
+        ${profile.historyPanel(history, "freelancer", esc, preview ? null : view.id, null, preview ? "/dashboard/preview" : "")}
       </div>
       <div class="vg-side">
         <article class="vg-card vg-dark">${pill("Escrow Protected Freelancer", "mint")}
@@ -639,7 +647,7 @@ function applications(ctx) {
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}
         <small>· ${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
-        ${selected ? '<a class="vg-btn" href="/dashboard/contracts">View milestone</a>' : ""}
+        ${view ? `<a class="vg-btn light" href="/dashboard/inbox?with=${job.owner}">Message</a>` : ""}${selected ? '<a class="vg-btn" href="/dashboard/contracts">View milestone</a>' : ""}
       </div>
     </article>`;
   };
@@ -692,7 +700,7 @@ function projects(ctx, groups) {
       ${job.brief ? `<p class="vg-brief">${esc(job.brief)}</p>` : ""}
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}</div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
-        ${active ? '<a class="vg-btn" href="/dashboard/contracts">View in Escrow</a>' : rate(job)}
+        ${view ? `<a class="vg-btn light" href="/dashboard/inbox?with=${job.owner}">Message</a>` : ""}${active ? '<a class="vg-btn" href="/dashboard/contracts">View in Escrow</a>' : rate(job)}
       </div>
     </article>`;
   };
@@ -823,5 +831,5 @@ function member(ctx, icon) {
   return publicProfile({ ...ctx, icon, view, pub: view.public, history: view.history, preview: false });
 }
 
-module.exports = { load, profileFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
-  walletCard, money, credits, availabilities };
+module.exports = { load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
+  walletCard, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };

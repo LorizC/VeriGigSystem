@@ -112,6 +112,10 @@ try {
   await page.fill('#edit-skills textarea', 'Illustration, Design')
   await page.click('#edit-skills button:not([data-close])')
   await page.locator('.vg-skill-tag').first().waitFor()
+  // Saving shows the result popup; it closes on Continue.
+  await page.locator('#flash.success').getByText('Matching skills saved.').waitFor()
+  await page.locator('#flash [data-flash-close]').click()
+  await page.locator('#flash').waitFor({state:'hidden'})
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.click('[data-feed=skills]')
   assert(await page.locator('#projects').isHidden())

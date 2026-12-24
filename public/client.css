@@ -1,0 +1,132 @@
+/* Client workspace additions on top of freelancer.css, which supplies the shared design. */
+.vg-grow { flex:1 1 180px; min-width:0; display:grid; gap:2px }
+.vg-grow h2,.vg-grow b { margin:0; font-size:14px; font-weight:650 }
+.vg-grow p,.vg-grow small { margin:0; color:var(--muted); font-size:11.5px }
+.vg-section-head { margin:8px 0 2px }
+.vg-section-head h2 { font-size:16px; margin:0 }
+
+/* Talent cards */
+.vg-talent .vg-rowline { align-items:center }
+.vg-talent .vg-trust,.vg-proposal-card .vg-trust { margin:10px 0 8px; font-size:11.5px; color:var(--muted) }
+.vg-talent .vg-tags { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px }
+.vg-offer-list { display:grid; gap:8px; margin:4px 0 10px }
+.vg-offer-mini { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:10px 12px; border-radius:12px; background:var(--bg) }
+.vg-offer-mini>div { flex:1 1 200px; display:grid; gap:2px; min-width:0 }
+.vg-offer-mini b { font-size:12.5px; font-weight:600; overflow-wrap:anywhere }
+.vg-offer-mini small { color:var(--muted); font-size:11px }
+.vg-offer-mini strong { font-size:12.5px; color:var(--accent) }
+.vg-card-foot { justify-content:flex-end; align-items:center; margin-top:6px }
+.vg-card-foot>b:first-child { margin-right:auto; font-size:12.5px }
+
+/* Project milestones */
+.vg-steps { list-style:none; display:grid; gap:6px; margin:10px 0; padding:0 }
+.vg-steps li { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:9px 12px; border-radius:12px; background:var(--bg) }
+.vg-steps li>div { flex:1 1 180px; display:grid; gap:1px; min-width:0 }
+.vg-steps b { font-size:12px; font-weight:600 }
+.vg-steps small { color:var(--muted); font-size:11px }
+.vg-rated { color:var(--muted); font-size:11.5px; font-weight:600 }
+
+/* Proposals */
+.vg-proposals { display:grid; gap:10px; margin-top:12px }
+.vg-proposal-card { padding:14px; border:1px solid var(--line); border-radius:14px; background:var(--panel) }
+.vg-proposal-card .vg-pitch { margin:0 0 8px; padding:10px 12px; border-radius:10px; background:var(--bg); font-size:12px; white-space:pre-line; overflow-wrap:anywhere }
+.vg-proposal-card form { margin:0 }
+
+/* Dashboard */
+.vg-attention { border-color:#fcd34d; background:#fffdf5 }
+.vg-attention .vg-line { margin-top:8px; background:white }
+.vg-side .vg-card>.vg-line,.vg-card>.vg-line+.vg-line { margin-top:8px }
+.vg-dark>div span small { display:block; color:#8e8da3; font-size:10.5px; margin-top:2px }
+.vg-dark>div span { min-width:0; overflow-wrap:anywhere }
+.vg-client .vg-dark .vg-btn.wide { display:block; text-align:center }
+
+/* Post a Project dialog */
+.vg-modal.vg-wide { width:min(620px, calc(100vw - 32px)) }
+.vg-modal form { display:grid; gap:12px }
+.vg-modal label { display:grid; gap:6px; font-size:12px; font-weight:600 }
+.vg-modal input:not([type=radio]),.vg-modal select,.vg-modal textarea { font:inherit; font-weight:400; font-size:13px; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--ink); width:100%; box-sizing:border-box }
+.vg-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px }
+
+/* Spending */
+.vg-meter-row { display:grid; gap:6px; margin-top:10px; font-size:12px }
+.vg-meter { height:8px; border-radius:6px; background:var(--bg); overflow:hidden }
+.vg-meter i { display:block; height:100%; border-radius:6px; background:var(--accent) }
+.vg-how { margin:8px 0 0; padding-left:18px; display:grid; gap:6px; font-size:12px; color:var(--muted) }
+.vg-how b { color:var(--ink) }
+
+/* Profile */
+.vg-links { display:grid; gap:2px }
+.vg-links a { padding:9px 0; font-size:12.5px; color:var(--ink); text-decoration:none; border-bottom:1px solid var(--line) }
+.vg-links a:last-child { border:0 }
+.vg-links a:hover { color:var(--accent) }
+.vg-hero .vg-actions { display:flex; flex-wrap:wrap; gap:8px }
+.vg-hero .vg-actions form { margin:0 }
+.client-shell .work-history { margin-top:13px }
+
+@media (max-width:760px) {
+  .vg-hero { grid-template-columns:1fr !important; justify-items:start }
+  .vg-card-foot { justify-content:flex-start }
+}
+
+/* Overrides for inherited dashboard rules */
+.vg-modal form>.vg-form-grid { display:grid; justify-content:stretch; margin-top:0 }
+.vg-modal form { margin:0; padding:0 }
+.vg-hero .vg-actions form,.vg-card-foot form,.vg-proposal-card form,.vg-project form { border:0; padding:0; margin:0 }
+.vg-talent .vg-tags { justify-content:flex-start }
+.vg-talent .vg-tags .vg-pill { flex:none }
+.vg-project .vg-proposal-card .vg-rowline>:first-child,.vg-project .vg-card-foot>:first-child { flex:none }
+.vg-proposal-card .vg-rowline>.vg-grow { flex:1 1 180px }
+.vg-dark>div b { white-space:nowrap }
+.vg-modal input:disabled,.vg-modal textarea:disabled { background:var(--bg); color:var(--muted); cursor:not-allowed }
+
+/* Required skills: searchable dropdown checklist (public/freelancer.js) */
+.vg-skill-field { display:grid; gap:8px; font-weight:600; position:relative }
+.vg-skill-picker { position:relative; font-weight:400 }
+.vg-skill-toggle { width:100%; display:flex; align-items:center; gap:8px; min-height:42px; padding:6px 12px; border:1px solid var(--line); border-radius:11px; background:var(--panel); color:var(--ink); font:inherit; font-size:13px; text-align:left; cursor:pointer }
+.vg-skill-toggle[aria-expanded=true],.vg-skill-toggle:focus-visible { outline:2px solid var(--vg); outline-offset:-1px }
+.vg-skill-chosen { flex:1; display:flex; flex-wrap:wrap; gap:6px; min-width:0 }
+.vg-skill-chosen.empty { color:var(--muted) }
+.vg-skill-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 6px 3px 10px; border-radius:20px; background:#eef2ff; color:#453ae0; font-size:11.5px; font-weight:550 }
+.vg-skill-chip i { font-style:normal; font-size:14px; line-height:1; padding:0 3px; border-radius:50%; cursor:pointer }
+.vg-skill-chip i:hover { background:#dcd8ff }
+.vg-skill-caret { color:var(--muted); font-size:13px }
+.vg-skill-panel { position:absolute; z-index:20; left:0; right:0; top:calc(100% + 6px); padding:10px; background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:0 16px 40px #11111826; display:grid; gap:8px }
+.vg-skill-panel[hidden] { display:none }
+.vg-skill-search { width:100%; box-sizing:border-box; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); font:inherit; font-size:12.5px; color:var(--ink) }
+.vg-skill-list { max-height:220px; overflow-y:auto; display:grid; gap:1px }
+.vg-modal .vg-skill-option,.vg-skill-option { display:flex; align-items:center; gap:10px; padding:7px 8px; border-radius:8px; font-size:12.5px; font-weight:450; cursor:pointer }
+.vg-skill-option:hover { background:var(--bg) }
+.vg-skill-option input { width:15px; height:15px; margin:0; accent-color:var(--accent) }
+.vg-skill-add { text-align:left; background:none; border:0; padding:8px; border-radius:8px; color:var(--vg); font:inherit; font-size:12.5px; font-weight:600; cursor:pointer }
+.vg-skill-add:hover { background:#eef2ff }
+.vg-skill-empty { margin:6px 8px; font-size:12px; color:var(--muted) }
+.vg-skill-note { margin:0; font-size:11.5px; color:#b91c1c }
+.vg-skill-note:empty { display:none }
+.vg-skill-foot { display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-top:8px }
+.vg-shell.dark .vg-skill-chip { background:#26244a; color:#c9c6ff }
+.vg-modal form>div.vg-skill-field { display:grid; grid-template-columns:minmax(0,1fr); justify-content:stretch; align-items:stretch; gap:8px; margin:0 }
+
+/* Client profile as freelancers see it */
+.vg-client-public .vg-hero .vg-actions .vg-btn svg { width:15px; height:15px; margin-right:6px; vertical-align:-3px }
+.vg-open-projects { display:grid; gap:12px }
+.vg-open-projects .vg-project { border-radius:16px }
+.vg-open-projects .vg-project h3 { margin:0; font-size:14.5px }
+.vg-open-projects .vg-project p { margin:3px 0 0; font-size:12px; color:var(--muted) }
+.vg-shared .vg-line>div { display:grid; grid-template-columns:auto 1fr; column-gap:10px; align-items:center }
+.vg-shared .vg-line svg { grid-row:span 2; width:17px; height:17px; color:var(--muted) }
+.vg-tip { background:#eef2ff; border-color:#e0e7ff }
+.vg-tip h2 { color:#3730a3 }
+.vg-tip p { margin:0; font-size:12.5px; line-height:1.5; color:#3f3f5a }
+.vg-shell.dark .vg-tip { background:#1f1d3a; border-color:#2e2b55 }
+.vg-shell.dark .vg-tip p { color:#c9c6e8 }
+.vg-shell .vg-btn.light.danger { background:#fef2f2; border-color:#fecaca; color:#b91c1c }
+.vg-shell .vg-btn.light.danger:hover { background:#fee2e2 }
+.vg-shell.dark .vg-btn.light.danger { background:#3b1418; border-color:#7f1d1d; color:#fca5a5 }
+
+/* Client profile: camera link on the avatar, and the Edit Client Profile page */
+.vg-hero .profile-portrait { position:relative }
+.vg-hero .profile-portrait a.vg-photo-edit { position:absolute; right:-2px; bottom:-2px; display:grid; place-items:center; width:28px; height:28px; box-sizing:border-box; padding:5px; border-radius:50%; background:white; border:1px solid var(--line); color:var(--ink) }
+.vg-hero .profile-portrait a.vg-photo-edit svg { width:16px; height:16px }
+.vg-social-fields { border:0; padding:0; margin:6px 0 0; display:grid; gap:10px; min-width:0 }
+.vg-social-fields legend { font-size:15px; font-weight:650; padding:0; margin-bottom:4px }
+.vg-social-fields .vg-hint { margin:0 }

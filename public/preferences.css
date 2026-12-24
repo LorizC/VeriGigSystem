@@ -165,3 +165,8 @@ main > * + .personal-settings { margin-top: 16px }
   .theme-window i { border-radius:2px }
   .pref-form button, .privacy-actions button { justify-content:center; width:100% }
 }
+.pref-workspace { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:18px }
+.pref-workspace form { margin:0; padding:0; border:0 }
+.pref-switch { display:inline-flex; align-items:center; gap:8px; padding:10px 16px; border:0; border-radius:10px; background:var(--pref-action); color:white; font:inherit; font-weight:600; cursor:pointer; white-space:nowrap }
+.pref-switch svg { width:17px; height:17px }
+@media (max-width:640px) { .pref-workspace { grid-template-columns:1fr } }

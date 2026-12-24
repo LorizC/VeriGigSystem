@@ -13,24 +13,25 @@ function socialList(values, esc) {
   return items ? `<ul class="social-list">${items}</ul>` : "";
 }
 
-function historyPanel(history, side, esc, memberId, prefs) {
+// page: the path pagination links stay on when it isn't a member page or the account page (the public preview).
+function historyPanel(history, side, esc, memberId, prefs, page = "") {
   if (!history) return "";
-  const { rows, total, page, pages } = history;
-  const base = memberId ? `/dashboard/member?role=${side}&amp;id=${memberId}&amp;` : "/dashboard/account?";
+  const { rows, total, page: current, pages } = history;
+  const base = memberId ? `/dashboard/member?role=${side}&amp;id=${memberId}&amp;` : (page || "/dashboard/account") + "?";
   const link = (number, label) => `<a href="${base}historyPage=${number}#work-history">${label}</a>`;
   const shared = prefs?.history && prefs.audience !== "private";
   const date = value => value.toLocaleDateString("en-PH", { dateStyle: "medium", timeZone: "Asia/Manila" });
   return `<section class="profile-card work-history" id="work-history">
     <div class="profile-heading"><h2>Work history</h2><span>${total} completed</span></div>
-    ${memberId ? "" : `<p class="profile-hint">${side === "client" ? "Work you hired freelancers for." : "Work you delivered."}
+    ${memberId || page ? "" : `<p class="profile-hint">${side === "client" ? "Work you hired freelancers for." : "Work you delivered."}
       <a href="/dashboard/preferences#privacy-${side}">${shared ? "Shared with profile viewers" : "Only you"} · Edit privacy</a></p>`}
     ${rows.length ? `<ol>${rows.map(item => `<li>
       <div><strong>${esc(item.title)}</strong>
       <small>${item.kind}${item.completed ? " · Completed " + date(item.completed) : ""}</small></div>
       ${item.stars >= 1 && item.stars <= 5 ? `<span aria-label="Rating received: ${item.stars} out of 5">★ ${item.stars}/5</span>` : ""}
     </li>`).join("")}</ol>` : `<p class="profile-hint">${total ? "No work on this page." : "No completed projects, bookings or milestones yet."}</p>`}
-    ${page > pages && page > 1 ? link(1, "Back to latest") : pages > 1 ? `<div class="history-pages">
-      ${page > 1 ? link(page - 1, "Newer") : ""}<span>Page ${page} of ${pages}</span>${page < pages ? link(page + 1, "Older") : ""}
+    ${current > pages && current > 1 ? link(1, "Back to latest") : pages > 1 ? `<div class="history-pages">
+      ${current > 1 ? link(current - 1, "Newer") : ""}<span>Page ${current} of ${pages}</span>${current < pages ? link(current + 1, "Older") : ""}
     </div>` : ""}
   </section>`;
 }
@@ -244,6 +245,7 @@ function member(view, esc, icon, csrf) {
       ${view.handle ? `<p>${esc(view.handle)}</p>` : ""}
       <span class="profile-role">${role}</span>
       ${view.bookable ? `<a class="profile-primary" href="/dashboard/bookings#provider-${view.id}">${icon("Calendar")}Request a booking</a>` : ""}
+      <a class="profile-primary" href="/dashboard/inbox?with=${view.id}">${icon("chat")}Message</a>
       <details class="member-report"><summary>Report account</summary>
         <form action="/dashboard/account-reports" method="post">
           <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="account" value="${view.id}">

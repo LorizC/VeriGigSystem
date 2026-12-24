@@ -49,7 +49,7 @@
   }
 
   // ---------- Edit Freelancer Profile: photo and skill tags ----------
-  const form = document.getElementById("freelancer-profile");
+  const form = document.getElementById("freelancer-profile") || document.getElementById("client-profile");
   if (form) {
     const picker = form.querySelector('input[type="file"]');
     const frame = form.querySelector(".vg-photo-frame");
@@ -92,8 +92,9 @@
       } finally { image?.close(); }
     };
 
-    const box = form.querySelector("[data-tags]");
-    const store = form.elements.skills;
+    // The client form has no skill tags: stand-in elements keep the code below inert.
+    const box = form.querySelector("[data-tags]") || Object.assign(document.createElement("div"), { innerHTML: "<input>" });
+    const store = form.elements.skills || {};
     const entry = box.querySelector("input");
     const tags = () => [...box.querySelectorAll("[data-tag]")].map(tag => tag.dataset.tag);
     const sync = () => { store.value = tags().join(", "); };
@@ -153,11 +154,152 @@
     confirmBox.querySelector("[data-close]").onclick = () => confirmBox.close();
   }
 
-  // ---------- Find Projects: apply chip and checkbox filters immediately ----------
-  const filters = document.getElementById("board-filters");
-  if (filters) {
-    for (const input of document.querySelectorAll('input[form="board-filters"]'))
+  // ---------- Find Projects and Find Talent: apply chip and checkbox filters immediately ----------
+  for (const id of ["board-filters", "talent-filters"]) {
+    const filters = document.getElementById(id);
+    if (!filters) continue;
+    for (const input of document.querySelectorAll(`input[form="${id}"]`))
       input.addEventListener("change", () => filters.requestSubmit());
     document.querySelector("[data-filter-submit]")?.setAttribute("hidden", "");
+  }
+})();
+
+// ---------- Required skills: searchable dropdown checklist ----------
+// Enhances input[data-skill-options]: the text input becomes hidden and holds the comma list,
+// so the form posts exactly what it did before.
+(() => {
+  let count = 0;
+  for (const input of document.querySelectorAll("input[data-skill-options]")) {
+    const options = JSON.parse(input.dataset.skillOptions);
+    const free = input.hasAttribute("data-skill-free");
+    const max = Number(input.maxLength) > 0 ? input.maxLength : 250;
+    const id = "skill-picker-" + ++count;
+    const key = s => s.trim().toLowerCase();
+    const known = new Map(options.map(o => [key(o), o]));
+    let chosen = input.value.split(",").map(s => s.trim()).filter(Boolean).map(s => known.get(key(s)) || s);
+    chosen = [...new Map(chosen.map(s => [key(s), s])).values()];
+
+    const box = document.createElement("div");
+    box.className = "vg-skill-picker";
+    box.innerHTML = `<button type="button" class="vg-skill-toggle" aria-expanded="false" aria-controls="${id}">
+        <span class="vg-skill-chosen"></span><span class="vg-skill-caret" aria-hidden="true">▾</span></button>
+      <div class="vg-skill-panel" id="${id}" hidden>
+        <input type="search" class="vg-skill-search" placeholder="Search skills" aria-label="Search skills" autocomplete="off">
+        <div class="vg-skill-list" role="group" aria-label="Skills"></div>
+        <p class="vg-skill-note" aria-live="polite"></p>
+        <div class="vg-skill-foot"><button type="button" class="vg-link" data-skill-clear>Clear all</button><button type="button" class="vg-btn small" data-skill-done>Done</button></div>
+      </div>`;
+    input.type = "hidden";
+    // The field's <label> would wrap the checklist's own labels: make it a plain wrapper named by its text.
+    const field = input.closest("label");
+    if (field) {
+      const wrap = document.createElement("div");
+      wrap.className = "vg-skill-field";
+      const name = document.createElement("span");
+      name.id = id + "-label";
+      name.textContent = [...field.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim();
+      wrap.append(name, input);
+      field.replaceWith(wrap);
+    }
+    input.after(box);
+    const toggle = box.querySelector(".vg-skill-toggle"), panel = box.querySelector(".vg-skill-panel");
+    const search = box.querySelector(".vg-skill-search"), listEl = box.querySelector(".vg-skill-list");
+    const note = box.querySelector(".vg-skill-note"), label = box.querySelector(".vg-skill-chosen");
+    if (field) toggle.setAttribute("aria-labelledby", id + "-label");
+
+    const sync = () => {
+      input.value = chosen.join(", ");
+      label.replaceChildren();
+      if (!chosen.length) { label.textContent = "Select required skills"; label.classList.add("empty"); }
+      else {
+        label.classList.remove("empty");
+        for (const skill of chosen) {
+          const chip = document.createElement("span");
+          chip.className = "vg-skill-chip";
+          chip.textContent = skill;
+          const x = document.createElement("i");
+          x.textContent = "×"; x.title = "Remove " + skill; x.dataset.remove = skill;
+          chip.append(x); label.append(chip);
+        }
+      }
+      input.setCustomValidity(chosen.length ? "" : "Select at least one skill.");
+    };
+    const fits = skill => [...chosen, skill].join(", ").length <= max;
+    const render = () => {
+      const q = key(search.value);
+      const pool = [...new Set([...chosen.filter(s => !known.has(key(s))), ...options])];
+      const shown = pool.filter(o => !q || key(o).includes(q));
+      listEl.replaceChildren();
+      for (const option of shown.slice(0, 200)) {
+        const row = document.createElement("label");
+        row.className = "vg-skill-option";
+        const box = document.createElement("input");
+        box.type = "checkbox"; box.value = option;
+        box.checked = chosen.some(s => key(s) === key(option));
+        row.append(box, document.createTextNode(option));
+        listEl.append(row);
+      }
+      if (free && q && !pool.some(o => key(o) === q)) {
+        const add = document.createElement("button");
+        add.type = "button"; add.className = "vg-skill-add"; add.dataset.add = search.value.trim();
+        add.textContent = `+ Add “${search.value.trim()}”`;
+        listEl.append(add);
+      }
+      if (!listEl.children.length) {
+        const empty = document.createElement("p");
+        empty.className = "vg-skill-empty"; empty.textContent = "No matching skills.";
+        listEl.append(empty);
+      }
+    };
+    const pick = (skill, on) => {
+      note.textContent = "";
+      if (on) {
+        if (chosen.some(s => key(s) === key(skill))) return;
+        if (!fits(skill)) { note.textContent = "That's the most skills a listing can hold. Remove one to add another."; render(); return; }
+        chosen.push(skill);
+      } else chosen = chosen.filter(s => key(s) !== key(skill));
+      sync(); render();
+    };
+    const open = state => {
+      panel.hidden = !state;
+      toggle.setAttribute("aria-expanded", String(state));
+      if (state) { render(); search.focus(); } else { search.value = ""; note.textContent = ""; }
+    };
+
+    toggle.addEventListener("click", event => {
+      const remove = event.target.closest("[data-remove]");
+      if (remove) return pick(remove.dataset.remove, false);
+      open(panel.hidden);
+    });
+    listEl.addEventListener("click", event => {
+      const add = event.target.closest("[data-add]");
+      if (add) { pick(add.dataset.add.slice(0, 40), true); search.value = ""; render(); search.focus(); return; }
+      const row = event.target.closest(".vg-skill-option");
+      if (row) { event.preventDefault(); const value = row.querySelector("input").value; pick(value, !chosen.some(s => key(s) === key(value))); }
+    });
+    search.addEventListener("input", render);
+    search.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        const first = listEl.querySelector(".vg-skill-option input:not(:checked)");
+        const add = listEl.querySelector("[data-add]");
+        if (first && key(first.value).includes(key(search.value))) pick(first.value, true);
+        else if (add) { pick(add.dataset.add.slice(0, 40), true); search.value = ""; render(); }
+      }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); open(false); toggle.focus(); }
+    });
+    box.querySelector("[data-skill-done]").addEventListener("click", () => { open(false); toggle.focus(); });
+    box.querySelector("[data-skill-clear]").addEventListener("click", () => { chosen = []; sync(); render(); search.focus(); });
+    // Rows are redrawn on each pick, so a click on a row that is gone still counts as inside.
+    document.addEventListener("click", event => { if (!panel.hidden && event.target.isConnected && !box.contains(event.target)) open(false); });
+    // A hidden input can't show the browser's "required" bubble, so check on submit.
+    input.form?.addEventListener("submit", event => {
+      if (chosen.length) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      note.textContent = "Select at least one skill.";
+      open(true);
+    }, true);
+    sync();
   }
 })();

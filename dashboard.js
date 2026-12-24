@@ -26,6 +26,7 @@ const paths = {
   camera: "M3 7h4l2-3h6l2 3h4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1ZM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
   edit: "m4 16 12-12a2.83 2.83 0 0 1 4 4L8 20l-5 1 1-5ZM14 6l4 4",
   phone: "M7 3H4a2 2 0 0 0-2 2c.8 9 8 16.2 17 17a2 2 0 0 0 2-2v-3l-5-2-2 2a18 18 0 0 1-7-7l2-2-2-5Z",
+  chat: "M21 11.5a9 9 0 0 1-9 9 10 10 0 0 1-4-.9L3 21l1.4-4.8A9 9 0 1 1 21 11.5Z M8 10h8M8 14h5",
   mail: "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 7l9 6 9-6",
   pin: "M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   swap: "M3 7h17l-4-4m5 14H4l4 4",
@@ -41,29 +42,34 @@ const sidebarCategories = [
   ["Platform", ["matches", "escrow", "credential-review"]],
   ["Administration", ["access", "accounts", "users", "settings", "announcements"]],
   ["Moderation", ["cases", "queue", "verification", "guidance", "project-reports", "disputes"]],
-  ["Security", ["auth-logs", "activity", "alerts"]],
-  ["Hiring", ["postings", "applicants"]],
+  ["Security", ["auth-logs", "system-logs", "activity", "alerts"]],
+  ["Hiring", ["postings", "applicants", "talent"]],
   ["Find work", ["board", "applications"]],
-  ["Projects", ["projects", "contracts", "bookings"]],
+  ["Projects", ["projects", "contracts", "bookings", "spending"]],
   ["Freelancer tools", ["skills", "gigs", "earnings", "credentials"]],
-  ["Personal", ["my-log", "account", "preferences"]],
+  ["Personal", ["inbox", "my-log", "account", "preferences"]],
 ];
 
 // The freelancer account menu leads with Personal, and reaches profile, settings and
 // documents from its own links, so those entries are left out of the list.
-const freelancerHidden = ["account", "preferences", "credentials", "earnings", "gigs", "skills"];
-function personalExtras(section) {
+// Client menus also reach their profile and settings from their own links.
+const workspaceHidden = { freelancer: ["account", "preferences", "credentials", "earnings", "gigs", "skills"], client: ["account", "preferences", "spending", "preview", "edit-profile"] };
+function personalExtras(section, mode) {
   const item = (href, glyph, label, current) => `<a href="${href}" ${current ? 'aria-current="page"' : ""}>${icon(glyph)}${label}</a>`;
   return item("/dashboard/account", "profile", "My Profile", section === "account") +
-    item("/dashboard/edit-profile#wallet", "wallet", "MetaMask Wallet Settings", false) +
-    item("/credentials", "shield", "Verified Documents", false);
+    (mode === "client" ? item("/dashboard/account#wallet", "wallet", "MetaMask Wallet Settings", false) :
+      item("/dashboard/edit-profile#wallet", "wallet", "MetaMask Wallet Settings", false) +
+      item("/credentials", "shield", "Verified Documents", false));
 }
 
-function sidebarLinks(pages, section, freelancer = false) {
-  const permitted = new Map(pages.filter(([key]) => !freelancer || !freelancerHidden.includes(key)));
+// mode is "freelancer" or "client" in the redesigned workspaces, otherwise empty.
+function sidebarLinks(pages, section, mode = "", badges = {}) {
+  const freelancer = !!mode;
+  const permitted = new Map(pages.filter(([key]) => !mode || !workspaceHidden[mode].includes(key)));
   function link(key) {
     const [label, glyph] = permitted.get(key);
-    return `<a href="${url(key)}" ${key === section ? 'aria-current="page"' : ""}>${icon(glyph)}${label}</a>`;
+    const badge = badges[key] ? `<span class="nav-badge" aria-label="${badges[key]} unread">${badges[key] > 9 ? "9+" : badges[key]}</span>` : "";
+    return `<a href="${url(key)}" ${key === section ? 'aria-current="page"' : ""}>${icon(glyph)}${label}${badge}</a>`;
   }
   const categories = freelancer
     ? [...sidebarCategories.filter(([title]) => title === "Personal"), ...sidebarCategories.filter(([title]) => title !== "Personal")]
@@ -73,7 +79,7 @@ function sidebarLinks(pages, section, freelancer = false) {
     if (!visible.length) return "";
     const id = "category-" + visible[0];
     return `<div class="nav-category" role="group" aria-labelledby="${id}">
-      <h2 id="${id}">${title}</h2>${freelancer && title === "Personal" ? personalExtras(section) : ""}${visible.map(link).join("")}
+      <h2 id="${id}">${title}</h2>${freelancer && title === "Personal" ? personalExtras(section, mode) : ""}${visible.map(link).join("")}
     </div>`;
   });
   return link("overview") + groups.join("");
@@ -106,7 +112,7 @@ function chatWindow(user, full, peer) {
 function staffHeader(pages, section, workspace, logo, role, avatar, unreadId) {
   const labels = {
     overview: "Dashboard", accounts: "Accounts", access: "Moderators",
-    settings: "Settings", "auth-logs": "Security", escrow: "Escrow", users: "Accounts",
+    settings: "Settings", "auth-logs": "Security", "system-logs": "System logs", escrow: "Escrow", users: "Accounts",
     matches: "Matches", disputes: "Disputes"
   };
   const primary = pages.filter(([key]) => !["notifications", "staff-profile", "messages", "my-log", "account", "preferences"].includes(key));
@@ -148,6 +154,7 @@ const staffSubtitles = {
   "auth-logs": "Filter sign-ins, failed attempts and other account events by date.",
   settings: "Configure platform defaults, security and moderator access.",
   "my-log": "Review your recent sign-ins and other account events.",
+  "system-logs": "Trace account actions, moderator access, settings changes and data exports across VeriGig.",
   account: "View your staff profile and update your contact details.",
   preferences: "Manage your password, appearance and personal account preferences.",
   notifications: "Catch up on account notices and platform updates.",
@@ -166,6 +173,22 @@ function staffHeading(section, title, role, owner) {
     ${home ? "" : `<div class="staff-heading"><h1>${title}</h1><p>${subtitle}</p></div>`}`;
 }
 
+// Success and failure messages after a form post, as a popup that closes itself after
+// 10 seconds or when Continue is chosen. Without scripts the message stays inline.
+function flashPopup(message, tone, esc) {
+  const error = tone === "error";
+  return `<dialog id="flash" class="flash ${error ? "error" : "success"}" aria-labelledby="flash-title" aria-describedby="flash-text" data-seconds="10">
+    <span class="flash-icon" aria-hidden="true">${error ? "!" : "✓"}</span>
+    <span class="flash-label">${error ? "Action required" : "Success"}</span>
+    <h2 id="flash-title">${error ? "That didn’t go through" : "All set"}</h2>
+    <p id="flash-text">${esc(message)}</p>
+    <div class="flash-bar" aria-hidden="true"><i></i></div>
+    <div class="flash-actions"><small data-flash-count aria-hidden="true">Closes in 10s</small>
+      <button type="button" data-flash-close autofocus>Continue</button></div>
+  </dialog>
+  <noscript><p class="notice" role="status">${esc(message)}</p></noscript>`;
+}
+
 function renderDashboard(context) {
   const { user, csrf, esc, notice, workspace = "Orbit", pages, section } = context;
   const config = context.config || require("./system-settings").defaults;
@@ -174,10 +197,13 @@ function renderDashboard(context) {
     `<b class="avatar" aria-hidden="true">${esc(["systemadmin","moderator","freelancer"].includes(user.role) ? user.name.trim().split(/\s+/).slice(0,2).map(word => word[0]).join("").toUpperCase() : user.name[0])}</b>`;
   const heading = roles[user.role] || "User";
   const staffChat = user.role === "systemadmin" || user.role === "moderator";
+  const clientWs = user.role === "client" && !!userWorkspace();
   const freelancer = user.role === "freelancer" && userWorkspace();
-  const topNav = freelancer || staffChat;
+  // Both marketplace roles share the redesigned workspace shell.
+  const vg = !!freelancer || clientWs;
+  const topNav = vg || staffChat;
   const title = pages.find(([key]) => key === section)[1][0];
-  const links = sidebarLinks(pages, section, !!freelancer);
+  const links = sidebarLinks(pages, section, freelancer ? "freelancer" : clientWs ? "client" : "", { inbox: context.dmUnread });
   const latest = context.notifications?.[0];
   const logo = esc(require("./system-settings").logoUrl(config.logo));
   const seen = user.noticesSeen;
@@ -190,25 +216,28 @@ function renderDashboard(context) {
 <title>${title} - ${esc(workspace)}</title><link rel="stylesheet" href="/assets/dashboard.css">
 ${["bookings","contracts"].includes(section) ? '<link rel="stylesheet" href="/assets/work.css">' : ""}
 ${["account","member","staff-profile","preview"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
+${clientWs ? '<link rel="stylesheet" href="/assets/client.css">' : ""}
 ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : ""}
 <script defer src="/assets/session.js" data-page="${context.pageId || ""}" data-idle="${context.idleMs || ""}"></script>
 <script defer src="/assets/dashboard.js"></script>
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff-chat.css"><script defer src="/assets/staff-chat.js"></script>' : ""}
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
 ${topNav || (section === "member" && context.market?.member?.side === "freelancer") ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}
-${freelancer ? '<script defer src="/assets/freelancer.js"></script>' : ""}
+${vg ? '<script defer src="/assets/freelancer.js"></script>' : ""}
+${section === "inbox" && context.dm ? '<link rel="stylesheet" href="/assets/inbox.css"><script defer src="/assets/inbox.js"></script>' : ""}
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
-<body class="${freelancer ? "freelancer vg-shell" : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
+<body class="${vg ? "freelancer vg-shell" + (clientWs ? " client-shell" : "") : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
 <aside id="sidebar" ${topNav ? 'popover' : ''}>
   ${topNav ? `<div class="vg-identity">${avatar}<div><strong>${esc(user.name)}</strong>
-    ${freelancer ? `<span class="vg-verified">${context.extra?.verified ? "✓ Verified Freelancer" : "Freelancer"}</span>` : ""}</div>
+    ${freelancer ? `<span class="vg-verified">${context.extra?.verified ? "✓ Verified Freelancer" : "Freelancer"}</span>` :
+      clientWs ? `<span class="vg-verified">${user.emailVerified !== false ? "✓ Verified Client" : "Client"}</span>` : ""}</div>
     ${staffChat ? `<a href="/dashboard/account" aria-label="Open my profile" title="Open my profile">${icon("profile")}</a>` :
       `<a href="/dashboard/preferences" aria-label="Settings" title="Settings" ${section === "preferences" ? 'aria-current="page"' : ""}>${icon("settings")}</a>`}
   </div>
 ` :
     `<strong class="brand"><img width="30" height="30" alt="" src="${logo}"><span>${esc(workspace)}</span></strong>`}
   <nav aria-label="Workspace">
-    <small>${freelancer ? "VeriGig / Freelancer" : heading}</small>
+    <small>${freelancer ? "VeriGig / Freelancer" : clientWs ? "VeriGig / Client workspace" : heading}</small>
     ${links}
   </nav>
   <form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}">
@@ -218,6 +247,7 @@ ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
 <button id="shade" aria-label="Close sidebar" tabindex="-1"></button>
 <div id="workspace">
 ${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread) :
+  clientWs ? require("./client-pages").header(context, avatar, icon, unread) :
   staffChat ? staffHeader(pages, section, esc(workspace), config.logo === "Orbit" ? "" : logo, heading, avatar, unread && latest._id) : `<header>
   <button id="menu" aria-label="Toggle sidebar" aria-controls="sidebar">${icon("menu")}</button>
   <h1>${title}</h1>
@@ -230,7 +260,7 @@ ${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread
   <div class="notice-preview">${noticeRows(context.notifications, config, esc)}</div>
   <a class="notice-link" href="/dashboard/notifications">View all notifications ${icon("arrow")}</a>
 </section>
-<section popover id="settings"><h2>Settings</h2>
+${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
   <a href="/dashboard/preferences">Personal settings</a>
   <p><a href="/dashboard/preferences#password">Change password</a></p>
   ${["client","freelancer"].includes(user.role) ? `<p><a href="/dashboard/preferences#privacy">Profile privacy</a></p><a href="/dashboard/preferences#location">Location and bookings</a>
@@ -238,18 +268,20 @@ ${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread
       <input type="hidden" name="csrf" value="${csrf}">
       <button name="role" value="${user.role === "client" ? "freelancer" : "client"}">Switch to ${user.role === "client" ? "Freelancer" : "Client"}</button>
     </form>` : ""}
-</section>
+</section>`}
 <main>
   ${staffChat ? staffHeading(section, title, heading, user.role === "systemadmin") :
-    freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects"].includes(section) &&
-      !(section === "member" && context.market?.member?.side === "freelancer") ? `<h1 class="vg-page-title">${title}</h1>` : ""}
+    (freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects", "inbox"].includes(section) ||
+      clientWs && !["overview", "account", "postings", "applicants", "talent", "contracts", "spending", "inbox", "preview", "edit-profile"].includes(section)) &&
+      !(section === "member" && (context.market?.member?.side === "freelancer" || context.market?.member?.public)) ? `<h1 class="vg-page-title">${title}</h1>` : ""}
   ${config.maintenance ? '<p class="notice">Maintenance mode is active.</p>' : ""}
   ${config.announcement ? `<p class="notice">${esc(config.announcement)}</p>` : ""}
   ${config.support ? `<p>Support · ${esc(config.support)}</p>` : ""}
   ${freelancer && section === "overview" ? "" : context.credentialPanel || ""}
   ${user.role === "moderator" && user.accessUntil ? `<p class="notice">Moderator access ends ${accessDate(user.accessUntil)} (Manila).</p>` : ""}
-  ${notice ? `<p class="notice" role="status">${esc(notice)}</p>` : ""}
-  ${section === "account" ? freelancer ? require("./freelancer-pages").account(context, icon) : require("./profile").render(context, icon, heading) : pageContent(context)}
+  ${notice ? flashPopup(notice, context.noticeTone, esc) : ""}
+  ${section === "account" ? freelancer ? require("./freelancer-pages").account(context, icon) :
+    clientWs && context.extra?.sums ? require("./client-pages").account(context, icon) : require("./profile").render(context, icon, heading) : pageContent(context)}
 </main></div>
 ${staffChat && section !== "messages" ? chatWindow(user, false) : ""}
 <dialog id="confirm-action" aria-labelledby="confirm-title" aria-describedby="confirm-message">
@@ -366,6 +398,7 @@ function accountManagement(ctx) {
     return categoryPanels([
       ["accounts", "User accounts", "people", monitorPanel(monitoring, esc, section, csrf, ["monitor","suspendUsers","deleteUsers"])],
       ["deletions", "Deletion requests (" + total + ")", "list", html],
+      ...(ctx.accountActivity ? [["account-activity", "Account activity", "clock", require("./system-logs").accountPanel(ctx.accountActivity, esc)]] : []),
     ], "Account management", page > 1 ? "deletions" : "accounts");
   }
   const categories = [];
@@ -627,8 +660,20 @@ function pageContent(ctx) {
   }
   const workspaceUser = ctx.user.role === "freelancer" && userWorkspace();
   if (ctx.section === "member") return ctx.market.member.side === "freelancer" ? require("./freelancer-pages").member(ctx, icon) :
+    ctx.market.member.public ? require("./client-pages").publicProfile(ctx, icon) :
     require("./profile").member(ctx.market.member, ctx.esc, icon, ctx.csrf);
   if (workspaceUser && ctx.section === "board" && ctx.market?.board) return require("./freelancer-pages").board(ctx, icon);
+  if (ctx.user.role === "client" && userWorkspace() && ctx.extra) {
+    const cp = require("./client-pages");
+    if (ctx.section === "overview" && ctx.extra.sums) return cp.home(ctx);
+    if (ctx.section === "talent" && ctx.extra.filters) return cp.talent(ctx);
+    if (ctx.section === "postings" && ctx.extra.counts) return cp.postings(ctx);
+    if (ctx.section === "applicants" && ctx.extra.stats && ctx.market) return cp.applicants(ctx);
+    if (ctx.section === "spending" && ctx.extra.series) return cp.spending(ctx);
+    if (ctx.section === "edit-profile") return cp.editProfile(ctx);
+    if (ctx.section === "preview" && ctx.extra.view) return cp.publicProfile(ctx, icon, { view: ctx.extra.view, preview: true });
+    if (ctx.section === "contracts" && ctx.extra.sums && ctx.market) return cp.contracts(ctx, require("./marketplace").render(ctx, cards, icon));
+  }
   if (workspaceUser && ctx.section === "applications" && ctx.market) return require("./freelancer-pages").applications(ctx);
   if (workspaceUser && ctx.section === "contracts" && ctx.extra?.escrow)
     return require("./freelancer-pages").contracts(ctx, require("./marketplace").render(ctx, cards, icon));
@@ -647,6 +692,8 @@ function pageContent(ctx) {
     case "access": return user.role === "systemadmin" ? accessPanel(ctx) : accountManagement(ctx);
     case "preferences": return require("./preferences").render(ctx, icon, roles[user.role]);
     case "settings": return settingsPanel(ctx, workspace);
+    case "inbox": return ctx.dm ? require("./messages").render(ctx) : "<p>Messages are available in the marketplace workspace.</p>";
+    case "system-logs": return ctx.logs ? require("./system-logs").render(ctx.logs, ctx.esc, icon) : "";
     case "my-log": return require("./auth-events").renderAuthLog(ctx.events, esc, user.role);
     case "auth-logs":
     case "alerts":

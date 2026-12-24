@@ -40,7 +40,7 @@ const tabs = {
     reviewDeletion: toggle("Require System Admin approval for account deletion"),
   }],
   projects: ["Projects & skills", "Job posting rules", {
-    categories: text("Project categories, separated by commas", "Design, Development, Writing, Marketing, Other", 500),
+    categories: text("Project categories, separated by commas", "Design, Development, Writing, Marketing, Video & Animation, Photography, Data & AI, Virtual Assistance, Finance & Accounting, Other", 500),
     skills: text("Allowed skills, separated by commas · blank allows any", "", 1000),
     minBudget: number("Minimum project budget", 1, 1, 99999999),
     maxBudget: number("Maximum project budget", 99999999, 1, 99999999),

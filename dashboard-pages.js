@@ -19,6 +19,7 @@
   activity: ["Access activity", "clock", "activity"],
   settings: ["System settings", "settings"],
   "auth-logs": ["Authentication logs", "shield", "authLogs"],
+  "system-logs": ["System logs", "list"],
   "my-log": ["My activity", "clock"],
   account: ["Account Profile", "profile"],
   preferences: ["Settings", "settings"],
@@ -36,6 +37,13 @@ function userWorkspace() {
 function navigation(user) {
   const contracts = ["Work & milestones", "Projects"];
   const bookings = ["Bookings", "clock"];
+  // The client workspace ships with the freelancer workspace and shares its design.
+  if (user.role === "client" && userWorkspace()) return Object.entries({
+    overview: pages.overview, postings: ["My Projects", "list"], applicants: ["Proposals", "people"], talent: ["Find Talent", "search"],
+    contracts: ["Escrow", "wallet"], bookings, spending: ["Spending", "Reports"],
+    inbox: ["Messages", "chat"], "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
+    preview: ["Public Preview", "profile"], "edit-profile": ["Edit Client Profile", "profile"],
+  });
   if (user.role === "client") return Object.entries({
     overview: pages.overview, postings: ["My job postings", "list"], applicants: ["Applicants", "people"],
     contracts, bookings, "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
@@ -43,11 +51,11 @@ function navigation(user) {
   const workspace = user.role === "freelancer" && userWorkspace();
   if (workspace) return Object.entries({
     overview: pages.overview, board: ["Job board", "search"], applications: ["My applications", "list"],
-    contracts, bookings, ...workspace.pages, "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
+    contracts, bookings, ...workspace.pages, inbox: ["Messages", "chat"], "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
   });
   return Object.entries(pages).filter(([key]) => {
     if (key === "overview" || key === "account" || key === "preferences" || key === "my-log") return true;
-    if (user.role === "systemadmin") return ["access", "accounts", "settings", "auth-logs", "announcements"].includes(key);
+    if (user.role === "systemadmin") return ["access", "accounts", "settings", "auth-logs", "system-logs", "announcements"].includes(key);
     if (key === "cases") return user.role === "moderator" && require("./moderation").hasCases(user.permissions);
     if (key === "disputes") return user.role === "moderator" &&
       ["disputes", "evidence", "resolutions", "authorizeEscrow", "resolutionHistory"].some(k => user.permissions?.includes(k));
