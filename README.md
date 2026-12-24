@@ -146,6 +146,47 @@ Before deployment, review these settings.
 - For multiple instances, add shared rate limits per account and IP address.
 - Redact verification codes from access logs and review dependencies.
 
+## AI Suggested Skills (test version, not final)
+
+> **Testing only.** The skill tagger is an experimental test version, not a finished feature. Its suggestions can be wrong, and it hasn't been checked on VeriGig's own listings.
+
+When a client types a project title and deliverable in **Post a Project**, up to five **AI Suggested Skills** chips appear under the skill picker, marked *Test · not final*. A skill is added only when the client clicks its chip. The tagger never chooses, saves or changes skills itself.
+
+| File | Purpose |
+| --- | --- |
+| `train_skill_tagger.py` | Trains the model in Python with scikit-learn (TF-IDF and one logistic regression per skill) |
+| `skill-tagger.json` | The trained model, its held-out scores and its test status |
+| `skill-tagger.js` | Runs the model in Node with no extra packages |
+| `POST /dashboard/skill-suggest` | Returns suggestions for signed-in clients and freelancers, limited to the admin's allowed skills when that list is set |
+| `skill-tagger.test.js` | Checks that the Node scores match Python's. Run `npm run test:tagger` |
+
+The current model comes from the public [freelance job market dataset](https://github.com/hammadfarooq-ai/freelance-job-market-dataset) snapshot of 2026-09-16. It covers 609 listings and the 53 skills with at least 10 listings each. The labels were generated from a keyword dictionary, so treat its scores as rough. On held-out listings, the top five suggestions found 77% of the right skills, and 36% of the suggestions were correct.
+
+To retrain, download `freelance_job_market_2026.csv` and `freelance_job_skills_2026.csv` from the dataset's `kaggle/` folder to a folder outside this project, then run the following, replacing `<folder>` with that folder.
+
+```sh
+pip install scikit-learn numpy
+python train_skill_tagger.py <folder>/freelance_job_market_2026.csv <folder>/freelance_job_skills_2026.csv
+npm run test:tagger
+```
+
+The listing text belongs to its original authors and platforms, so don't commit the CSVs or publish them.
+
+### Related-skill matching (test version, not final)
+
+> **Testing only.** This is an experimental test version. Match scores that use it can be off, and it hasn't been checked against VeriGig's own hires.
+
+On **Find Projects**, a required skill the freelancer doesn't list can still earn partial credit from a related skill they do list. React, for example, partly counts toward a JavaScript project. A related skill counts for at most half as much as the exact skill, and unrelated skills still count for nothing. It only changes the AI Match score and the ranking order. It never applies for, hides or hires anything.
+
+`train_related_skills.py` learns how related each pair of skills is from the same dataset. It uses two kinds of evidence: skills asked for together on the same jobs, and skills whose jobs are described with similar words. It keeps the five strongest neighbours of each skill in `skill-related.json`, and `skill-match.js` reads that file when Find Projects calls it with `{ related: true }`. On held-out jobs, the blended method ranked a hidden skill among the top five related skills 57% of the time, against 21% for always guessing the most popular skills.
+
+To retrain, run the following with the same two CSVs, replacing `<folder>` as above.
+
+```sh
+python train_related_skills.py <folder>/freelance_job_market_2026.csv <folder>/freelance_job_skills_2026.csv
+node --test skill-match.test.js
+```
+
 ## Proposed extensions
 
 These ideas are unimplemented.

@@ -1,0 +1,694 @@
+{
+ "status": "TESTING ONLY, NOT FINAL: experimental related-skill data, do not rely on its accuracy",
+ "source": "hammadfarooq-ai/freelance-job-market-dataset, snapshot 2026-09-16",
+ "method": "blend",
+ "listings": 630,
+ "maxCredit": 0.5,
+ "heldOut": {
+  "metric": "recall@5 of a hidden skill from the job's other skills",
+  "popular baseline": 0.205,
+  "co-occurrence": 0.548,
+  "text": 0.551,
+  "blend": 0.569
+ },
+ "related": {
+  "3d modeling": {
+   "cad": 0.3742,
+   "motion graphics": 0.3111,
+   "unreal engine": 0.2173,
+   "graphic design": 0.2046,
+   "ui/ux": 0.1845
+  },
+  "accounting": {
+   "financial modeling": 0.3041,
+   "excel": 0.2126,
+   "virtual assistant": 0.1851,
+   "data analysis": 0.1839,
+   "python": 0.1728
+  },
+  "adobe illustrator": {
+   "adobe photoshop": 0.4146,
+   "graphic design": 0.3703,
+   "motion graphics": 0.2178,
+   "video editing": 0.1681,
+   "canva": 0.1562
+  },
+  "adobe photoshop": {
+   "adobe illustrator": 0.4146,
+   "graphic design": 0.3966,
+   "figma": 0.2087,
+   "stable diffusion": 0.1866,
+   "motion graphics": 0.1812
+  },
+  "ai agents": {
+   "n8n": 0.3114,
+   "llm": 0.2875,
+   "openai": 0.1934,
+   "machine learning": 0.1798,
+   "php": 0.1625
+  },
+  "android": {
+   "ios": 0.4475,
+   "rest api": 0.2982,
+   "flutter": 0.2581,
+   "react native": 0.2495,
+   "ui/ux": 0.2367
+  },
+  "angular": {
+   "node.js": 0.393,
+   "react": 0.3814,
+   "django": 0.3787,
+   "laravel": 0.336,
+   "vue.js": 0.3325
+  },
+  "audio editing": {
+   "video editing": 0.407,
+   "motion graphics": 0.2979,
+   "stable diffusion": 0.2246,
+   "content writing": 0.1868,
+   "graphic design": 0.1856
+  },
+  "aws": {
+   "docker": 0.3516,
+   "google cloud": 0.3081,
+   "ci/cd": 0.3071,
+   "postgresql": 0.2953,
+   "next.js": 0.2917
+  },
+  "azure": {
+   "c#": 0.3328,
+   "ci/cd": 0.2802,
+   "aws": 0.2736,
+   "next.js": 0.2642,
+   "node.js": 0.2296
+  },
+  "blockchain": {
+   "figma": 0.1815,
+   "ui/ux": 0.15,
+   "node.js": 0.1489,
+   "javascript": 0.145,
+   "react": 0.1421
+  },
+  "business analysis": {
+   "project management": 0.2405,
+   "lead generation": 0.198,
+   "content writing": 0.1527,
+   "data analysis": 0.1494,
+   "generative ai": 0.1487
+  },
+  "c#": {
+   "azure": 0.3328,
+   "c++": 0.3124,
+   "game development": 0.1896,
+   "rest api": 0.1631,
+   "n8n": 0.163
+  },
+  "c++": {
+   "c#": 0.3124,
+   "game development": 0.3082,
+   "python": 0.1706,
+   "unity": 0.1692,
+   "unreal engine": 0.1619
+  },
+  "cad": {
+   "3d modeling": 0.3742,
+   "ui/ux": 0.1933,
+   "motion graphics": 0.1654,
+   "adobe photoshop": 0.1612,
+   "graphic design": 0.1599
+  },
+  "canva": {
+   "social media marketing": 0.1934,
+   "facebook ads": 0.1882,
+   "adobe photoshop": 0.1807,
+   "graphic design": 0.1755,
+   "content writing": 0.1606
+  },
+  "ci/cd": {
+   "node.js": 0.3297,
+   "typescript": 0.328,
+   "google cloud": 0.3202,
+   "aws": 0.3071,
+   "fastapi": 0.3065
+  },
+  "computer vision": {
+   "translation": 0.2892,
+   "virtual assistant": 0.2489,
+   "excel": 0.1779,
+   "generative ai": 0.1276,
+   "openai": 0.126
+  },
+  "content writing": {
+   "copywriting": 0.3575,
+   "social media marketing": 0.3395,
+   "video editing": 0.2634,
+   "graphic design": 0.2599,
+   "seo": 0.2534
+  },
+  "copywriting": {
+   "content writing": 0.3575,
+   "seo": 0.2762,
+   "social media marketing": 0.2533,
+   "digital marketing": 0.2384,
+   "statistics": 0.2347
+  },
+  "crm": {
+   "lead generation": 0.3213,
+   "customer support": 0.259,
+   "email marketing": 0.1997,
+   "php": 0.1933,
+   "html": 0.1747
+  },
+  "css": {
+   "html": 0.3806,
+   "javascript": 0.3375,
+   "php": 0.2619,
+   "wordpress": 0.2311,
+   "ui/ux": 0.2261
+  },
+  "customer support": {
+   "crm": 0.259,
+   "lead generation": 0.2243,
+   "project management": 0.2216,
+   "virtual assistant": 0.1873,
+   "rest api": 0.1822
+  },
+  "cybersecurity": {
+   "project management": 0.1288
+  },
+  "data analysis": {
+   "excel": 0.3213,
+   "data visualization": 0.2672,
+   "machine learning": 0.2624,
+   "python": 0.2451,
+   "virtual assistant": 0.2363
+  },
+  "data science": {
+   "r": 0.4218,
+   "scikit-learn": 0.2342,
+   "time series": 0.2134,
+   "statistics": 0.2051,
+   "game development": 0.1895
+  },
+  "data visualization": {
+   "data analysis": 0.2672,
+   "statistics": 0.2217,
+   "scikit-learn": 0.1606,
+   "time series": 0.1584,
+   "excel": 0.1547
+  },
+  "digital marketing": {
+   "seo": 0.3272,
+   "social media marketing": 0.317,
+   "google analytics": 0.3151,
+   "facebook ads": 0.2998,
+   "lead generation": 0.2569
+  },
+  "django": {
+   "laravel": 0.5,
+   "vue.js": 0.4379,
+   "angular": 0.3787,
+   "react": 0.3556,
+   "node.js": 0.3199
+  },
+  "docker": {
+   "postgresql": 0.4337,
+   "typescript": 0.3579,
+   "aws": 0.3516,
+   "next.js": 0.3403,
+   "node.js": 0.3275
+  },
+  "email marketing": {
+   "lead generation": 0.2981,
+   "digital marketing": 0.207,
+   "crm": 0.1997,
+   "social media marketing": 0.188,
+   "google analytics": 0.1789
+  },
+  "embedded systems": {
+   "linux": 0.149,
+   "python": 0.1327
+  },
+  "etl": {
+   "sql": 0.2441,
+   "google cloud": 0.2216,
+   "time series": 0.2005,
+   "mysql": 0.1921,
+   "ci/cd": 0.1776
+  },
+  "excel": {
+   "virtual assistant": 0.4423,
+   "google sheets": 0.3513,
+   "data analysis": 0.3213,
+   "web scraping": 0.2487,
+   "translation": 0.2142
+  },
+  "facebook ads": {
+   "social media marketing": 0.3131,
+   "digital marketing": 0.2998,
+   "google ads": 0.2703,
+   "google analytics": 0.2663,
+   "statistics": 0.1945
+  },
+  "fastapi": {
+   "ci/cd": 0.3065,
+   "postgresql": 0.2815,
+   "tailwind css": 0.2543,
+   "python": 0.2488,
+   "git": 0.2323
+  },
+  "figma": {
+   "ui/ux": 0.2819,
+   "graphic design": 0.2511,
+   "android": 0.2154,
+   "adobe photoshop": 0.2087,
+   "ios": 0.1886
+  },
+  "financial modeling": {
+   "accounting": 0.3041,
+   "excel": 0.1795,
+   "data analysis": 0.1356,
+   "virtual assistant": 0.1321,
+   "data visualization": 0.1275
+  },
+  "firebase": {
+   "java": 0.273,
+   "android": 0.2152,
+   "linux": 0.1802,
+   "rest api": 0.1697,
+   "aws": 0.1608
+  },
+  "flutter": {
+   "react native": 0.3857,
+   "android": 0.2581,
+   "git": 0.2249,
+   "ios": 0.2227,
+   "rest api": 0.1783
+  },
+  "game development": {
+   "c++": 0.3082,
+   "unity": 0.1905,
+   "c#": 0.1896,
+   "data science": 0.1895,
+   "unreal engine": 0.1815
+  },
+  "generative ai": {
+   "prompt engineering": 0.3534,
+   "stable diffusion": 0.2115,
+   "graphic design": 0.1821,
+   "llm": 0.1652,
+   "machine learning": 0.1581
+  },
+  "git": {
+   "next.js": 0.3361,
+   "rest api": 0.3243,
+   "typescript": 0.3172,
+   "react": 0.3171,
+   "ci/cd": 0.3045
+  },
+  "google ads": {
+   "google analytics": 0.3063,
+   "facebook ads": 0.2703,
+   "digital marketing": 0.2332,
+   "seo": 0.2232,
+   "statistics": 0.1859
+  },
+  "google analytics": {
+   "seo": 0.3674,
+   "digital marketing": 0.3151,
+   "google ads": 0.3063,
+   "facebook ads": 0.2663,
+   "wordpress": 0.2386
+  },
+  "google cloud": {
+   "ci/cd": 0.3202,
+   "aws": 0.3081,
+   "docker": 0.3068,
+   "mysql": 0.2994,
+   "postgresql": 0.2982
+  },
+  "google sheets": {
+   "excel": 0.3513,
+   "virtual assistant": 0.3328,
+   "web scraping": 0.204,
+   "data analysis": 0.1603,
+   "lead generation": 0.1347
+  },
+  "graphic design": {
+   "adobe photoshop": 0.3966,
+   "adobe illustrator": 0.3703,
+   "motion graphics": 0.3031,
+   "ui/ux": 0.2808,
+   "html": 0.2738
+  },
+  "graphql": {
+   "laravel": 0.3044,
+   "mongodb": 0.2574,
+   "tailwind css": 0.2487,
+   "react": 0.2365,
+   "django": 0.2365
+  },
+  "html": {
+   "php": 0.4825,
+   "javascript": 0.3932,
+   "css": 0.3806,
+   "react": 0.3426,
+   "wordpress": 0.334
+  },
+  "ios": {
+   "android": 0.4475,
+   "rest api": 0.2673,
+   "flutter": 0.2227,
+   "ui/ux": 0.2211,
+   "git": 0.2201
+  },
+  "java": {
+   "firebase": 0.273,
+   "javascript": 0.2395,
+   "android": 0.2259,
+   "linux": 0.2235,
+   "rest api": 0.2224
+  },
+  "javascript": {
+   "node.js": 0.4105,
+   "react": 0.4002,
+   "html": 0.3932,
+   "php": 0.38,
+   "rest api": 0.3761
+  },
+  "laravel": {
+   "django": 0.5,
+   "vue.js": 0.428,
+   "react": 0.3843,
+   "php": 0.338,
+   "angular": 0.336
+  },
+  "lead generation": {
+   "crm": 0.3213,
+   "email marketing": 0.2981,
+   "digital marketing": 0.2569,
+   "customer support": 0.2243,
+   "social media marketing": 0.2201
+  },
+  "legal": {
+   "customer support": 0.1781,
+   "seo": 0.1764,
+   "php": 0.1727,
+   "html": 0.1687,
+   "graphic design": 0.1574
+  },
+  "linux": {
+   "python": 0.2542,
+   "java": 0.2235,
+   "docker": 0.2209,
+   "javascript": 0.2089,
+   "web scraping": 0.2014
+  },
+  "llm": {
+   "openai": 0.3398,
+   "ai agents": 0.2875,
+   "machine learning": 0.2177,
+   "prompt engineering": 0.1893,
+   "r": 0.174
+  },
+  "machine learning": {
+   "python": 0.3063,
+   "scikit-learn": 0.2949,
+   "data analysis": 0.2624,
+   "llm": 0.2177,
+   "time series": 0.1817
+  },
+  "mongodb": {
+   "node.js": 0.3718,
+   "react": 0.3562,
+   "angular": 0.3284,
+   "javascript": 0.2844,
+   "rest api": 0.2797
+  },
+  "motion graphics": {
+   "video editing": 0.4004,
+   "3d modeling": 0.3111,
+   "graphic design": 0.3031,
+   "audio editing": 0.2979,
+   "adobe illustrator": 0.2178
+  },
+  "mysql": {
+   "php": 0.3951,
+   "postgresql": 0.3534,
+   "rest api": 0.3408,
+   "next.js": 0.3238,
+   "react": 0.3201
+  },
+  "n8n": {
+   "ai agents": 0.3114,
+   "python": 0.1782,
+   "javascript": 0.1714,
+   "rest api": 0.166,
+   "llm": 0.1656
+  },
+  "next.js": {
+   "typescript": 0.3673,
+   "react": 0.3661,
+   "postgresql": 0.342,
+   "docker": 0.3403,
+   "git": 0.3361
+  },
+  "node.js": {
+   "react": 0.4439,
+   "javascript": 0.4105,
+   "rest api": 0.3994,
+   "angular": 0.393,
+   "mongodb": 0.3718
+  },
+  "openai": {
+   "llm": 0.3398,
+   "ai agents": 0.1934,
+   "python": 0.1882,
+   "statistics": 0.1781,
+   "azure": 0.1725
+  },
+  "php": {
+   "html": 0.4825,
+   "mysql": 0.3951,
+   "javascript": 0.38,
+   "rest api": 0.348,
+   "laravel": 0.338
+  },
+  "postgresql": {
+   "docker": 0.4337,
+   "typescript": 0.417,
+   "mysql": 0.3534,
+   "next.js": 0.342,
+   "react": 0.3417
+  },
+  "project management": {
+   "business analysis": 0.2405,
+   "customer support": 0.2216,
+   "ci/cd": 0.215,
+   "content writing": 0.2054,
+   "git": 0.2044
+  },
+  "prompt engineering": {
+   "generative ai": 0.3534,
+   "stable diffusion": 0.231,
+   "llm": 0.1893,
+   "qa testing": 0.1805,
+   "machine learning": 0.1798
+  },
+  "python": {
+   "node.js": 0.3281,
+   "rest api": 0.3082,
+   "machine learning": 0.3063,
+   "javascript": 0.2916,
+   "docker": 0.2769
+  },
+  "qa testing": {
+   "prompt engineering": 0.1805,
+   "content writing": 0.1639,
+   "seo": 0.151,
+   "php": 0.1479,
+   "machine learning": 0.1469
+  },
+  "r": {
+   "data science": 0.4218,
+   "scikit-learn": 0.2354,
+   "time series": 0.2072,
+   "statistics": 0.1892,
+   "llm": 0.174
+  },
+  "react": {
+   "node.js": 0.4439,
+   "javascript": 0.4002,
+   "laravel": 0.3843,
+   "angular": 0.3814,
+   "vue.js": 0.3781
+  },
+  "react native": {
+   "flutter": 0.3857,
+   "git": 0.2882,
+   "android": 0.2495,
+   "react": 0.2163,
+   "ios": 0.21
+  },
+  "recruiting": {
+   "lead generation": 0.2034,
+   "email marketing": 0.1688,
+   "python": 0.1684,
+   "customer support": 0.1621,
+   "google analytics": 0.1584
+  },
+  "rest api": {
+   "node.js": 0.3994,
+   "javascript": 0.3761,
+   "react": 0.364,
+   "php": 0.348,
+   "mysql": 0.3408
+  },
+  "scikit-learn": {
+   "time series": 0.3849,
+   "machine learning": 0.2949,
+   "python": 0.2414,
+   "r": 0.2354,
+   "data science": 0.2342
+  },
+  "seo": {
+   "google analytics": 0.3674,
+   "digital marketing": 0.3272,
+   "wordpress": 0.2957,
+   "copywriting": 0.2762,
+   "html": 0.2658
+  },
+  "shopify": {
+   "html": 0.2418,
+   "php": 0.1986,
+   "laravel": 0.1882,
+   "css": 0.1831,
+   "wordpress": 0.1776
+  },
+  "social media marketing": {
+   "content writing": 0.3395,
+   "digital marketing": 0.317,
+   "facebook ads": 0.3131,
+   "video editing": 0.2624,
+   "copywriting": 0.2533
+  },
+  "sql": {
+   "django": 0.3125,
+   "mysql": 0.2968,
+   "vue.js": 0.2814,
+   "laravel": 0.2756,
+   "php": 0.2593
+  },
+  "stable diffusion": {
+   "video editing": 0.2502,
+   "prompt engineering": 0.231,
+   "audio editing": 0.2246,
+   "generative ai": 0.2115,
+   "adobe photoshop": 0.1866
+  },
+  "statistics": {
+   "copywriting": 0.2347,
+   "data visualization": 0.2217,
+   "data analysis": 0.2089,
+   "data science": 0.2051,
+   "content writing": 0.1974
+  },
+  "swift": {
+   "ios": 0.2175,
+   "git": 0.156,
+   "openai": 0.1507,
+   "canva": 0.1437,
+   "rest api": 0.1419
+  },
+  "tailwind css": {
+   "typescript": 0.3049,
+   "ci/cd": 0.2965,
+   "fastapi": 0.2543,
+   "graphql": 0.2487,
+   "react": 0.2273
+  },
+  "time series": {
+   "scikit-learn": 0.3849,
+   "python": 0.229,
+   "data science": 0.2134,
+   "r": 0.2072,
+   "etl": 0.2005
+  },
+  "translation": {
+   "computer vision": 0.2892,
+   "virtual assistant": 0.2852,
+   "excel": 0.2142,
+   "content writing": 0.1641,
+   "legal": 0.1465
+  },
+  "typescript": {
+   "postgresql": 0.417,
+   "react": 0.3675,
+   "next.js": 0.3673,
+   "docker": 0.3579,
+   "ci/cd": 0.328
+  },
+  "ui/ux": {
+   "figma": 0.2819,
+   "graphic design": 0.2808,
+   "html": 0.2651,
+   "javascript": 0.2528,
+   "php": 0.2475
+  },
+  "unity": {
+   "unreal engine": 0.4847,
+   "game development": 0.1905,
+   "3d modeling": 0.1711,
+   "c++": 0.1692,
+   "motion graphics": 0.1584
+  },
+  "unreal engine": {
+   "unity": 0.4847,
+   "3d modeling": 0.2173,
+   "motion graphics": 0.1943,
+   "game development": 0.1815,
+   "c++": 0.1619
+  },
+  "video editing": {
+   "audio editing": 0.407,
+   "motion graphics": 0.4004,
+   "content writing": 0.2634,
+   "social media marketing": 0.2624,
+   "stable diffusion": 0.2502
+  },
+  "virtual assistant": {
+   "excel": 0.4423,
+   "google sheets": 0.3328,
+   "translation": 0.2852,
+   "computer vision": 0.2489,
+   "data analysis": 0.2363
+  },
+  "vue.js": {
+   "django": 0.4379,
+   "laravel": 0.428,
+   "react": 0.3781,
+   "angular": 0.3325,
+   "node.js": 0.3308
+  },
+  "web scraping": {
+   "python": 0.2639,
+   "excel": 0.2487,
+   "virtual assistant": 0.2109,
+   "google sheets": 0.204,
+   "linux": 0.2014
+  },
+  "wix": {
+   "wordpress": 0.1416,
+   "ui/ux": 0.1303,
+   "html": 0.1291,
+   "project management": 0.1231
+  },
+  "wordpress": {
+   "html": 0.334,
+   "php": 0.3152,
+   "seo": 0.2957,
+   "google analytics": 0.2386,
+   "css": 0.2311
+  }
+ }
+}

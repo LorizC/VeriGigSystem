@@ -31,6 +31,7 @@ const paths = {
   pin: "M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   swap: "M3 7h17l-4-4m5 14H4l4 4",
   close: "M6 6l12 12M18 6 6 18",
+  plus: "M12 5v14M5 12h14",
   chevron: "m9 5 7 7-7 7",
   star: "m12 2 3.1 6.4 7 1-5 5 1.2 7L12 18l-6.3 3.4 1.2-7-5-5 7-1Z",
 };
@@ -43,7 +44,7 @@ const sidebarCategories = [
   ["Administration", ["access", "accounts", "users", "settings", "announcements"]],
   ["Moderation", ["cases", "queue", "verification", "guidance", "project-reports", "disputes"]],
   ["Security", ["auth-logs", "system-logs", "activity", "alerts"]],
-  ["Hiring", ["postings", "applicants", "talent"]],
+  ["Hiring", ["job-posting", "postings", "applicants", "talent"]],
   ["Find work", ["board", "applications"]],
   ["Projects", ["projects", "contracts", "bookings", "spending"]],
   ["Freelancer tools", ["skills", "gigs", "earnings", "credentials"]],
@@ -182,8 +183,7 @@ function flashPopup(message, tone, esc) {
     <span class="flash-label">${error ? "Action required" : "Success"}</span>
     <h2 id="flash-title">${error ? "That didn’t go through" : "All set"}</h2>
     <p id="flash-text">${esc(message)}</p>
-    <div class="flash-bar" aria-hidden="true"><i></i></div>
-    <div class="flash-actions"><small data-flash-count aria-hidden="true">Closes in 10s</small>
+    <div class="flash-actions">
       <button type="button" data-flash-close autofocus>Continue</button></div>
   </dialog>
   <noscript><p class="notice" role="status">${esc(message)}</p></noscript>`;
@@ -272,7 +272,7 @@ ${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
 <main>
   ${staffChat ? staffHeading(section, title, heading, user.role === "systemadmin") :
     (freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects", "inbox"].includes(section) ||
-      clientWs && !["overview", "account", "postings", "applicants", "talent", "contracts", "spending", "inbox", "preview", "edit-profile"].includes(section)) &&
+      clientWs && !["overview", "account", "job-posting", "postings", "applicants", "talent", "contracts", "spending", "inbox", "preview", "edit-profile"].includes(section)) &&
       !(section === "member" && (context.market?.member?.side === "freelancer" || context.market?.member?.public)) ? `<h1 class="vg-page-title">${title}</h1>` : ""}
   ${config.maintenance ? '<p class="notice">Maintenance mode is active.</p>' : ""}
   ${config.announcement ? `<p class="notice">${esc(config.announcement)}</p>` : ""}
@@ -668,6 +668,7 @@ function pageContent(ctx) {
     if (ctx.section === "overview" && ctx.extra.sums) return cp.home(ctx);
     if (ctx.section === "talent" && ctx.extra.filters) return cp.talent(ctx);
     if (ctx.section === "postings" && ctx.extra.counts) return cp.postings(ctx);
+    if (ctx.section === "job-posting" && ctx.extra.listings) return cp.jobPosting(ctx);
     if (ctx.section === "applicants" && ctx.extra.stats && ctx.market) return cp.applicants(ctx);
     if (ctx.section === "spending" && ctx.extra.series) return cp.spending(ctx);
     if (ctx.section === "edit-profile") return cp.editProfile(ctx);

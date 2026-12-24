@@ -207,7 +207,9 @@
     const note = box.querySelector(".vg-skill-note"), label = box.querySelector(".vg-skill-chosen");
     if (field) toggle.setAttribute("aria-labelledby", id + "-label");
 
+    let onChange = () => {};
     const sync = () => {
+      onChange();
       input.value = chosen.join(", ");
       label.replaceChildren();
       if (!chosen.length) { label.textContent = "Select required skills"; label.classList.add("empty"); }
@@ -300,6 +302,197 @@
       note.textContent = "Select at least one skill.";
       open(true);
     }, true);
+
+    // TESTING ONLY, NOT FINAL: suggested skills from the experimental ML tagger
+    // (/dashboard/skill-suggest). Nothing is added until the person clicks a suggestion.
+    const form = input.form;
+    const sources = form && input.hasAttribute("data-skill-suggest")
+      ? [form.elements.title, form.elements.note].filter(Boolean) : [];
+    if (sources.length) {
+      const tray = document.createElement("div");
+      tray.className = "vg-skill-suggest";
+      tray.hidden = true;
+      tray.innerHTML = `<span class="vg-skill-suggest-label">AI Suggested Skills <small title="Experimental test model. Suggestions may be wrong.">Test · not final</small></span>
+        <div class="vg-skill-suggest-list" aria-live="polite"></div>`;
+      box.after(tray);
+      const listBox = tray.querySelector(".vg-skill-suggest-list");
+      let suggestions = [], timer, last = "", pending;
+      const show = () => {
+        const left = suggestions.filter(s => !chosen.some(c => key(c) === key(s)) && (free || known.has(key(s))));
+        listBox.replaceChildren(...left.map(s => {
+          const chip = document.createElement("button");
+          chip.type = "button"; chip.className = "vg-skill-suggestion";
+          chip.textContent = "+ " + s; chip.dataset.suggest = s;
+          chip.title = "Add " + s;
+          return chip;
+        }));
+        tray.hidden = !left.length;
+      };
+      onChange = () => queueMicrotask(show);
+      const ask = async () => {
+        const text = sources.map(el => el.value.trim()).filter(Boolean).join(". ");
+        if (text === last) return;
+        last = text;
+        if (text.length < 15) { suggestions = []; return show(); }
+        pending?.abort();
+        pending = new AbortController();
+        try {
+          const response = await fetch("/dashboard/skill-suggest", { method: "POST", signal: pending.signal,
+            body: new URLSearchParams({ csrf: form.elements.csrf.value, text: text.slice(0, 1200) }) });
+          if (!response.ok) return;
+          suggestions = (await response.json()).suggestions.map(s => known.get(key(s.skill)) || s.skill);
+          show();
+        } catch { /* Suggestions are optional: ignore network errors and aborted requests. */ }
+      };
+      for (const el of sources) el.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 600); });
+      listBox.addEventListener("click", event => {
+        const chip = event.target.closest("[data-suggest]");
+        if (chip) pick(chip.dataset.suggest, true);
+      });
+      ask();
+    }
     sync();
+  }
+})();
+
+// ---------- Carousel: one card at a time, with arrows, a count and dots ----------
+// The markup comes from carousel() in client-pages.js. The track scrolls sideways on its own,
+// so swiping and the keyboard work too; the buttons only scroll it.
+(() => {
+  for (const root of document.querySelectorAll("[data-carousel]")) {
+    const track = root.querySelector(".vg-carousel-track");
+    const slides = [...track.children];
+    if (slides.length < 2) continue;
+    const nav = document.createElement("div");
+    nav.className = "vg-carousel-nav";
+    nav.innerHTML = `<div class="vg-carousel-controls">
+        <button type="button" class="vg-carousel-arrow" data-step="-1" aria-label="Previous postings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div class="vg-carousel-dots">${slides.map((_, i) => `<button type="button" data-go="${i}" aria-label="Show page ${i + 1} of postings"></button>`).join("")}</div>
+        <button type="button" class="vg-carousel-arrow" data-step="1" aria-label="Next postings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <span class="vg-carousel-count" aria-live="polite"></span>`;
+    root.append(nav);
+    const dots = [...nav.querySelectorAll("[data-go]")];
+    const count = nav.querySelector(".vg-carousel-count");
+    const [prev, next] = nav.querySelectorAll("[data-step]");
+    let current = -1;
+    const show = i => {
+      if (i === current) return;
+      current = i;
+      dots.forEach((dot, n) => dot.setAttribute("aria-current", String(n === i)));
+      count.textContent = `${i + 1} of ${slides.length}`;
+      prev.disabled = i === 0;
+      next.disabled = i === slides.length - 1;
+      slides.forEach((slide, n) => slide.inert = n !== i);
+    };
+    const go = (i, smooth = true) => {
+      i = Math.max(0, Math.min(slides.length - 1, i));
+      const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      track.scrollTo({ left: slides[i].offsetLeft, behavior: smooth && !still ? "smooth" : "instant" });
+      show(i);
+    };
+    nav.addEventListener("click", event => {
+      const step = event.target.closest("[data-step]"), dot = event.target.closest("[data-go]");
+      if (step) go(current + Number(step.dataset.step));
+      if (dot) go(Number(dot.dataset.go));
+    });
+    track.addEventListener("keydown", event => {
+      if (event.target !== track) return;
+      if (event.key === "ArrowRight") { event.preventDefault(); go(current + 1); }
+      if (event.key === "ArrowLeft") { event.preventDefault(); go(current - 1); }
+    });
+    // Swiping or scrolling the track moves the dots too.
+    let timer;
+    track.addEventListener("scroll", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => show(Math.round(track.scrollLeft / track.clientWidth)), 80);
+    });
+    go(Number(root.dataset.start) || 0, false);
+  }
+})();
+
+// Escrow milestone rows on the Job Posting form (client-pages.js milestoneFields). Adds and removes
+// rows, splits the budget evenly, shows the running total and blocks submitting a total that
+// doesn't match the budget. The server checks the same rules.
+(() => {
+  for (const box of document.querySelectorAll("[data-milestones]")) {
+    const form = box.closest("form");
+    const rows = box.querySelector("[data-ms-rows]"), template = box.querySelector("[data-ms-template]");
+    const add = box.querySelector("[data-ms-add]"), split = box.querySelector("[data-ms-split]");
+    const total = box.querySelector("[data-ms-total]"), error = box.querySelector("[data-ms-error]");
+    const budgetInput = form.querySelector("input[name=budget]:not([type=hidden])");
+    const max = Number(box.dataset.max), min = Number(box.dataset.min), symbol = box.dataset.symbol;
+    if (!add) continue;
+    const money = n => symbol + n.toLocaleString();
+    const list = () => [...rows.querySelectorAll(".vg-ms-row")];
+    const budget = () => Number(budgetInput?.value) || 0;
+    // Amounts the client hasn't typed follow the budget when it changes.
+    let autoSplit = !list().some(row => row.querySelector("[name=stepBudget]").value);
+    const renumber = () => list().forEach((row, i) => {
+      row.querySelector(".vg-ms-index").textContent = "M" + (i + 1);
+      row.querySelector("[name=stepTitle]").setAttribute("aria-label", `Milestone ${i + 1} name`);
+      row.querySelector("[name=stepBudget]").setAttribute("aria-label", `Milestone ${i + 1} amount`);
+      row.querySelector("[data-ms-remove]")?.setAttribute("aria-label", `Remove milestone ${i + 1}`);
+    });
+    const spread = () => {
+      const all = list(), b = budget();
+      if (!all.length || !b) return;
+      all.forEach((row, i) => row.querySelector("[name=stepBudget]").value = Math.floor(b / all.length) + (i < b % all.length ? 1 : 0));
+    };
+    const refresh = () => {
+      const all = list();
+      add.hidden = all.length >= max;
+      split.hidden = all.length < 2;
+      error.textContent = "";
+      if (!all.length) { total.textContent = "One payment for the full budget"; total.className = "vg-ms-total"; return; }
+      const sum = all.reduce((a, row) => a + (Number(row.querySelector("[name=stepBudget]").value) || 0), 0);
+      const left = budget() - sum;
+      total.textContent = !budget() ? `Total ${money(sum)}` : left === 0 ? `✓ ${money(sum)} matches the budget`
+        : left > 0 ? `${money(sum)} of ${money(budget())} · ${money(left)} left to assign` : `${money(sum)} is ${money(-left)} over the budget`;
+      total.className = "vg-ms-total " + (budget() && left === 0 ? "ok" : budget() ? "off" : "");
+    };
+    const addRow = () => {
+      rows.append(template.content.firstElementChild.cloneNode(true));
+      renumber();
+      if (autoSplit) spread();
+    };
+    add.addEventListener("click", () => {
+      // A split needs at least two parts, so the first click adds two rows.
+      if (!list().length) addRow();
+      addRow();
+      refresh();
+      list().at(-1).querySelector("[name=stepTitle]").focus();
+    });
+    split.addEventListener("click", () => { autoSplit = true; spread(); refresh(); });
+    rows.addEventListener("click", event => {
+      if (!event.target.closest("[data-ms-remove]")) return;
+      event.target.closest(".vg-ms-row").remove();
+      renumber();
+      if (autoSplit) spread();
+      refresh();
+    });
+    rows.addEventListener("input", event => {
+      if (event.target.name === "stepBudget") autoSplit = false;
+      refresh();
+    });
+    budgetInput?.addEventListener("input", () => { if (autoSplit) spread(); refresh(); });
+    form.addEventListener("submit", event => {
+      const all = list().filter(row => row.querySelector("[name=stepTitle]").value.trim() || row.querySelector("[name=stepBudget]").value);
+      const problem = (() => {
+        if (!all.length) return "";
+        if (all.length === 1) return "Add a second milestone, or remove this one to pay in one go.";
+        if (all.some(row => !row.querySelector("[name=stepTitle]").value.trim())) return "Give every milestone a name.";
+        const amounts = all.map(row => Number(row.querySelector("[name=stepBudget]").value) || 0);
+        if (amounts.some(a => a < min)) return `Each milestone must be at least ${money(min)}.`;
+        if (amounts.reduce((a, b) => a + b, 0) !== budget()) return "Milestone amounts must add up to the budget.";
+        return "";
+      })();
+      if (!problem) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      error.textContent = problem;
+      box.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    refresh();
   }
 })();

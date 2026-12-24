@@ -259,12 +259,22 @@ app.use((req, res, next) => {
     return res.status(403).send("Invalid form. Reload and try again.");
   next();
 });
+let milestoneDefaultChecked = false;
 app.use(async (req, res, next) => {
   req.settings = await Settings.findById("dashboard").select("-changes").lean();
   // Lists saved before the five newer categories were added still hold the old default: upgrade those,
   // and leave lists an admin customised alone.
   if (req.settings?.options?.categories === "Design, Development, Writing, Marketing, Other")
     req.settings.options.categories = policy.defaults.categories;
+  // The milestone limit used to default to 1, and saving settings stored that default. A stored 1
+  // that no admin ever changed is cleared once, so the current default applies; an admin's choice stays.
+  if (!milestoneDefaultChecked && req.settings?.options?.milestones === 1) {
+    milestoneDefaultChecked = true;
+    if (!await Settings.exists({ _id: "dashboard", "changes.diff.key": "milestones" })) {
+      await Settings.updateOne({ _id: "dashboard", "options.milestones": 1 }, { $unset: { "options.milestones": 1 } });
+      delete req.settings.options.milestones;
+    }
+  }
   req.config = { ...policy.defaults, ...req.settings?.options };
   req.idleMs = req.config.idleMinutes * 60000;
   req.notify = (account, type, message) => operations.notify(req.config, account, type, message, preview ? null : transport);
@@ -1092,6 +1102,20 @@ app.post("/dashboard/staff-privacy", authenticated, async (req, res) => {
 app.post("/dashboard/jobs", authenticated, rateLimit({
   windowMs: 60000, limit: 30, keyGenerator: req => req.user.id,
 }), marketplace.submit);
+// TESTING ONLY, NOT FINAL: suggested skills from the experimental ML tagger (skill-tagger.js).
+// It only returns suggestions. The skill picker shows them, and the person chooses.
+app.post("/dashboard/skill-suggest", authenticated, rateLimit({
+  windowMs: 60000, limit: 60, keyGenerator: req => req.user.id,
+}), (req, res) => {
+  if (!["client", "freelancer"].includes(req.user.role)) return res.sendStatus(403);
+  const text = req.body.text;
+  if (typeof text !== "string" || text.length > 1200) return res.sendStatus(400);
+  const { pretty } = require("./skill-catalog");
+  const lower = value => policy.list(value || "").map(s => s.toLowerCase());
+  const suggestions = require("./skill-tagger").suggest(text,
+    { allowed: lower(req.config.skills), exclude: lower(req.body.chosen) });
+  res.json({ status: "test", suggestions: suggestions.map(s => ({ skill: pretty(s.skill), score: Math.round(s.score * 100) })) });
+});
 app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) => {
   const u = req.user;
   const requested = req.params.section || "overview";

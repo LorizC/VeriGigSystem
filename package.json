@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node server.js",
     "test": "node test.js",
-    "test:escrow": "node --test escrow-chain.test.js"
+    "test:escrow": "node --test escrow-chain.test.js",
+    "test:tagger": "node --test skill-tagger.test.js"
   },
   "dependencies": {
     "@ethereumjs/block": "^10.2.0",

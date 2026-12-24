@@ -197,7 +197,7 @@ async function run() {
     await request("/dashboard/chat/contacts", null, 403);
     await request("/dashboard/chat/thread/123", { text: "Denied" }, 403);
     assert.match(dashboard, /Client workspace/);
-    assert.match(dashboard, /id="category-postings">Hiring/);
+    assert.match(dashboard, /id="category-job-posting">Hiring/);
     for (const page of ["insights", "matches", "escrow", "credential-review"])
       await request("/dashboard/" + page, null, 403);
     await request("/dashboard/gigs", null, 403);
@@ -283,6 +283,56 @@ async function run() {
   console.log("Authentication tests passed");
 }
 run().finally(() => server.kill());
+
+// Run inside --client --messages, whose client account has room under the per-minute job action limit.
+async function testPrefund(jobs, client, freelancer, tag, as, owner) {
+  const path = "/dashboard/jobs";
+  const title = "Prefund test " + tag;
+  as(client);
+  await request(path, { action: "publish", title, skills: "CSS", budget: "6000", note: "Prefunded work", prefund: "1" }, 303);
+  const prefunded = await jobs.findOne({ title });
+  assert.ok(prefunded.prefund.state === "Held" && prefunded.prefund.amount === 6000);
+  assert.match(await request("/dashboard/job-posting"), /✓ Escrow prefunded · [^<]*6,000 held for the first milestone/);
+  // Milestone rows: amounts must add up to the budget, and blank amounts split it evenly.
+  assert.match(await request("/dashboard/job-posting"), /data-milestones data-max="5"[\s\S]*data-ms-add/);
+  const rows = { action: "publish", skills: "CSS", budget: "6000", note: "Phased", title: "Rows " + title, stepTitle: ["Design", "Build"] };
+  await request(path, { ...rows, stepBudget: ["2000", "3000"] }, 400);
+  await request(path, { ...rows, stepTitle: ["Design"], stepBudget: ["6000"], title: "Single row " + title }, 303);
+  assert.deepEqual((await jobs.findOne({ title: "Single row " + title })).milestones.map(m => [m.title, m.budget]), [["Design", 6000]]);
+  await request(path, { ...rows, stepBudget: ["2000", "4000"] }, 303);
+  assert.deepEqual((await jobs.findOne({ title: "Rows " + title })).milestones.map(m => [m.title, m.budget]), [["Design", 2000], ["Build", 4000]]);
+  await jobs.deleteMany({ title: { $in: ["Rows " + title, "Single row " + title] } });
+  const fixture = (name, extra = {}) => ({ owner: String(owner._id), title: name + " " + title, skills: "CSS", budget: 6000, brief: name,
+    state: "Open", applications: [], milestones: [], createdAt: new Date(), ...extra });
+  const held = { prefund: { amount: 6000, at: new Date(), state: "Held" } };
+  const { insertedId: closed } = await jobs.insertOne(fixture("Closed", held));
+  const { insertedId: expired } = await jobs.insertOne(fixture("Expired", { ...held, expires: new Date(Date.now() - 60000) }));
+  const { insertedId: unfunded } = await jobs.insertOne(fixture("Unfunded"));
+  const { insertedId: phased } = await jobs.insertOne(fixture("Phased", { budget: 9000,
+    milestones: [{ title: "One", budget: 4500 }, { title: "Two", budget: 4500 }] }));
+  try {
+    await request(path, { action: "close", job: String(closed) }, 303);
+    assert.equal((await jobs.findOne({ _id: closed })).prefund.state, "Refunded");
+    as(freelancer);
+    const board = await request("/dashboard/board?prefunded=1&q=" + encodeURIComponent(title));
+    assert.equal((await jobs.findOne({ _id: expired })).prefund.state, "Refunded");
+    assert.ok(board.includes(title) && !board.includes("Closed " + title) && !board.includes("Expired " + title) && !board.includes("Unfunded " + title));
+    assert.match(board, /✓ Escrow Prefunded/);
+    assert.match(board, /name="prefunded" value="1" checked/);
+    const phasedBoard = await request("/dashboard/board?milestones=1&q=" + encodeURIComponent(title));
+    assert.ok(phasedBoard.includes("Phased " + title) && !phasedBoard.includes("Unfunded " + title));
+    assert.match(phasedBoard, /Milestone Protected · 2/);
+    assert.match(await request("/dashboard/board?q=" + encodeURIComponent("Unfunded " + title)), /Escrow on hire/);
+    await request(path, { job: String(prefunded._id), action: "apply", note: "Prefund proposal" }, 303);
+    as(client);
+    await request(path, { action: "select", job: String(prefunded._id), worker: freelancer.id }, 303);
+    const hired = await jobs.findOne({ _id: prefunded._id });
+    assert.ok(hired.state === "In progress" && hired.chain.length === 1 && hired.chain[0].locked === 600000);
+    assert.ok(hired.prefund.state === "Applied" && hired.prefund.contract === String(prefunded._id));
+  } finally {
+    await jobs.deleteMany({ _id: { $in: [prefunded._id, closed, expired, unfunded, phased] } });
+  }
+}
 
 async function testMessages(email, password) {
   const mongoose = require("mongoose");
@@ -397,6 +447,9 @@ async function testMessages(email, password) {
     assert.equal((await users.findOne({ _id: owner._id })).name, "Mara Santos");
     as(freelancer);
     await request("/dashboard/profile", { form: "client", firstName: "Rico", lastName: "Reyes", username: "", contactPhone: "" }, 403);
+    // Escrow prefunding: held while the listing is open, applied to escrow on hire, refunded on close.
+    await testPrefund(db.collection("jobs"), client, freelancer, tag, as, owner);
+    as(freelancer);
     // Message buttons, and staff cannot use member messages.
     const listing = await db.collection("jobs").insertOne({ title: "Messages open " + tag, owner: client.id, state: "Open", applications: [], budget: 500 });
     assert.match(await request("/dashboard/inbox?with=" + client.id), /View profile/);
@@ -492,6 +545,11 @@ async function testSettings(email, password) {
     assert.ok(!restored.some(([name, row]) => name === "sessions" || row.resetHash));
     const ownerSession = { cookie, csrf };
     await setRole("client");
+    // TESTING ONLY, NOT FINAL: the experimental skill tagger returns suggestions and changes nothing.
+    const suggested = JSON.parse(await request("/dashboard/skill-suggest", { text: "Build a responsive WordPress website with PHP and HTML" }));
+    assert.equal(suggested.status, "test");
+    assert.ok(Array.isArray(suggested.suggestions) && suggested.suggestions.length <= 5);
+    await request("/dashboard/skill-suggest", { text: "x".repeat(1201) }, 400);
     const posting = { action: "publish", title, note: "Review this", skills: "CSS", steps: "First\nSecond", budget: 1201 };
     await request("/dashboard/jobs", { ...posting, budget: 2000 }, 400);
     await request("/dashboard/jobs", posting, 303);
@@ -576,8 +634,12 @@ async function testJobs(email, password) {
   try {
     await request("/dashboard/board", null, 403);
     const emptyPostings = await request("/dashboard/postings");
-    assert.match(emptyPostings, /id="open-publish"[^>]*>Post a Project<\/button>/);
-    assert.match(emptyPostings, /<dialog id="publish-work"[\s\S]*name="action" value="publish"[\s\S]*<\/dialog>[\s\S]*No published jobs yet/);
+    assert.match(emptyPostings, /<a class="vg-btn" href="\/dashboard\/job-posting">Post a Project<\/a>[\s\S]*No published jobs yet/);
+    assert.doesNotMatch(emptyPostings, /<dialog id="publish-work"/);
+    const postingPage = await request("/dashboard/job-posting");
+    assert.match(postingPage, /<a href="\/dashboard\/job-posting" data-section="job-posting" aria-current="page">Job Posting<\/a>/);
+    assert.doesNotMatch(postingPage, /data-section="postings"/);
+    assert.match(postingPage, /<form class="vg-card vg-form" id="job-form"[\s\S]*name="action" value="publish"[\s\S]*name="source" value="job-posting"[\s\S]*No job postings yet/);
     const handle = "vg" + randomUUID().slice(0, 8);
     const github = "https://github.com/" + handle;
     const instagram = "https://instagram.com/" + handle;
@@ -637,7 +699,16 @@ async function testJobs(email, password) {
     const draft = { action: "publish", title: "Edit me " + title, skills: "CSS", budget: "7500", note: "First draft" };
     await request(path, draft, 303);
     const editing = String((await jobs.findOne({ title: draft.title }))._id);
-    assert.match(await request("/dashboard/postings"), new RegExp('data-open="edit-' + editing + '"'));
+    assert.match(await request("/dashboard/postings"), new RegExp('href="/dashboard/job-posting\\?edit=' + editing + '#job-form"'));
+    const editPage = await request("/dashboard/job-posting?edit=" + editing);
+    assert.match(editPage, /Edit Job Posting[\s\S]*name="action" value="edit"/);
+    assert.match(editPage, new RegExp('Your Open Job Postings[\\s\\S]*Edit me ' + title));
+    // Job postings sit in a carousel, two listings per slide, starting at the listing being edited.
+    const slides = editPage.split('class="vg-carousel-slide"').slice(1);
+    assert.ok(slides.every(slide => (slide.match(/vg-listing"/g) || []).length <= 2));
+    assert.match(slides[Number(editPage.match(/data-carousel data-start="(\d+)"/)[1])], new RegExp("<h3>Edit me " + title));
+    // Forms on the Job Posting page bring the client back there.
+    assert.equal(await request(path, { ...draft, action: "edit", job: editing, note: "From page", source: "job-posting" }), "/dashboard/job-posting");
     await request(path, { ...draft, action: "edit", job: editing, note: "Second draft", budget: "8000", city: "Baguio" }, 303);
     const edited = await jobs.findOne({ title: draft.title });
     assert.ok(edited.brief === "Second draft" && edited.budget === 8000 && edited.city === "Baguio" && edited.state === "Open");

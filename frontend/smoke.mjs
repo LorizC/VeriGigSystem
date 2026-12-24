@@ -143,7 +143,8 @@ try {
   const titles = page.locator('input[name=credentialTitle]')
   for (const [index, title] of ['one.pdf', 'two.pdf', 'three.pdf'].entries()) await titles.nth(index).fill(title)
   await page.click('button[type=submit]')
-  await page.getByRole('button', {name:'Continue', exact:true}).click()
+  // Three uploads run one after another before the popup opens, and its button unlocks after 3 seconds.
+  await page.getByRole('button', {name:'Continue', exact:true}).click({timeout:20000})
   const submittedList = page.locator('section[aria-labelledby=submitted-heading] li')
   assert.equal(await submittedList.count(), 3)
   await page.reload()

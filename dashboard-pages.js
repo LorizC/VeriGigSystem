@@ -39,7 +39,7 @@ function navigation(user) {
   const bookings = ["Bookings", "clock"];
   // The client workspace ships with the freelancer workspace and shares its design.
   if (user.role === "client" && userWorkspace()) return Object.entries({
-    overview: pages.overview, postings: ["My Projects", "list"], applicants: ["Proposals", "people"], talent: ["Find Talent", "search"],
+    overview: pages.overview, "job-posting": ["Job Posting", "plus"], postings: ["My Projects", "list"], applicants: ["Proposals", "people"], talent: ["Find Talent", "search"],
     contracts: ["Escrow", "wallet"], bookings, spending: ["Spending", "Reports"],
     inbox: ["Messages", "chat"], "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
     preview: ["Public Preview", "profile"], "edit-profile": ["Edit Client Profile", "profile"],

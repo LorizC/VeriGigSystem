@@ -2,8 +2,6 @@
 (() => {
   const flash = document.getElementById("flash");
   if (flash) {
-    const count = flash.querySelector("[data-flash-count]");
-    const bar = flash.querySelector(".flash-bar i");
     const total = Number(flash.dataset.seconds) || 10;
     let left = total * 10, paused = false;
     flash.showModal();
@@ -13,8 +11,6 @@
     const timer = setInterval(() => {
       if (paused) return;
       left -= 1;
-      count.textContent = `Closes in ${Math.ceil(left / 10)}s`;
-      bar.style.width = (left / (total * 10)) * 100 + "%";
       if (left <= 0) flash.close();
     }, 100);
     flash.addEventListener("close", () => clearInterval(timer));

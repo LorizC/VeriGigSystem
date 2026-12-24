@@ -4,6 +4,7 @@
 .vg-grow p,.vg-grow small { margin:0; color:var(--muted); font-size:11.5px }
 .vg-section-head { margin:8px 0 2px }
 .vg-section-head h2 { font-size:16px; margin:0 }
+.vg-review-card { margin-top:13px }
 
 /* Talent cards */
 .vg-talent .vg-rowline { align-items:center }
@@ -104,6 +105,16 @@
 .vg-skill-note:empty { display:none }
 .vg-skill-foot { display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-top:8px }
 .vg-shell.dark .vg-skill-chip { background:#26244a; color:#c9c6ff }
+/* TESTING ONLY, NOT FINAL: suggested skills from the experimental ML tagger */
+.vg-skill-suggest { display:grid; gap:6px; font-weight:400 }
+.vg-skill-suggest[hidden] { display:none }
+.vg-skill-suggest-label { font-size:11.5px; font-weight:600; color:var(--muted) }
+.vg-skill-suggest-label small { margin-left:6px; padding:1px 7px; border-radius:20px; background:#fef3c7; color:#92400e; font-size:10.5px; font-weight:600 }
+.vg-skill-suggest-list { display:flex; flex-wrap:wrap; gap:6px }
+.vg-skill-suggestion { padding:3px 10px; border:1px dashed var(--vg); border-radius:20px; background:none; color:var(--vg); font:inherit; font-size:11.5px; font-weight:550; cursor:pointer }
+.vg-skill-suggestion:hover,.vg-skill-suggestion:focus-visible { background:#eef2ff }
+.vg-shell.dark .vg-skill-suggest-label small { background:#3b2f0b; color:#fcd34d }
+.vg-shell.dark .vg-skill-suggestion:hover,.vg-shell.dark .vg-skill-suggestion:focus-visible { background:#26244a }
 .vg-modal form>div.vg-skill-field { display:grid; grid-template-columns:minmax(0,1fr); justify-content:stretch; align-items:stretch; gap:8px; margin:0 }
 
 /* Client profile as freelancers see it */
@@ -130,3 +141,85 @@
 .vg-social-fields { border:0; padding:0; margin:6px 0 0; display:grid; gap:10px; min-width:0 }
 .vg-social-fields legend { font-size:15px; font-weight:650; padding:0; margin-bottom:4px }
 .vg-social-fields .vg-hint { margin:0 }
+
+/* Job Posting page: listing cards beside the post form */
+.vg-listing .vg-tags { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:6px }
+.vg-listing .vg-rowline:last-child { flex-wrap:wrap }
+
+/* Skill picker inside page forms (Job Posting): keep the form's label and input rules off it */
+.vg-form .vg-skill-field { gap:6px; font-size:12px }
+.vg-form .vg-skill-toggle { min-height:45px; padding:7px 13px; background:var(--bg) }
+.vg-form .vg-skill-panel { padding:8px }
+.vg-form .vg-skill-panel input.vg-skill-search { padding:9px 12px; font-size:12.5px; border-radius:10px }
+.vg-form .vg-skill-panel input.vg-skill-search:focus { outline:2px solid #a5b4fc; outline-offset:-1px }
+.vg-form label.vg-skill-option { display:flex; align-items:center; gap:10px; padding:8px 10px; font-size:12.5px; font-weight:450 }
+.vg-form label.vg-skill-option:has(input:checked) { background:#eef2ff; color:#3730a3; font-weight:550 }
+.vg-form .vg-skill-list { max-height:260px }
+.vg-form .vg-skill-foot { padding:8px 2px 0 }
+
+/* Carousel: one card at a time (carousel() in client-pages.js, public/freelancer.js) */
+.vg-carousel { display:grid; gap:10px; min-width:0 }
+.vg-carousel-track { display:grid; grid-auto-flow:column; grid-auto-columns:100%; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; border-radius:16px; position:relative }
+.vg-carousel-track::-webkit-scrollbar { display:none }
+.vg-carousel-track:focus-visible { outline:2px solid var(--vg); outline-offset:2px }
+.vg-carousel-slide { scroll-snap-align:start; min-width:0; display:grid; align-content:start; gap:12px }
+.vg-carousel-slide > .vg-card { margin:0 }
+.vg-carousel-nav { display:grid; justify-items:center; gap:6px }
+.vg-carousel-controls { display:flex; align-items:center; justify-content:center; gap:12px; max-width:100% }
+/* Reset the dashboard's global button styles (padding, gap, hover background). */
+.vg-carousel-nav button { margin:0; padding:0; gap:0; flex:none; justify-content:center; font:inherit; cursor:pointer }
+.vg-carousel-arrow { width:32px; height:32px; display:grid; place-items:center; border:1px solid var(--line); border-radius:50%; background:var(--panel); color:var(--ink) }
+.vg-carousel-arrow svg { width:16px; height:16px; display:block; stroke-width:2.2 }
+.vg-carousel-arrow:hover:not(:disabled) { background:var(--bg) }
+.vg-carousel-arrow:disabled,.vg-carousel-arrow:disabled:hover { opacity:.4; background:var(--panel); cursor:default }
+.vg-carousel-arrow:focus-visible,.vg-carousel-dots button:focus-visible { outline:2px solid var(--vg); outline-offset:2px }
+.vg-carousel-dots { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; min-width:0 }
+.vg-carousel-dots button,.vg-carousel-dots button:hover { width:8px; height:8px; border:0; border-radius:4px; background:var(--line); transition:width .2s, background .2s }
+.vg-carousel-dots button:hover:not([aria-current=true]) { background:var(--muted) }
+.vg-carousel-dots button[aria-current=true] { width:20px; background:var(--vg) }
+.vg-carousel-count { color:var(--muted); font-size:11px; line-height:1 }
+@media (prefers-reduced-motion:reduce) { .vg-carousel-track { scroll-behavior:auto } .vg-carousel-dots button { transition:none } }
+
+/* Find Talent: which open project each freelancer matches best */
+.vg-match-skills ul { margin:2px 0 0; padding-left:16px; display:grid; gap:3px; font-size:12px }
+.vg-match-for { margin:2px 0 0; font-size:11.5px; color:var(--muted) }
+.vg-match-for b { color:var(--ink); font-weight:600 }
+
+/* Escrow prefunding: posting form option and the client's own listing status */
+.vg-form fieldset.vg-prefund { margin:0; padding:12px 14px; border:1px solid var(--line); border-radius:12px; display:grid; gap:8px }
+.vg-form fieldset.vg-prefund legend { padding:0 6px; font-size:12px }
+.vg-form .vg-prefund label.vg-check { display:flex; align-items:flex-start; gap:10px; font-weight:400 }
+.vg-form .vg-prefund label.vg-check input { width:16px; height:16px; margin:2px 0 0; flex:none; accent-color:var(--accent) }
+.vg-prefund label span { display:grid; gap:3px }
+.vg-prefund label b { font-size:12.5px; font-weight:600 }
+.vg-prefund label small { font-size:11.5px; color:var(--muted); line-height:1.45 }
+.vg-prefund-line { margin:2px 0 0; font-size:11.5px; font-weight:600; color:var(--muted) }
+.vg-prefund-line.held,.vg-prefund-line.applied { color:#047857 }
+
+/* Escrow milestone rows on the Job Posting form */
+.vg-form fieldset.vg-milestones { margin:0; padding:12px 14px 14px; border:1px solid var(--line); border-radius:12px; display:grid; gap:10px; min-width:0 }
+.vg-form fieldset.vg-milestones legend { padding:0 6px; font-size:12px }
+.vg-milestones .vg-hint { margin:0 }
+.vg-ms-rows { display:grid; gap:8px }
+.vg-ms-rows:empty { display:none }
+.vg-ms-row { display:grid; grid-template-columns:auto minmax(0,1fr) minmax(110px,150px) auto; gap:8px; align-items:center }
+.vg-ms-index { min-width:30px; padding:4px 0; border-radius:8px; background:#eef2ff; color:#453ae0; font-size:11px; font-weight:700; text-align:center }
+.vg-ms-amount { display:flex; align-items:center; background:var(--bg); border:1px solid var(--line); border-radius:11px; padding-left:11px; color:var(--muted); font-size:13px }
+.vg-ms-amount i { font-style:normal }
+.vg-form .vg-ms-amount input[name=stepBudget] { border:0 !important; background:transparent !important; padding-left:6px; border-radius:0 11px 11px 0 }
+.vg-form .vg-ms-amount input[name=stepBudget]:focus { outline:0 !important }
+.vg-ms-amount:focus-within { outline:2px solid #a5b4fc; border-color:var(--accent) }
+.vg-ms-remove { width:30px; height:30px; padding:0; justify-content:center; border-radius:50%; color:var(--muted); font-size:18px; line-height:1 }
+.vg-ms-remove:hover { background:#fef2f2; color:#b91c1c }
+.vg-ms-tools { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px }
+.vg-ms-tools .vg-link { background:none; border:0; padding:0; font:inherit; font-size:12px; font-weight:600; color:var(--vg); cursor:pointer }
+.vg-ms-total { margin-left:auto; font-size:12px; font-weight:600; color:var(--muted) }
+.vg-ms-total.ok { color:#047857 }
+.vg-ms-total.off { color:#a95200 }
+.vg-ms-error { margin:0; font-size:12px; font-weight:600; color:#b91c1c }
+.vg-ms-error:empty { display:none }
+@media(max-width:560px) {
+  .vg-ms-row { grid-template-columns:auto minmax(0,1fr) auto }
+  .vg-ms-amount { grid-column:2 }
+  .vg-ms-total { margin-left:0; flex-basis:100% }
+}

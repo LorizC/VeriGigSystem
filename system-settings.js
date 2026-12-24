@@ -47,7 +47,7 @@ const tabs = {
     maxJobs: number("Open postings per client · 0 for unlimited", 0, 0, 1000),
     maxProposals: number("Proposals per job", 100, 1, 500),
     listingDays: number("New listing lifetime in days · 0 for no expiry", 0, 0, 365),
-    milestones: number("Maximum milestones per new project", 1, 1, 10),
+    milestones: number("Maximum milestones per new project", 5, 1, 10),
   }],
   escrow: ["Escrow & payments", "Local test credits only", {
     currency: choice("Budget currency for new jobs · no exchange rate conversion", ["PHP", "USD", "EUR", "GBP"]),

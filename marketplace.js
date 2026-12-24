@@ -11,6 +11,10 @@ const schema = new mongoose.Schema({
   currency: String, category: String, fee: Number, expires: Date, rating: Number, parent: String,
   offering: String, review: String,
   milestones: [{ title: String, budget: Number }], materialized: Boolean,
+  // Escrow prefunding: the first milestone's deposit, committed when the listing is posted.
+  // Held while open, Applied when hiring funds the first milestone, Refunded if it ends unfilled.
+  prefund: { _id: false, amount: Number, at: Date, state: { type: String, enum: ["Held", "Applied", "Refunded"] },
+    settledAt: Date, contract: String },
   reviewDue: Date, disputeDue: Date, resolutionDue: Date, reminded: Boolean, claimedBy: String,
   state: { type: String, default: "Open" },
   applications: [{ _id: false, applicant: String, pitch: String }],
@@ -33,6 +37,7 @@ const validId = id => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
 const reviewOptions = ["Dismissed", "Needs investigation"];
 const skillsOf = text => list(text.toLowerCase());
 const { skillMatcher, version } = require("./skill-match");
+const { execute } = require("./escrow-chain");
 
 // A selected multi-milestone posting remains the application record. Each milestone
 // gets its own independently funded contract. Stable IDs allow a retry after interruption.
@@ -45,6 +50,31 @@ async function createMilestones(job) {
   }
   await Job.updateOne({ _id: job._id }, { $set: { materialized: true } });
 }
+
+// Hiring moves a held prefund into the first milestone's escrow with the same test transaction
+// a manual deposit records. If that can't happen, the prefund is refunded and the client funds it.
+async function applyPrefund(posting, config) {
+  const target = posting.milestones?.length
+    ? await Job.findOne({ parent: String(posting._id) }).sort({ _id: 1 }).lean()
+    : await Job.findById(posting._id).lean();
+  const settle = (state, contract) => Job.updateOne({ _id: posting._id, "prefund.state": "Held" },
+    { $set: { "prefund.state": state, "prefund.settledAt": new Date(), ...(contract && { "prefund.contract": contract }) } });
+  if (!target || config.pauseEscrow || target.state !== "Awaiting deposit" || target.chain?.length ||
+      target.budget !== posting.prefund.amount) return settle("Refunded"), false;
+  try {
+    const block = await execute(target, "fund", "client");
+    const funded = await Job.updateOne({ _id: target._id, state: "Awaiting deposit", "chain.0": { $exists: false } },
+      { $set: { state: "In progress" }, $push: { chain: block } });
+    if (!funded.modifiedCount) return settle("Refunded"), false;
+  } catch {
+    return settle("Refunded"), false;
+  }
+  await settle("Applied", String(target._id));
+  return true;
+}
+// Listings that close or expire unfilled release their prefund.
+const releasePrefunds = filter => Job.updateMany({ ...filter, "prefund.state": "Held" },
+  { $set: { "prefund.state": "Refunded", "prefund.settledAt": new Date() } });
 
 // Every open job that clears the minimum score, best first. Cached per skill set and settings.
 async function scoreList(user, config) {
@@ -60,7 +90,8 @@ async function scoreList(user, config) {
     const jobs = await Job.find({ state: "Open", owner: { $ne: user.id } }).sort({ createdAt: -1 }).limit(500).select("skills city").lean();
     const total = config.skillWeight + config.experienceWeight + config.ratingWeight;
     const listings = jobs.map(job => skillsOf(job.skills || ""));
-    const similarity = skillMatcher(skills, listings);
+    // TESTING ONLY, NOT FINAL: related skills earn partial credit (see skill-match.js).
+    const similarity = skillMatcher(skills, listings, { related: true });
     scores = jobs.map((job, index) => {
       const match = similarity(listings[index]);
       const score = Math.round(100 * (match * config.skillWeight +
@@ -91,7 +122,10 @@ async function submit(req, res) {
   const client = role === "client";
   const freelancer = role === "freelancer";
   const config = req.config;
+  // Listing forms on the Job Posting page return there instead of My Projects.
+  const listingPage = req.body.source === "job-posting" ? "job-posting" : "postings";
   function done(page, message) {
+    if (page === "postings") page = listingPage;
     req.session.notice = message;
     return res.redirect(303, "/dashboard/" + page);
   }
@@ -113,13 +147,36 @@ async function submit(req, res) {
     const allowed = skillsOf(config.skills);
     if (!categories.includes(category) || !skillsOf(skills).length ||
         (allowed.length && skillsOf(skills).some(skill => !allowed.includes(skill)))) return null;
-    const steps = typeof req.body.steps === "string" ? req.body.steps.split(/\r?\n/).map(v => v.trim()).filter(Boolean) : [];
-    const limits = !(steps.length > config.milestones || steps.some(v => v.length > 90) ||
-        +budget < config.minBudget || +budget > config.maxBudget || +budget < config.minimumDeposit * Math.max(1, steps.length));
-    const milestones = steps.map((label, i) => ({ title: label,
-      budget: Math.floor(+budget / steps.length) + (i < +budget % steps.length ? 1 : 0) }));
-    return { limits, fields: { title, skills, category, city: clean(req.body.city, 80), brief: note }, budget: +budget, milestones };
+    const fields = { title, skills, category, city: clean(req.body.city, 80), brief: note };
+    const { milestones, error } = milestonePlan(+budget);
+    const range = +budget < config.minBudget || +budget > config.maxBudget;
+    return { limits: !error && !range, error: error || (range ? "Check the budget limits." : ""), fields, budget: +budget, milestones };
   }
+  // Milestones come as rows (stepTitle[] with stepBudget[]) from the Job Posting form, or one per
+  // line in steps. Rows without amounts split the budget evenly; amounts given must add up to it.
+  function milestonePlan(budget) {
+    const many = value => [value].flat().filter(v => typeof v === "string");
+    let rows;
+    if (req.body.stepTitle !== undefined) {
+      const titles = many(req.body.stepTitle), amounts = many(req.body.stepBudget);
+      rows = titles.map((title, i) => ({ title: title.trim(), amount: (amounts[i] || "").trim() })).filter(row => row.title || row.amount);
+    } else rows = (typeof req.body.steps === "string" ? req.body.steps.split(/\r?\n/) : []).map(v => ({ title: v.trim(), amount: "" })).filter(row => row.title);
+    if (!rows.length) return budget < config.minimumDeposit ? { error: `The budget must be at least ${config.minimumDeposit} credits.` } : { milestones: [] };
+    if (rows.length > config.milestones) return { error: `Use at most ${config.milestones} milestones.` };
+    if (rows.some(row => !row.title || row.title.length > 90)) return { error: "Give every milestone a name of up to 90 characters." };
+    const given = rows.filter(row => row.amount);
+    if (given.length && given.length < rows.length) return { error: "Set an amount for every milestone, or leave them all blank to split the budget evenly." };
+    if (given.some(row => !/^[1-9]\d{0,7}$/.test(row.amount))) return { error: "Milestone amounts must be whole numbers." };
+    const amounts = given.length ? rows.map(row => +row.amount)
+      : rows.map((_, i) => Math.floor(budget / rows.length) + (i < budget % rows.length ? 1 : 0));
+    if (amounts.reduce((a, b) => a + b, 0) !== budget) return { error: "Milestone amounts must add up to the budget." };
+    if (amounts.some(amount => amount < config.minimumDeposit)) return { error: `Each milestone must be at least ${config.minimumDeposit} credits.` };
+    return { milestones: rows.map((row, i) => ({ title: row.title, budget: amounts[i] })) };
+  }
+  const wantsPrefund = req.body.prefund === "1";
+  const firstDeposit = input => input.milestones.length ? input.milestones[0].budget : input.budget;
+  if (wantsPrefund && config.pauseEscrow && action === "publish")
+    return res.status(409).send("Escrow is temporarily paused, so listings can't be prefunded right now. Post it without prefunding.");
   // Owners edit or delete a listing nobody has been hired for. Once freelancers have sent
   // proposals, the budget and milestones they quoted against stay fixed.
   if ((action === "edit" || action === "delete") && client) {
@@ -135,12 +192,19 @@ async function submit(req, res) {
     }
     const input = listing();
     if (!input) return res.sendStatus(400);
-    const current = await Job.findOne({ ...own, state: "Open" }).select("applications budget milestones").lean();
+    const current = await Job.findOne({ ...own, state: "Open" }).select("applications budget milestones prefund").lean();
     if (!current) return res.status(409).send("Only open listings without a hired freelancer can be edited. Refresh the page to check the current status.");
     const quoted = current.applications.length > 0;
-    if (!quoted && !input.limits) return res.status(400).send("Check budget and milestone limits.");
+    if (!quoted && !input.limits) return res.status(400).send(input.error || "Check budget and milestone limits.");
     const set = { ...input.fields };
     if (!quoted) Object.assign(set, { budget: input.budget, milestones: input.milestones });
+    if (!quoted) {
+      const held = current.prefund?.state === "Held";
+      if (wantsPrefund && !held && config.pauseEscrow)
+        return res.status(409).send("Escrow is temporarily paused, so listings can't be prefunded right now. Save it without prefunding.");
+      if (wantsPrefund) set.prefund = { amount: firstDeposit(input), at: held ? current.prefund.at : new Date(), state: "Held" };
+      else if (held) Object.assign(set, { "prefund.state": "Refunded", "prefund.settledAt": new Date() });
+    }
     const changed = await Job.findOneAndUpdate({ ...own, state: "Open", "applications.0": quoted ? { $exists: true } : { $exists: false } },
       { $set: set }, { returnDocument: "after" }).lean();
     if (!changed) return res.status(409).send("This listing changed while you were editing. Refresh the page and try again.");
@@ -150,18 +214,19 @@ async function submit(req, res) {
   if (action === "publish" && client) {
     const input = listing();
     if (!input) return res.sendStatus(400);
-    if (!input.limits) return res.status(400).send("Check budget and milestone limits.");
+    if (!input.limits) return res.status(400).send(input.error || "Check budget and milestone limits.");
     if (config.maxJobs && await Job.countDocuments({ owner: id, state: "Open" }) >= config.maxJobs)
       return res.status(409).send("Close an existing posting before publishing another.");
     const { title, skills } = input.fields;
     await Job.create({ owner: id, ...input.fields, budget: input.budget, currency: config.currency,
-      fee: config.fee, milestones: input.milestones, expires: config.listingDays ? new Date(Date.now() + config.listingDays * day) : null });
+      fee: config.fee, milestones: input.milestones, expires: config.listingDays ? new Date(Date.now() + config.listingDays * day) : null,
+      ...(wantsPrefund && { prefund: { amount: firstDeposit(input), at: new Date(), state: "Held" } }) });
     if (config.jobAlerts && config.recommendations) {
       const candidates = await mongoose.model("User").find({ role: "freelancer", suspended: { $ne: true }, jobSkills: { $exists: true } }).select("jobSkills").lean();
       for (const person of candidates) if (skillsOf(skills).some(skill => skillsOf(person.jobSkills).includes(skill)))
         req.notify(String(person._id), "jobAlerts", "A new posting matches your skills. Check the job board.");
     }
-    return done("postings", "Published on the freelancer job board.");
+    return done("postings", wantsPrefund ? "Published and prefunded. Freelancers see it as Escrow Prefunded." : "Published on the freelancer job board.");
   }
   if (!validId(job)) return res.sendStatus(400);
   if (escrow.actions.includes(action)) return escrow.transition(Job, req, res, note, done);
@@ -189,7 +254,7 @@ async function submit(req, res) {
     Object.assign(filter, { owner: id, state: "Open" });
     update = { $set: { state: "Closed" } };
     page = "postings";
-    message = "Listing closed.";
+    message = "Listing closed. Any prefunded deposit is refunded.";
   } else if (client && action === "select") {
     const worker = req.body.worker;
     if (!validId(worker) || worker === id) return res.sendStatus(400);
@@ -222,6 +287,10 @@ async function submit(req, res) {
   const result = await Job.findOneAndUpdate(filter, update, { returnDocument: "after" }).lean();
   if (!result) return res.status(409).send("This action is unavailable. Refresh the page to check the current status.");
   if (action === "select" && result.state === "Assigned") await createMilestones(result);
+  if (action === "close") await releasePrefunds({ _id: result._id });
+  if (action === "select" && result.prefund?.state === "Held")
+    message = await applyPrefund(result, config) ? "Freelancer selected. Your prefunded deposit now funds the first milestone in escrow."
+      : "Freelancer selected. The prefunded deposit couldn't be applied and was refunded. Fund the first milestone with test credits to begin.";
   if (action === "select") await req.notify(result.worker, "jobAlerts", "You were selected for " + result.title);
   if (action === "apply") await req.notify(result.owner, "jobAlerts", "New proposal for " + result.title);
   return done(page, message);
@@ -249,6 +318,7 @@ async function load(user, section, query, config, session) {
   const client = user.role === "client";
   if (["postings", "board", "applications", "applicants"].includes(section) || client && section === "overview")
     await Job.updateMany({ state: "Open", expires: { $lte: new Date() } }, { $set: { state: "Expired" } });
+    await releasePrefunds({ state: "Expired" });
   if (section === "contracts") {
     const unfinished = await Job.find({ [client ? "owner" : "worker"]: id, state: "Assigned", materialized: { $ne: true } }).lean();
     for (const job of unfinished) await createMilestones(job);
@@ -306,6 +376,10 @@ async function boardFilters(filter, user, query, config) {
   const match = pick(query.match, ["90", "80"]);
   const ranges = [query.budget].flat().filter(key => typeof key === "string" && Object.hasOwn(budgets, key));
   const saved = query.saved === "1";
+  const prefunded = query.prefunded === "1";
+  const milestoned = query.milestones === "1";
+  if (prefunded) filter["prefund.state"] = "Held";
+  if (milestoned) filter["milestones.1"] = { $exists: true };
   const scores = await scoreList(user, config);
   const scoreMap = new Map(scores.map(s => [s.id, s.score]));
   if (category) filter.category = category;
@@ -317,7 +391,7 @@ async function boardFilters(filter, user, query, config) {
   if (match) ids.push(scores.filter(s => s.score >= +match).map(s => s.id));
   if (saved) ids.push((user.savedGigs || []).filter(validId));
   if (ids.length) filter._id = { $in: ids.reduce((a, b) => a.filter(id => b.includes(id))) };
-  return { category, match, ranges, saved, scores: scoreMap, local: new Set(scores.filter(s => s.local).map(s => s.id)), matched: scores.length };
+  return { category, match, ranges, saved, prefunded, milestoned, scores: scoreMap, local: new Set(scores.filter(s => s.local).map(s => s.id)), matched: scores.length };
 }
 
 const { greetingName } = require("./dashboard-pages");

@@ -33,7 +33,11 @@ form { margin-top: auto; padding-top: 16px; border-top: 1px solid #304065 }
 header {
   display: flex; align-items: center; gap: 6px; padding: 0 3vw; height: 76px;
   background: var(--panel); border-bottom: 1px solid var(--line);
+  /* The top bar stays in view while the page scrolls. */
+  position: sticky; top: 0; z-index: 30;
 }
+/* Jumps to #sections stop below the sticky top bar. */
+html { scroll-padding-top: 90px }
 h1 { font-size: 20px; margin-right: auto }
 .avatar { display: grid; place-items: center; flex: none; border-radius: 50%; background: #e2e7ff; color: #394aba; width: 40px; height: 40px }
 header a:has(.avatar) { text-decoration: none; border-radius: 50% }
@@ -74,8 +78,8 @@ p { margin: 4px 0 0; color: var(--muted) }
 
 
 @media(max-width:760px) {
-  aside { position: fixed; width: min(260px,80vw); z-index: 3 }
-  .drawer #shade { display: block; position: fixed; inset: 0; background: #0c163e80; z-index: 2; border-radius: 0 }
+  aside { position: fixed; width: min(260px,80vw); z-index: 40 }
+  .drawer #shade { display: block; position: fixed; inset: 0; background: #0c163e80; z-index: 35; border-radius: 0 }
   header { gap: 0; height: 66px }
   header button { padding: 10px }
   h1 { font-size: 17px }
@@ -683,18 +687,14 @@ main input:user-invalid { outline:2px solid #c93b53 }
 .flash.error .flash-label { background:#fffbeb; color:#a95200 }
 .flash h2 { margin:10px 0 6px; font-size:19px; font-weight:750; letter-spacing:-.3px }
 .flash p { margin:0; color:#555566; font-size:14px; line-height:1.5; overflow-wrap:anywhere }
-.flash-bar { height:4px; margin:20px 0 14px; border-radius:4px; background:#f1f0ec; overflow:hidden }
-.flash-bar i { display:block; width:100%; height:100%; background:#4f46e5; transition:width .1s linear }
-.flash.error .flash-bar i { background:#b91c1c }
-.flash-actions { display:flex; align-items:center; justify-content:space-between; gap:12px }
-.flash-actions small { color:#666679; font-size:12px; font-weight:500; text-transform:none; letter-spacing:0 }
+.flash .flash-actions { margin-top:22px }
+.flash-actions { display:flex; align-items:center; justify-content:center; gap:12px }
 .flash-actions button { margin:0; padding:10px 22px; border:0; border-radius:11px; background:#4f46e5; color:white; font:inherit; font-size:14px; font-weight:650; cursor:pointer }
 .flash-actions button:hover { background:#4338ca }
 .flash-actions button:focus-visible { outline:2px solid #a5b4fc; outline-offset:2px }
 .dark .flash { background:#1b1b24; color:#f4f4f7; border-color:#2c2c38 }
-.dark .flash p, .dark .flash-actions small { color:#b6b5c9 }
-.dark .flash-bar { background:#2c2c38 }
-@media (prefers-reduced-motion:reduce) { .flash[open] { animation:none } .flash-bar i { transition:none } }
+.dark .flash p { color:#b6b5c9 }
+@media (prefers-reduced-motion:reduce) { .flash[open] { animation:none } }
 
 /* System logs */
 .log-badge { display:inline-block; padding:3px 9px; border-radius:20px; font-size:12px; font-weight:650; background:#eef2ff; color:#3730a3; white-space:nowrap }

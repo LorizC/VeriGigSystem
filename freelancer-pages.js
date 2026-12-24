@@ -568,6 +568,8 @@ function board(ctx, icon) {
   if (b.match) query.set("match", b.match);
   for (const range of b.ranges) query.append("budget", range);
   if (b.saved) query.set("saved", "1");
+  if (b.prefunded) query.set("prefunded", "1");
+  if (b.milestoned) query.set("milestones", "1");
   const back = query.size ? "?" + query : "";
   const link = (page, label) => { const q = new URLSearchParams(query); q.set("page", page); return `<a class="vg-btn light small" href="/dashboard/board?${esc(q.toString())}">${label}</a>`; };
   const symbol = money(0, currency).replace(/[\d.,\s]/g, "") || currency + " ";
@@ -583,7 +585,7 @@ function board(ctx, icon) {
     return `<article class="vg-card vg-project">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
-        ${score ? pill(score + "% AI Match", "violet") : ""}${b.local.has(id) ? pill("In your city", "blue") : ""}${pill(steps > 1 ? "Milestone Escrow" : "Escrow Protected", "mint")}</div>
+        ${score ? pill(score + "% AI Match", "violet") : ""}${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div>
       <p class="vg-brief">${esc(job.brief || "")}</p>
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}
         <small>· ${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
@@ -601,7 +603,7 @@ function board(ctx, icon) {
   const radio = (name, val, label, current) => `<label class="vg-check"><input type="radio" form="board-filters" name="${name}" value="${val}" ${current === val ? "checked" : ""}>${label}</label>`;
   return `<section class="vg-home vg-page">
     ${intro("Find Client Projects", "Projects posted by clients, ranked by AI to match your verified skills &amp; credentials.", "",
-      b.matched ? pill(`Showing ${b.matched} AI-matched ${b.matched === 1 ? "project" : "projects"}`, "violet") : pill("Add skill tags to get AI matches", "gold"))}
+      b.matched ? "" : pill("Add skill tags to get AI matches", "gold"))}
     <form class="vg-card vg-search" id="board-filters" action="/dashboard/board" role="search">
       <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search projects by skill, keyword, or title (e.g. website, React, Figma)…" value="${esc(market.search)}">
       <button class="vg-btn">Search with AI</button>
@@ -614,9 +616,13 @@ function board(ctx, icon) {
         <fieldset><legend>AI Match Score</legend>${radio("match", "90", "90%+ Best Fit", b.match)}${radio("match", "80", "80%+ Good Fit", b.match)}${radio("match", "", "All Client Posts", b.match)}</fieldset>
         <fieldset><legend>Budget Range</legend>${[["low", `Under ${symbol}10,000`], ["mid", `${symbol}10,000 – ${symbol}30,000`], ["high", `${symbol}30,000+`]].map(([key, label]) =>
           `<label class="vg-check"><input type="checkbox" form="board-filters" name="budget" value="${key}" ${b.ranges.includes(key) ? "checked" : ""}>${label}</label>`).join("")}</fieldset>
+        <fieldset><legend>Payment Protection</legend>
+          <label class="vg-check" title="The client has already deposited the first milestone into escrow."><input type="checkbox" form="board-filters" name="prefunded" value="1" ${b.prefunded ? "checked" : ""}>Escrow prefunded</label>
+          <label class="vg-check" title="The budget is split into milestones, each funded and released on its own."><input type="checkbox" form="board-filters" name="milestones" value="1" ${b.milestoned ? "checked" : ""}>Milestone protected</label></fieldset>
         <fieldset><legend>Shortlist</legend><label class="vg-check"><input type="checkbox" form="board-filters" name="saved" value="1" ${b.saved ? "checked" : ""}>Saved projects only</label></fieldset>
         <div class="vg-match-skills"><small>Matching on</small><p>${user.jobSkills ? esc(user.jobSkills) : "No skill tags yet."}</p>
-          <a class="vg-link" href="/dashboard/edit-profile#skills">Edit skill tags →</a></div>
+          <a class="vg-link" href="/dashboard/edit-profile#skills">Edit skill tags →</a>
+          <p class="vg-related-note">Related skills count partly toward your AI Match, so React helps on a JavaScript project. <span title="Experimental test model. Scores may be off.">Test · not final</span></p></div>
         ${config.requireCredential ? '<p class="vg-hint">A verified credential is required to apply.</p>' : ""}
         <button class="vg-btn light wide" form="board-filters" data-filter-submit>Apply filters</button>
       </div>

@@ -290,6 +290,10 @@ a.vg-pill:hover,.vg-home button[data-open=edit-skills]:not(.black):hover { text-
 .vg-match-skills { padding:12px; border-radius:12px; background:var(--bg); display:grid; gap:4px }
 .vg-match-skills small { color:var(--muted); font-size:10.5px; text-transform:uppercase; letter-spacing:.05em }
 .vg-match-skills p { font-size:12px }
+/* TESTING ONLY, NOT FINAL: note about related-skill matching on Find Projects */
+.vg-match-skills .vg-related-note { margin:4px 0 0; color:var(--muted); font-size:11.5px; line-height:1.45 }
+.vg-related-note span { display:inline-block; margin-left:2px; padding:0 7px; border-radius:20px; background:#fef3c7; color:#92400e; font-size:10.5px; font-weight:600 }
+.vg-shell.dark .vg-related-note span { background:#3b2f0b; color:#fcd34d }
 .vg-page .vg-project { gap:0 }
 .vg-project form { margin:0; padding:0; border:0 }
 .vg-project .vg-tags small { color:var(--muted); font-size:11px }
@@ -348,7 +352,10 @@ a.vg-pill:hover,.vg-home button[data-open=edit-skills]:not(.black):hover { text-
 
 @media(max-width:1050px) {
   .vg-board { grid-template-columns:minmax(0,1fr) }
-  .vg-filters { grid-template-columns:repeat(auto-fit,minmax(180px,1fr)) !important }
+  /* Above the list: filter groups sit side by side; heading, notes and the button take full rows. */
+  .vg-filters { grid-template-columns:repeat(auto-fill,minmax(170px,1fr)) !important; align-items:start; gap:16px 22px !important }
+  .vg-filters>:not(fieldset) { grid-column:1 / -1 }
+  .vg-filters>.vg-btn { justify-self:start; width:auto; padding-inline:28px }
 }
 @media(max-width:890px) {
   .vg-hero { grid-template-columns:auto minmax(0,1fr) !important }

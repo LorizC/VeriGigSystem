@@ -1,3 +1,4 @@
+//test/sample ai ml
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { skillMatcher } = require("./skill-match");
@@ -31,4 +32,33 @@ test("board ranks open listings and excludes zero scores", async t => {
       experienceWeight: 20, minScore: 0, matchCount: 5 });
   assert.deepEqual(result.suggestions.map(s => s.title), ["Python", "Python, SQL"]);
   assert.equal(result.suggestions[0].score, 70);
+});
+
+// TESTING ONLY, NOT FINAL: related-skill matching (skill-related.json, train_related_skills.py).
+test("related skills earn partial credit only when turned on", () => {
+  const exact = skillMatcher(["react"], []), related = skillMatcher(["react"], [], { related: true });
+  assert.equal(exact(["javascript"]), 0);
+  assert.ok(related(["javascript"]) > 0 && related(["javascript"]) <= 0.5);
+});
+
+test("an exact skill always beats a related one, and unrelated skills score 0", () => {
+  const match = skillMatcher(["javascript"], [], { related: true });
+  assert.equal(match(["javascript"]), 1);
+  assert.ok(match(["react"]) < match(["javascript"]));
+  assert.equal(skillMatcher(["graphic design"], [], { related: true })(["python"]), 0);
+});
+
+test("related credit is capped and the exact snapshot is unchanged", () => {
+  const data = require("./skill-related.json");
+  assert.match(data.status, /TESTING ONLY/);
+  for (const neighbours of Object.values(data.related))
+    for (const value of Object.values(neighbours)) assert.ok(value > 0 && value <= data.maxCredit);
+  const match = skillMatcher(["python", "machine learning", "sql"], [], { related: true });
+  assert.ok(Math.abs(match(["machine learning", "python"]) - 0.79964273) < 1e-7);
+});
+
+test("relatedTo explains which of the freelancer's skills covers a missing one", () => {
+  const { relatedTo } = require("./skill-match");
+  assert.deepEqual(relatedTo(["react"], ["react", "javascript"]).map(r => r.skill), ["javascript"]);
+  assert.equal(relatedTo(["react"], ["javascript"])[0].via, "react");
 });
