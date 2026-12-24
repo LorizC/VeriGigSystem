@@ -7,18 +7,19 @@ const labels = { freelancer: "Freelancer", client: "Client" };
 const other = role => role === "client" ? "freelancer" : "client";
 const fields = {
   name: "Full name", username: "Username", photo: "Profile photo", city: "City or municipality",
-  rating: "Reputation and ratings", skills: "Freelance skills",
+  rating: "Reputation and ratings", skills: "Freelance skills", credentials: "Verified credential titles",
   history: "Completed work history (titles, types and dates)",
 };
 const contact = { phone: "Contact number", shareSignInEmail: "Verified sign-in email" };
 const visibility = { hidden: "Only me", profile: "Anyone who can view my profile", funded: "Active funded partners only" };
+const freelancerOnly = ["skills", "credentials"];
 const links = Object.fromEntries(Object.entries(networks).map(([key, network]) => [key, network.label]));
 
 function preferences(user, role) {
   // Existing booking listings already share a freelancer's skills and city.
   const listed = role === "freelancer" && !!user.bookable;
   return { audience: "market", name: true, username: false, photo: false, city: listed,
-    rating: true, skills: listed, history: true, phone: false, ...user.privacy?.[role] };
+    rating: true, skills: listed, history: true, phone: false, credentials: role === "freelancer", ...user.privacy?.[role] };
 }
 
 async function save(req, res) {
@@ -35,7 +36,7 @@ async function save(req, res) {
   }
   for (const field of Object.keys({ ...fields, ...links })) {
     if (req.body[field] !== undefined && req.body[field] !== "on") return res.sendStatus(400);
-    settings[field] = req.body[field] === "on" && (side === "freelancer" || field !== "skills");
+    settings[field] = req.body[field] === "on" && (side === "freelancer" || !freelancerOnly.includes(field));
   }
   const result = await mongoose.model("User").updateOne({
     _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole, suspended: { $ne: true },
@@ -57,7 +58,7 @@ function settings(user, csrf) {
       const fundedOnly = prefs.profileLinks === false && Object.keys(links).some(key => prefs[key]);
       const audience = other(side) + "s";
       const choices = { market: "All " + audience + " on VeriGig", partners: "Current and past project partners", private: "Only me" };
-      const checks = options => Object.entries(options).filter(([key]) => key !== "skills" || side === "freelancer")
+      const checks = options => Object.entries(options).filter(([key]) => !freelancerOnly.includes(key) || side === "freelancer")
         .map(([key, text]) => `<label><input type="checkbox" name="${key}" ${prefs[key] ? "checked" : ""}>${text}</label>`).join("");
       return `<article class="panel" id="privacy-${side}">
         <h3>My ${side} profile</h3>
@@ -115,7 +116,7 @@ async function profiles(Job, viewer, ids, { directory = false, detail = false } 
   if (directory && client) scope.push({ bookable: true });
   const people = await mongoose.model("User").find({
     $or: scope, _id: { $ne: viewer.id }, role: { $in: roles }, suspended: { $ne: true },
-  }).select("name username bookable city jobSkills privacy" + (detail ? " contactPhone email emailVerified +socialLinks +profilePhoto" : "")).lean();
+  }).select("name username bookable city jobSkills privacy headline bio availability rate" + (detail ? " contactPhone email emailVerified +socialLinks +profilePhoto" : "")).lean();
   const partners = people.filter(person => preferences(person, side).audience === "partners").map(p => String(p._id));
   const counterpart = client ? "worker" : "owner";
   const assignment = { [client ? "owner" : "worker"]: viewer.id };
@@ -139,6 +140,8 @@ async function profiles(Job, viewer, ids, { directory = false, detail = false } 
       jobSkills: side === "freelancer" && prefs.skills ? person.jobSkills : "",
       showRating: !!prefs.rating,
       showHistory: detail && prefs.history === true,
+      ...(side === "freelancer" && { headline: person.headline || "", bio: person.bio || "", availability: person.availability || "",
+        rate: person.rate || 0, showCredentials: prefs.credentials !== false }),
     };
     if (detail && prefs.photo) view.photo = person.profilePhoto;
     if (detail) {

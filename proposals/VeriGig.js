@@ -1,7 +1,10 @@
 const pages = {
   gigs: ["Find gigs", "search"], projects: ["My projects", "Projects"],
   earnings: ["Earnings", "wallet"], credentials: ["Credentials", "shield"],
+  skills: ["My Skills", "list"], "edit-profile": ["Edit Freelancer Profile", "profile"], preview: ["Public Preview", "profile"],
 };
+// Pages drawn by freelancer-pages.js from its own data.
+const custom = ["skills", "edit-profile", "preview"];
 
 const open = id => ({ owner: { $ne: id }, state: "Open",
   $or: [{ expires: null }, { expires: { $gt: new Date() } }] });
@@ -10,8 +13,9 @@ async function load(Job, user, section, query, config) {
   const page = /^[1-9]\d{0,4}$/.test(String(query.page)) ? Number(query.page) : 1;
   const saved = (user.savedGigs || []).filter(id => /^[a-f0-9]{24}$/.test(id));
   const scope = { worker: user.id, state: { $ne: "Assigned" } };
-  if (section === "credentials") return {};
+  if (section === "credentials" || custom.includes(section)) return {};
   if (section === "overview") return require("../freelancer-home").load(Job, user, config, open(user.id));
+  if (section === "projects") return projects(Job, user, query, page);
   const filter = section === "gigs" ? open(user.id) : scope;
   if (section === "gigs" && query.saved === "1") filter._id = { $in: saved };
   if (section === "earnings") filter["chain.0"] = { $exists: true };
@@ -21,11 +25,44 @@ async function load(Job, user, section, query, config) {
   return { stats, page, rows: rows.slice(0,10), more: rows.length > 10 };
 }
 
-function render(context) {
+const projectGroups = {
+  progress: ["Awaiting deposit", "In progress", "Revision requested", "Submitted", "Disputed"],
+  completed: ["Completed", "Resolved"],
+  cancelled: ["Withdrawn", "Declined", "Expired", "Closed"],
+};
+
+async function projects(Job, user, query, page) {
+  const status = Object.hasOwn(projectGroups, query.status) ? query.status : "";
+  const scope = { worker: user.id, state: { $nin: ["Assigned", "Requested"] } };
+  const filter = { ...scope };
+  if (status) filter.state = { $in: projectGroups[status] };
+  const search = require("../work-ui").searchFilter(filter, query.q, ["title", "skills"]);
+  const [rows, states] = await Promise.all([
+    Job.find(filter).select("title state skills currency budget category city owner brief milestones bookingType parent clientRating chain createdAt updatedAt")
+      .sort({ updatedAt: -1, _id: -1 }).skip((page - 1) * 10).limit(11).lean(),
+    Job.aggregate([{ $match: scope }, { $group: { _id: "$state", n: { $sum: 1 } } }]),
+  ]);
+  const counts = { all: 0 };
+  for (const { _id, n } of states) {
+    counts.all += n;
+    const group = Object.keys(projectGroups).find(key => projectGroups[key].includes(_id));
+    if (group) counts[group] = (counts[group] || 0) + n;
+  }
+  const profiles = await require("../market-privacy").profiles(Job, user, rows.map(r => r.owner).filter(Boolean));
+  return { page, rows: rows.slice(0, 10), more: rows.length > 10, status, search, counts, profiles };
+}
+
+function render(context, tools = {}) {
   const { user, section, esc, csrf, savedOnly, work } = context;
   if (section === "credentials") return `<article class="panel"><h2>Skills and credentials</h2>
     <p>${esc(user.jobSkills || "No skills added yet.")}</p><a href="/dashboard/board">Manage skills on the job board</a></article>`;
   if (section === "overview") return require("../freelancer-home").render(context);
+  const fp = require("../freelancer-pages");
+  if (section === "skills") return fp.skills(context);
+  if (section === "edit-profile") return fp.editProfile(context);
+  if (section === "preview") return fp.preview(context, tools.icon);
+  if (section === "earnings") return fp.analytics(context);
+  if (section === "projects") return fp.projects(context, projectGroups);
   const gigs = section === "gigs", earnings = section === "earnings";
   const { page, rows, more } = work;
   const link = (n, label) => `<a href="/dashboard/${section}?page=${n}${savedOnly ? "&amp;saved=1" : ""}">${label}</a>`;

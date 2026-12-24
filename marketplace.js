@@ -9,6 +9,7 @@ const schema = new mongoose.Schema({
   owner: String, title: String, brief: String, skills: String, budget: Number,
   city: String, invited: String, starts: Date, bookingType: String, clientRating: Number,
   currency: String, category: String, fee: Number, expires: Date, rating: Number, parent: String,
+  offering: String, review: String,
   milestones: [{ title: String, budget: Number }], materialized: Boolean,
   reviewDue: Date, disputeDue: Date, resolutionDue: Date, reminded: Boolean, claimedBy: String,
   state: { type: String, default: "Open" },
@@ -45,7 +46,8 @@ async function createMilestones(job) {
   await Job.updateOne({ _id: job._id }, { $set: { materialized: true } });
 }
 
-async function matches(user, config) {
+// Every open job that clears the minimum score, best first. Cached per skill set and settings.
+async function scoreList(user, config) {
   const skills = skillsOf(user.jobSkills || "");
   if ((!skills.length && !user.city) || !config.recommendations) return [];
   const signature = JSON.stringify([version, skills, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
@@ -70,6 +72,12 @@ async function matches(user, config) {
     if (config.refreshHours) await mongoose.model("User").updateOne({ _id: user.id },
       { $set: { matchCache: { signature, at: Date.now(), scores } } });
   }
+  return scores;
+}
+
+async function matches(user, config) {
+  const scores = await scoreList(user, config);
+  if (!scores.length) return [];
   const current = await Job.find({ _id: { $in: scores.map(s => s.id) }, state: "Open",
     "applications.applicant": { $ne: user.id } }).select("title").lean();
   const titles = new Map(current.map(row => [String(row._id), row.title]));
@@ -165,8 +173,10 @@ async function submit(req, res) {
     // Check the sender's slot in the same write so simultaneous submissions cannot overwrite it.
     Object.assign(filter, { [client ? "owner" : "worker"]: id, state: "Completed", [field]: null });
     update = { $set: { [field]: +req.body.rating } };
+    const review = client ? clean(req.body.review, 300) : "";
+    if (review) update.$set.review = review;
     message = "Rating submitted and locked. Your work is complete.";
-    page = "contracts?stage=finished#rating-" + job;
+    page = !client && workspaceOn() ? "projects?status=completed#rating-" + job : "contracts?stage=finished#rating-" + job;
   } else if (role === "moderator" && permissions.includes("reportedProjects") && action === "review") {
     if (!validId(report) || !reviewOptions.includes(outcome)) return res.sendStatus(400);
     Object.assign(filter, { owner: { $ne: id }, reports: { $elemMatch: {
@@ -184,7 +194,10 @@ async function submit(req, res) {
   return done(page, message);
 }
 
-async function load(user, section, query, config) {
+const activeStates = ["Awaiting deposit", "In progress", "Revision requested", "Submitted", "Disputed"];
+const workspaceOn = () => !!require("./dashboard-pages").userWorkspace();
+
+async function load(user, section, query, config, session) {
   if (section === "member") {
     if (!validId(query.id) || query.role !== privacy.other(user.role)) return;
     const profiles = await privacy.profiles(Job, user, [query.id], { detail: true });
@@ -192,6 +205,7 @@ async function load(user, section, query, config) {
     if (!member) return;
     if (member.showRating) member.reputation = await bookings.reputation(Job, member.id, member.side === "client");
     if (member.showHistory) member.history = await bookings.workHistory(Job, member.id, member.side === "client", query.historyPage, member.showRating);
+    if (member.side === "freelancer") member.public = await require("./freelancer-pages").publicData(Job, member, session);
     return { member };
   }
   if (["bookings","account"].includes(section) && ["client","freelancer"].includes(user.role))
@@ -227,12 +241,16 @@ async function load(user, section, query, config) {
   };
   if (!Object.hasOwn(filters, section)) return;
   const filter = filters[section];
+  // In the freelancer workspace, Escrow lists only projects still in progress. My projects holds the rest.
+  const escrowOnly = section === "contracts" && !client && workspaceOn();
+  if (escrowOnly) filter.state = { $in: activeStates };
   const pending = section === "project-reports" && query.status === "pending";
   if (pending) filter.reports.$elemMatch.outcome = "Pending";
-  const stage = section === "contracts" && typeof query.stage === "string" && Object.hasOwn(work.stages, query.stage) ? query.stage : "";
+  const stage = section === "contracts" && !escrowOnly && typeof query.stage === "string" && Object.hasOwn(work.stages, query.stage) ? query.stage : "";
   if (stage) filter.state = { $in: work.stages[stage] };
   if (stage === "rate") filter[client ? "rating" : "clientRating"] = null;
-  const search = ["board","contracts"].includes(section) ? work.searchFilter(filter, query.q, ["title","skills"]) : "";
+  const search = section === "board" || section === "contracts" && !escrowOnly ? work.searchFilter(filter, query.q, ["title","skills"]) : "";
+  const board = section === "board" && !client ? await boardFilters(filter, user, query, config) : null;
   const page = typeof query.page === "string" && /^[1-9]\d{0,4}$/.test(query.page) ? Number(query.page) : 1;
   const sort = ["rate", "finished"].includes(stage) ? { updatedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
   const rows = await Job.find(filter).select("-chain.raw").sort(sort).skip((page - 1) * 10).limit(11).lean();
@@ -243,7 +261,29 @@ async function load(user, section, query, config) {
   const people = section === "project-reports" ?
     await mongoose.model("User").find({ _id: { $in: ids }, role: { $ne: "deleted" } }).select("name").lean() : [];
   const suggestions = section === "board" && config.recommendations ? await matches(user, config) : [];
-  return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending, stage };
+  return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending, stage, board, escrowOnly };
+}
+
+// Find Projects filters: category, AI match score, budget ranges and saved projects.
+const budgets = { low: [0, 10000], mid: [10000, 30000], high: [30000, Infinity] };
+async function boardFilters(filter, user, query, config) {
+  const pick = (value, allowed) => typeof value === "string" && allowed.includes(value) ? value : "";
+  const category = pick(query.category, list(config.categories));
+  const match = pick(query.match, ["90", "80"]);
+  const ranges = [query.budget].flat().filter(key => typeof key === "string" && Object.hasOwn(budgets, key));
+  const saved = query.saved === "1";
+  const scores = await scoreList(user, config);
+  const scoreMap = new Map(scores.map(s => [s.id, s.score]));
+  if (category) filter.category = category;
+  if (ranges.length) {
+    const or = ranges.map(key => ({ budget: { $gte: budgets[key][0], ...(budgets[key][1] < Infinity && { $lt: budgets[key][1] }) } }));
+    filter.$and = [...(filter.$and || []), { $or: or }];
+  }
+  const ids = [];
+  if (match) ids.push(scores.filter(s => s.score >= +match).map(s => s.id));
+  if (saved) ids.push((user.savedGigs || []).filter(validId));
+  if (ids.length) filter._id = { $in: ids.reduce((a, b) => a.filter(id => b.includes(id))) };
+  return { category, match, ranges, saved, scores: scoreMap, local: new Set(scores.filter(s => s.local).map(s => s.id)), matched: scores.length };
 }
 
 const { greetingName } = require("./dashboard-pages");
@@ -368,7 +408,8 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
     return body;
   }
   if (section === "contracts") {
-    const { filters, pagination } = work.toolbar(section, market, esc);
+    let { filters, pagination } = work.toolbar(section, market, esc);
+    if (market.escrowOnly) filters = "";
     const ratingStep = job => {
       if (job.state !== "Completed") return "";
       const score = client ? job.rating : job.clientRating;
@@ -378,6 +419,7 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
         form(job, "rate", "Submit rating", `<fieldset><legend>Final step · Rate the ${role}</legend>
           <div class="rating-options">${[1,2,3,4,5].map(n => `<label><input type="radio" name="rating" value="${n}" required aria-label="${n} out of 5">
             <span>${n} ★</span></label>`).join("")}</div></fieldset>
+          ${client ? '<label>Short review for the freelancer’s profile (optional)<textarea name="review" maxlength="300" rows="3" placeholder="What went well?"></textarea></label>' : ""}
           <p>You can submit once. Your rating cannot be changed afterward.</p>`)}
       </section>`;
     };
@@ -415,4 +457,4 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
     <div class="results">${page > 1 ? link(page - 1, "Previous") : ""}${more ? link(page + 1, "Next") : ""}</div></section>`;
 }
 
-module.exports = { submit, load, render, matches };
+module.exports = { submit, load, render, matches, scoreList, budgets, activeStates };

@@ -17,8 +17,13 @@ export interface AccountApi {
   requestPasswordReset(email: string): Promise<void>
   verifyEmail(input: { email: string; code: string }): Promise<{ next: 'credentials' | 'sign-in' }>
   resendCode(email: string): Promise<void>
-  submitCredentials(files: readonly File[]): Promise<void>
+  submitCredentials(items: readonly { file: File; title: string }[], onSaved?: (record: CredentialRecord) => void): Promise<CredentialRecord[]>
+  replaceCredential(id: string, file: File, title: string): Promise<CredentialRecord>
+  removeCredential(id: string): Promise<void>
 }
+
+export type CredentialStatus = 'Pending' | 'Verified' | 'Rejected' | 'Expired'
+export interface CredentialRecord { id: string; title: string; format: string; status: CredentialStatus; submitted: string }
 
 export const sampleEmail = 'philip.cabangon@verigig.io'
 export const offlineMessage = 'This action needs a connected backend. Nothing was submitted.'

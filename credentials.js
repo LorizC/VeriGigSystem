@@ -10,11 +10,19 @@ const signatures = { PDF: "255044462d", JPEG: "ffd8ff", PNG: "89504e470d0a1a0a" 
 const verified = owner => Credential.exists({ owner, status: "Verified", $or: [{ expires: null }, { expires: { $gt: new Date() } }] });
 const canReview = user => user.role === "moderator" && user.permissions.includes("documents");
 const canPreview = user => canReview(user) || (user.role === "moderator" && user.permissions.includes("credentials"));
+// What the freelancer's own credential page needs to list a submission; never includes the file.
+const summary = doc => ({
+  id: String(doc._id), title: doc.title || doc.kind || "Document", format: doc.format || "",
+  status: doc.status === "Verified" && doc.expires && doc.expires <= new Date() ? "Expired" : doc.status,
+  submitted: (doc.updatedAt || doc.createdAt)?.toISOString() || "",
+});
+const own = owner => Credential.find({ owner }).select("title kind format status expires createdAt updatedAt")
+  .sort({ createdAt: 1 }).limit(30).lean().then(docs => docs.map(summary));
 
 function install(app, authenticated, limit) {
   app.post("/dashboard/documents", authenticated, limit, async (req, res) => {
     const { user, config } = req;
-    const { title, format, file } = req.body;
+    const { title, format, file, replace } = req.body;
     if (user.role !== "freelancer") return res.status(403).json({ message: "Switch to your freelancer account to upload credentials." });
     if (!list(config.formats).includes(format))
       return res.status(400).json({ message: `Choose a supported file format (${config.formats}).` });
@@ -24,9 +32,18 @@ function install(app, authenticated, limit) {
     if (buffer.length > config.uploadMB * 1048576) return res.status(413).send("Upload too large.");
     if (!buffer.subarray(0, 8).toString("hex").startsWith(signatures[format]))
       return res.status(400).json({ message: `The file contents do not match the ${format} format. Export the document again and retry.` });
+    if (replace !== undefined) {
+      // A replaced file is a new submission: earlier review results no longer apply to it.
+      if (!mongoose.isObjectIdOrHexString(replace)) return res.status(400).json({ message: "Choose a credential to replace." });
+      const doc = await Credential.findOneAndUpdate({ _id: replace, owner: user.id },
+        { $set: { title: title.trim(), format, file: buffer, status: "Pending", expires: null }, $unset: { reviewer: 1 } },
+        { new: true, projection: "title kind format status expires createdAt updatedAt" }).lean();
+      if (!doc) return res.status(404).json({ message: "That credential no longer exists. Reload the page." });
+      return res.status(200).json(summary(doc));
+    }
     if (await Credential.countDocuments({ owner: user.id }) >= 20) return res.status(409).send("Remove an older credential first.");
-    await Credential.create({ owner: user.id, title: title.trim(), format, file: buffer });
-    res.status(201).end();
+    const doc = await Credential.create({ owner: user.id, title: title.trim(), format, file: buffer });
+    res.status(201).json(summary(doc));
   });
   app.get("/dashboard/documents/:id", authenticated, async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
@@ -47,6 +64,7 @@ function install(app, authenticated, limit) {
     if (!mongoose.isObjectIdOrHexString(id)) return res.sendStatus(400);
     if (decision === "remove" && req.user.role === "freelancer") {
       await Credential.deleteOne({ owner: req.user.id, _id: id });
+      if (req.body.respond === "json") return res.sendStatus(204);
       return res.redirect(303, "/dashboard/credentials");
     }
     if (!canReview(req.user) || !["Verified", "Rejected"].includes(decision)) return res.sendStatus(403);
@@ -185,4 +203,4 @@ async function panel(req, section, esc) {
         <button name="decision" value="remove">Remove credential</button>
       </form></details>`).join("") || "<p>No submitted documents.</p>"}</article>`;
 }
-module.exports = { Credential, install, verified, panel };
+module.exports = { Credential, install, verified, panel, own };

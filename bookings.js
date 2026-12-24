@@ -71,7 +71,17 @@ async function load(Job, user, section, query, config) {
   for (const p of providers) p.local = !!local(p);
   providers.sort((a,b) => Number(b.local) - Number(a.local) || a.name.localeCompare(b.name));
   const ratings = await scores(Job, [...profiles.values()].filter(p => p.showRating).map(p => p.id), !client);
-  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles };
+  // "Book with Escrow" on a skill offering opens the request form for that offering.
+  let prefill = null;
+  if (client && typeof query.offering === "string" && /^[a-f0-9]{24}$/.test(query.offering)) {
+    const offering = await require("./offerings").Offering.findOne({ _id: query.offering, state: "Live" }).lean();
+    const provider = offering && (profiles.get(offering.owner) || (await privacy.profiles(Job, user, [offering.owner], { directory: true })).get(offering.owner));
+    if (provider?.bookable) {
+      prefill = { offering: String(offering._id), worker: offering.owner, title: offering.title.slice(0, 90), budget: offering.price, name: provider.name };
+      if (!providers.some(p => p.id === provider.id)) providers.unshift(provider);
+    }
+  }
+  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles, prefill };
 }
 
 async function submit(Job, req, res, done) {
@@ -104,10 +114,18 @@ async function submit(Job, req, res, done) {
       return res.status(400).send("Choose a future time today or a later scheduled date in Manila time.");
     const profiles = await privacy.profiles(Job, user, [body.worker]);
     if (!profiles.get(body.worker)?.bookable) return res.sendStatus(409);
+    let offering;
+    if (body.offering) {
+      offering = typeof body.offering === "string" && /^[a-f0-9]{24}$/.test(body.offering) &&
+        await require("./offerings").Offering.findOne({ _id: body.offering, owner: body.worker, state: "Live" }).lean();
+      if (!offering) return res.status(409).send("This skill offering is no longer available.");
+      if (budget < offering.price) return res.status(400).send("The budget must be at least the offering's starting price.");
+    }
     if (config.maxJobs && await Job.countDocuments({ owner: user.id, $or: [{ state: "Requested", starts: { $gt: now } }, { state: "Open" }] }) >= config.maxJobs)
       return res.status(409).send("Close an open listing or withdraw a pending request first.");
     await Job.create({ owner: user.id, invited: body.worker, title, brief, budget, currency: config.currency,
-      fee: config.fee, skills: "Direct booking", starts, bookingType: body.mode, state: "Requested" });
+      fee: config.fee, skills: offering ? offering.category : "Direct booking", starts, bookingType: body.mode, state: "Requested",
+      ...(offering && { offering: String(offering._id), category: offering.category }) });
     await req.notify(body.worker, "jobAlerts", "Booking request for " + title + " · " + when(starts));
     return done("bookings", "Request sent. Wait for acceptance before funding.");
   }
@@ -164,16 +182,16 @@ function render({ market: m, user, esc, csrf, config }, icon) {
     <div class="market-list">${m.rows.map(card).join("") || work.empty("bookings",m,client,icon)}</div>${pagination}
     ${client ? `<h2 id="freelancers">Find a freelancer</h2>
       ${m.providers.length ? `<div class="market-list provider-list">${m.providers.map(provider).join("")}</div>
-      ${bookingDialog(config, csrf, icon)}` : '<div class="panel">No freelancers are accepting direct bookings yet.</div>'}` : ""}
+      ${bookingDialog(config, csrf, icon, m.prefill, esc)}` : '<div class="panel">No freelancers are accepting direct bookings yet.</div>'}` : ""}
     </section>`;
 }
 
-function bookingDialog(config, csrf, icon) {
-  return `<dialog id="booking-request" aria-labelledby="booking-title">
+function bookingDialog(config, csrf, icon, prefill, esc) {
+  return `<dialog id="booking-request" aria-labelledby="booking-title" ${prefill ? `data-prefill="${esc(JSON.stringify(prefill))}"` : ""}>
     <div class="work-heading"><h2 id="booking-title">Request booking</h2><button type="button" data-dismiss aria-label="Close">${icon("close")}</button></div>
     <p id="booking-person"></p>
     <form class="grant" method="post" action="/dashboard/jobs">
-      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="worker">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="worker"><input type="hidden" name="offering">
       <label>Project title<input name="title" type="text" required maxlength="90" autofocus></label>
       <label>Deliverable and acceptance criteria<textarea name="note" required maxlength="1000" rows="3"></textarea></label>
       <label>Budget in ${config.currency} · test credits<input type="number" name="budget" required min="${Math.max(1,config.minBudget,config.minimumDeposit)}" max="${config.maxBudget}"></label>

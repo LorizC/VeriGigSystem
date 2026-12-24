@@ -87,6 +87,65 @@ function staff(person, esc, icon, role) {
   </div>`;
 }
 
+function editor(user, csrf, esc, icon, member, initials) {
+  return `    <dialog id="profile-dialog" aria-labelledby="profile-edit-title">
+      <form id="profile-editor" action="/dashboard/profile" method="post">
+        <div class="profile-heading">
+          <h2 id="profile-edit-title">Edit profile</h2>
+          <button type="button" data-cancel aria-label="Close editor">${icon("close")}</button>
+        </div>
+        <input type="hidden" name="csrf" value="${csrf}">
+        <input type="hidden" name="photo">
+        <input type="hidden" name="removePhoto">
+        <div id="profile-details">
+        <div class="photo-controls">
+          <div class="avatar" aria-hidden="true">${initials}<img hidden alt=""></div>
+          <div>
+            <input type="file" hidden accept="image/jpeg,image/png,image/webp">
+            <div class="photo-actions">
+              <button type="button" id="pick-photo">${icon("camera")}Change photo</button>
+              <button type="button" id="remove-photo" ${user.profilePhoto ? "" : "hidden"}>Remove</button>
+            </div>
+            <p class="profile-hint">JPG, PNG or WebP up to 5 MB. Cropped to a square.</p>
+          </div>
+        </div>
+        <div>
+          <label for="profile-username">Username</label>
+          <input id="profile-username" type="text" name="username" minlength="3" maxlength="30" pattern="${usernamePattern.source}" value="${esc(user.username || "")}" aria-describedby="username-help" autocomplete="username" autocapitalize="none" spellcheck="false">
+          <p id="username-help" class="profile-hint">Use 3–30 letters (A–Z) or digits. No spaces or symbols.</p>
+        </div>
+        <div>
+          <label for="profile-city">City or municipality (optional)</label>
+          <input id="profile-city" type="text" name="city" autocomplete="address-level2" maxlength="80" placeholder="e.g. Baguio City" value="${esc(user.city || "")}" aria-describedby="city-help">
+          <p id="city-help" class="profile-hint">${user.role === "moderator"
+            ? "You can monitor users in your city and users without a city. Leave blank to monitor all cities."
+            : member ? "Without a city, your account appears to all moderators with monitoring access."
+            : "Your city does not limit system administrator access."}</p>
+        </div>
+        <div>
+          <label for="profile-phone">Contact number</label>
+          <input id="profile-phone" type="tel" name="contactPhone" inputmode="numeric" autocomplete="tel-national" minlength="11" maxlength="11" pattern="${phonePattern.source}" placeholder="09123456789" value="${esc(user.contactPhone || "")}" aria-describedby="phone-help">
+          <p id="phone-help" class="profile-hint">Enter exactly 11 digits without spaces or symbols.</p>
+        </div>
+        ${member ? `<button type="button" class="editor-switch" id="edit-links" aria-controls="profile-links">Edit links ${icon("chevron")}</button>` : ""}
+        </div>
+        ${member ? `<fieldset class="social-editor" id="profile-links" aria-label="Social links" hidden>
+          <button type="button" class="editor-switch" id="edit-details" aria-controls="profile-details">${icon("chevron")} Back to profile details</button>
+          <p class="profile-hint">Paste full HTTPS profile links. Clear a field to remove it. Sharing is controlled in Privacy settings.</p>
+          ${Object.entries(networks).map(([key, network]) => `<div>
+            <label for="social-${key}">${network.label}</label>
+            <input type="url" name="${key}" id="social-${key}" maxlength="500" spellcheck="false" autocapitalize="none"
+              placeholder="https://${network.example}" value="${esc(user.socialLinks?.[key] || "")}">
+          </div>`).join("")}
+        </fieldset>` : ""}
+        <p role="status"></p>
+        <div class="profile-actions"><button type="button" data-cancel>Cancel</button>
+          <button class="profile-primary" type="submit">Save changes</button>
+        </div>
+      </form>
+    </dialog>`;
+}
+
 function render({ user, csrf, esc, market }, icon, role) {
   const client = user.role === "client";
   const member = client || user.role === "freelancer";
@@ -163,62 +222,7 @@ function render({ user, csrf, esc, market }, icon, role) {
     ${reputationPanel(market?.reputation, label, icon)}
     ${historyPanel(market?.history, user.role, esc, null, preferences(user, user.role))}` : shortcuts}
     </div>
-    <dialog id="profile-dialog" aria-labelledby="profile-edit-title">
-      <form id="profile-editor" action="/dashboard/profile" method="post">
-        <div class="profile-heading">
-          <h2 id="profile-edit-title">Edit profile</h2>
-          <button type="button" data-cancel aria-label="Close editor">${icon("close")}</button>
-        </div>
-        <input type="hidden" name="csrf" value="${csrf}">
-        <input type="hidden" name="photo">
-        <input type="hidden" name="removePhoto">
-        <div id="profile-details">
-        <div class="photo-controls">
-          <div class="avatar" aria-hidden="true">${initials}<img hidden alt=""></div>
-          <div>
-            <input type="file" hidden accept="image/jpeg,image/png,image/webp">
-            <div class="photo-actions">
-              <button type="button" id="pick-photo">${icon("camera")}Change photo</button>
-              <button type="button" id="remove-photo" ${user.profilePhoto ? "" : "hidden"}>Remove</button>
-            </div>
-            <p class="profile-hint">JPG, PNG or WebP up to 5 MB. Cropped to a square.</p>
-          </div>
-        </div>
-        <div>
-          <label for="profile-username">Username</label>
-          <input id="profile-username" type="text" name="username" minlength="3" maxlength="30" pattern="${usernamePattern.source}" value="${esc(user.username || "")}" aria-describedby="username-help" autocomplete="username" autocapitalize="none" spellcheck="false">
-          <p id="username-help" class="profile-hint">Use 3–30 letters (A–Z) or digits. No spaces or symbols.</p>
-        </div>
-        <div>
-          <label for="profile-city">City or municipality (optional)</label>
-          <input id="profile-city" type="text" name="city" autocomplete="address-level2" maxlength="80" placeholder="e.g. Baguio City" value="${esc(user.city || "")}" aria-describedby="city-help">
-          <p id="city-help" class="profile-hint">${user.role === "moderator"
-            ? "You can monitor users in your city and users without a city. Leave blank to monitor all cities."
-            : member ? "Without a city, your account appears to all moderators with monitoring access."
-            : "Your city does not limit system administrator access."}</p>
-        </div>
-        <div>
-          <label for="profile-phone">Contact number</label>
-          <input id="profile-phone" type="tel" name="contactPhone" inputmode="numeric" autocomplete="tel-national" minlength="11" maxlength="11" pattern="${phonePattern.source}" placeholder="09123456789" value="${esc(user.contactPhone || "")}" aria-describedby="phone-help">
-          <p id="phone-help" class="profile-hint">Enter exactly 11 digits without spaces or symbols.</p>
-        </div>
-        ${member ? `<button type="button" class="editor-switch" id="edit-links" aria-controls="profile-links">Edit links ${icon("chevron")}</button>` : ""}
-        </div>
-        ${member ? `<fieldset class="social-editor" id="profile-links" aria-label="Social links" hidden>
-          <button type="button" class="editor-switch" id="edit-details" aria-controls="profile-details">${icon("chevron")} Back to profile details</button>
-          <p class="profile-hint">Paste full HTTPS profile links. Clear a field to remove it. Sharing is controlled in Privacy settings.</p>
-          ${Object.entries(networks).map(([key, network]) => `<div>
-            <label for="social-${key}">${network.label}</label>
-            <input type="url" name="${key}" id="social-${key}" maxlength="500" spellcheck="false" autocapitalize="none"
-              placeholder="https://${network.example}" value="${esc(user.socialLinks?.[key] || "")}">
-          </div>`).join("")}
-        </fieldset>` : ""}
-        <p role="status"></p>
-        <div class="profile-actions"><button type="button" data-cancel>Cancel</button>
-          <button class="profile-primary" type="submit">Save changes</button>
-        </div>
-      </form>
-    </dialog>
+    ${editor(user, csrf, esc, icon, member, initials)}
   </div>`;
 }
 
@@ -262,4 +266,4 @@ function member(view, esc, icon, csrf) {
   </div>`;
 }
 
-module.exports = { render, member, staff };
+module.exports = { render, member, staff, editor, socialList, historyPanel, reputationPanel };

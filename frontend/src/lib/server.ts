@@ -1,4 +1,4 @@
-import type { AccountApi } from './account'
+import type { AccountApi, CredentialRecord } from './account'
 
 export const settings = document.body.dataset
 const csrf = settings.csrf || ''
@@ -19,7 +19,38 @@ function post(action: string, values: Record<string, string>): Promise<never> {
   return new Promise<never>(() => {})
 }
 
-const submitted = new WeakSet<File>()
+export const fileFormat = (file: File) => file.name.split('.').pop()!.toUpperCase().replace(/^JPG$/, 'JPEG')
+
+function encode(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result).split(',')[1])
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
+}
+
+async function failure(response: Response): Promise<never> {
+  const detail = response.headers.get('content-type')?.includes('application/json')
+    ? (await response.json()).message : ''
+  if (detail) throw new Error(detail)
+  if (response.redirected || response.status === 401 || response.status === 403)
+    throw new Error('Your session changed or expired. Reload this page and sign in again.')
+  if (response.status === 413) throw new Error(`Choose a file no larger than ${settings.limit} MB.`)
+  if (response.status === 409) throw new Error('Remove an older credential before uploading another one.')
+  if (response.status === 429) throw new Error('Too many uploads. Wait a minute before retrying.')
+  throw new Error(`The server could not save the document (HTTP ${response.status}). Please try again.`)
+}
+
+async function upload(file: File, title: string, replace?: string): Promise<CredentialRecord> {
+  const response = await fetch('/dashboard/documents', {
+    method: 'POST', headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({csrf, title: title.trim().slice(0, 100), format: fileFormat(file), file: await encode(file), ...(replace && {replace})}),
+  })
+  if (response.status !== (replace ? 200 : 201)) return failure(response)
+  return response.json()
+}
+
 export const api: AccountApi = {
   signIn: ({email, password, remember}) => post('/login', {email, password, remember: String(remember)}),
   register(input) {
@@ -43,32 +74,21 @@ export const api: AccountApi = {
   resendCode: email => settings.back === '/forgot-password'
     ? post('/forgot-password', {email})
     : post('/resend-code', {}),
-  async submitCredentials(files) {
-    for (const file of files) {
-      if (submitted.has(file)) continue
-      const data = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result).split(',')[1])
-        reader.onerror = reject
-        reader.readAsDataURL(file)
-      })
-      const format = file.name.split('.').pop()!.toUpperCase().replace(/^JPG$/, 'JPEG')
-      const response = await fetch('/dashboard/documents', {
-        method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({csrf, title:file.name.slice(0,100), format, file:data}),
-      })
-      if (response.status !== 201) {
-        const detail = response.headers.get('content-type')?.includes('application/json')
-          ? (await response.json()).message : ''
-        if (detail) throw new Error(detail)
-        if (response.redirected || response.status === 401 || response.status === 403)
-          throw new Error('Your session changed or expired. Reload this page and sign in again.')
-        if (response.status === 413) throw new Error(`Choose a file no larger than ${settings.limit} MB.`)
-        if (response.status === 409) throw new Error('Remove an older credential before uploading another one.')
-        if (response.status === 429) throw new Error('Too many uploads. Wait a minute before retrying.')
-        throw new Error(`The server could not save the document (HTTP ${response.status}). Please try again.`)
-      }
-      submitted.add(file)
+  async submitCredentials(items, onSaved) {
+    const saved: CredentialRecord[] = []
+    // Upload one at a time so a failure keeps the files that were not saved yet.
+    for (const { file, title } of items) {
+      const record = await upload(file, title)
+      saved.push(record)
+      onSaved?.(record)
     }
+    return saved
+  },
+  replaceCredential: (id, file, title) => upload(file, title, id),
+  async removeCredential(id) {
+    const response = await fetch('/dashboard/document-review', {
+      method: 'POST', body: new URLSearchParams({csrf, id, decision: 'remove', respond: 'json'}),
+    })
+    if (response.status !== 204) return failure(response)
   },
 }

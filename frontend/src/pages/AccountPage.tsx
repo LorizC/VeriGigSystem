@@ -130,7 +130,7 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
         </p>
         {settings.toast && message && message === settings.message ?
           <Notification error={settings.toast === 'error'}
-            title={settings.toast === 'success' ? 'Account created' : registration ? 'Email already registered' : 'Sign-in failed'}
+            title={settings.toast === 'success' ? 'Account created' : message.startsWith('Google sign-in') ? 'Google sign-in failed' : registration ? 'Email already registered' : 'Sign-in failed'}
             message={settings.toast === 'success' ? 'You can now sign in to VeriGig.' : message}
             onClose={() => {
               setMessage('')

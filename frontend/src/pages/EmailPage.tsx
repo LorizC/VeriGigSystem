@@ -71,11 +71,11 @@ export default function EmailPage({ email, role, api }: { email: string; role: R
   }
 
   return (
-    <OnboardingLayout>
+    <OnboardingLayout signup={!settings.purpose || settings.purpose === 'signup'}>
       <main className="flex justify-center px-4 pt-10 pb-16 sm:pt-20 sm:pb-24">
         <form onSubmit={submit} className="flex w-full max-w-[480px] flex-col items-center gap-5 rounded-[26px] border border-line bg-white px-5 py-8 sm:p-10">
           <div><Badge tone="green">Security Check</Badge></div>
-          <h1 tabIndex={-1} className="text-center font-bold-face text-[26px] font-bold">{settings.linking ? 'Link your Google account' : 'Verify your email address'}</h1>
+          <h1 tabIndex={-1} className="text-center font-bold-face text-[26px] font-bold">{settings.linking ? 'Link your Google account' : settings.purpose === 'login' ? 'Verify your sign-in' : settings.purpose === 'reset' ? 'Verify your reset code' : 'Verify your email address'}</h1>
           {settings.linking && <p className="text-sm">Your VeriGig account already uses {email}. Confirm the code to allow Google sign-in for this account. Your password will still work.</p>}
           <p className="w-full text-[14px] break-words text-muted">{settings.instructions || (api ? `We sent a 6-digit verification code to ${email}. Enter it below to continue.` : `Preview only. No code was sent to ${email}.`)}</p>
           <div role="group" aria-label="Six-digit verification code" className="grid w-full max-w-[374px] grid-cols-6 gap-[clamp(4px,1.6vw,10px)]">

@@ -28,6 +28,19 @@ if (bookingDialog) {
     };
   }
   for (const button of bookingDialog.querySelectorAll("[data-dismiss]")) button.onclick = () => bookingDialog.close();
+  // Opened from "Book with Escrow" on a skill offering.
+  if (bookingDialog.dataset.prefill) {
+    const offer = JSON.parse(bookingDialog.dataset.prefill);
+    form.reset();
+    worker.value = offer.worker;
+    form.elements.offering.value = offer.offering;
+    form.elements.title.value = offer.title;
+    form.elements.budget.value = offer.budget;
+    form.elements.budget.min = Math.max(Number(form.elements.budget.min) || 0, offer.budget);
+    bookingDialog.querySelector("#booking-person").textContent = offer.name + " · Skill offering";
+    updateDate();
+    bookingDialog.showModal();
+  }
 }
 const publishWork = document.getElementById("publish-work");
 if (publishWork) {
@@ -64,8 +77,10 @@ if (home) {
     for (const link of document.querySelectorAll(".vg-top [data-section]"))
       link.setAttribute("aria-current", link.dataset.section === (skills ? "skills" : "overview") ? "page" : "false");
   }
-  window.addEventListener("hashchange", showFeed);
-  showFeed();
+  if (document.getElementById("projects")) {
+    window.addEventListener("hashchange", showFeed);
+    showFeed();
+  }
 }
 function closeDrawer() {
   toggleSidebar(false);

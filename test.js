@@ -177,7 +177,15 @@ async function run() {
   assert.match(dashboard, /<h2 id="category-my-log">Personal<\/h2>/);
   assert.doesNotMatch(dashboard, /class="nav-category"[^>]*>\s*<h2[^>]*>Administration/);
   assert.match(dashboard, /popovertarget="notifications"/);
-  assert.match(dashboard, /popovertarget="settings"/);
+  if (process.argv.includes("--client")) assert.match(dashboard, /popovertarget="settings"/);
+  else {
+    // The freelancer menu's gear opens Settings, and the list leads with Personal without Settings or Account Profile.
+    assert.match(dashboard, /<a href="\/dashboard\/preferences" aria-label="Settings"/);
+    assert.ok(dashboard.indexOf('id="category-my-log"') < dashboard.indexOf('id="category-board"'));
+    assert.doesNotMatch(dashboard, /id="sidebar"[\s\S]*href="\/dashboard\/credentials"[\s\S]*<\/aside>/);
+    assert.doesNotMatch(dashboard, /data-section="credentials"/);
+    assert.match(dashboard, /href="\/credentials"[^>]*>[\s\S]{0,400}?Verified Documents</);
+  }
   assert.match(dashboard, /action="\/logout"/);
   assert.doesNotMatch(dashboard, /Review queue|Access directory/);
   if (process.argv.includes("--client")) {
@@ -662,14 +670,18 @@ async function testJobs(email, password) {
     await request(path, { action: "preferences", city: "Baguio" }, 303);
     ({ cookie, csrf } = worker);
     const workerAccount = await request("/dashboard/account");
-    assert.match(workerAccount, /80\/100/);
+    // The freelancer profile shows the star rating (4/5 equals the old 80/100 score).
+    assert.match(workerAccount, /4\.0 ★ \(1 Review\)/);
     assert.ok(workerAccount.includes(title) && workerAccount.includes("★ 4/5"));
     assert.match(workerAccount, /Project · Completed /);
-    assert.match(await request(toRate), /Final step · Rate the client/);
+    // Freelancers rate the client from My projects; Escrow lists only work still in progress.
+    const completedProjects = "/dashboard/projects?status=completed";
+    assert.doesNotMatch(await request("/dashboard/contracts"), /work-status success">Completed</);
+    assert.match(await request(completedProjects), /Rate client[\s\S]*name="rating"/);
     await request(path, { action: "rate", job, rating: 5 }, 303);
     await request(path, { action: "rate", job, rating: 2 }, 409);
-    assert.match(await request("/dashboard/contracts?stage=finished"), /Your rating · ★ 5\/5/);
-    assert.doesNotMatch(await request(toRate), /name="rating"/);
+    assert.match(await request(completedProjects), /Your rating · ★ 5\/5/);
+    assert.doesNotMatch(await request(completedProjects), /name="rating"/);
     await request(path, { action: "preferences", city: "baguio", bookable: "on" }, 303);
     ({ cookie, csrf } = client);
     const clientAccount = await request("/dashboard/account");
