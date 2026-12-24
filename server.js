@@ -62,6 +62,8 @@ const User = mongoose.models.User || mongoose.model(
       emailVerified: { type: Boolean, default: true },
       suspendedUntil: Date, passwordFailures: Number, failureSince: Date, lockedUntil: Date,
       jobSkills: String, matchCache: mongoose.Schema.Types.Mixed, city: String, bookable: Boolean,
+      headline: String, rate: Number, availability: String, bio: String,
+      wallet: { address: String, linkedAt: Date }, walletKey: { type: String, unique: true, sparse: true },
       role: { type: String, enum: ["freelancer", "client", "moderator", "systemadmin"], default: "freelancer" },
       originalRole: { type: String, enum: ["freelancer", "client"] },
       suspended: { type: Boolean, default: false },
@@ -156,6 +158,7 @@ app.post("/dashboard/settings/options", express.urlencoded({ extended: false, li
 app.use(express.urlencoded({ extended: false, limit: "10kb" }));
 // A 10 MB credential takes about 13.34 MB after base64 encoding.
 app.use("/dashboard/documents", express.json({ limit: "14mb" }));
+app.use("/dashboard/wallet", express.json({ limit: "4kb" }));
 app.use("/assets", express.static("public"));
 app.get("/api/marketplace-stats", async (req, res) => {
   const now = new Date();
@@ -277,7 +280,7 @@ function page(req, res, title, body, msg = "") {
   body = body.replaceAll('autocomplete="new-password" minlength="8"', `autocomplete="new-password" minlength="${req.config.passwordMin}"`).replace(/8.50: letter/g, req.config.passwordMin + "-50: letter");
   msg = msg.replace(/8.50 characters/g, req.config.passwordMin + "-50 characters");
   const message = msg || (body.includes('class="success-toast"') ? "Account created! You can now log in." : "");
-  if (msg === duplicateEmail || msg === invalidCredentials) {
+  if (msg === duplicateEmail || msg === invalidCredentials || msg === googleFailure) {
     body = notification(msg) + body;
     msg = "";
   }
@@ -290,7 +293,7 @@ function page(req, res, title, body, msg = "") {
     screen, message: verifying ? res.locals.codeError : message,
     toast: body.includes('class="success-toast"') ? "success" : body.includes('class="error-toast"') ? "error" : "",
     ...(verifying && {
-      role: pending.role, email: pending.email, linking: pending.linking ? "yes" : "",
+      role: pending.role, email: pending.email, purpose: pending.purpose, linking: pending.linking ? "yes" : "",
       back: pending.purpose === "login" ? "/login" : pending.purpose === "reset" ? "/forgot-password" :
         pending.role === "client" ? "/signup#client-sign-up" : "/signup",
       instructions: `Enter the six-digit code ${preview ? "from the server terminal" : pending.purpose === "reset" ? "sent if your account is eligible" : "sent to " + pending.email}. It expires in ${req.config.otpMinutes} minutes.`,
@@ -932,19 +935,27 @@ const privacy = require("./market-privacy");
 const { networks, profileUrl } = require("./social-links");
 const credentials = require("./credentials");
 credentials.install(app, authenticated, rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => req.user.id }));
-app.get("/credentials", authenticated, (req, res) => {
+require("./wallet").install(app, authenticated, User, rateLimit({ windowMs: 60000, limit: 20, keyGenerator: req => req.user.id }));
+app.post("/dashboard/skills", authenticated, require("./offerings").submit);
+app.get("/dashboard/earnings/export", authenticated, async (req, res) => {
+  if (req.user.role !== "freelancer") return res.sendStatus(403);
+  res.set("Content-Disposition", 'attachment; filename="verigig-payouts.csv"').type("text/csv")
+    .send(await require("./freelancer-pages").exportCsv(mongoose.model("Job"), req.user));
+});
+app.get("/credentials", authenticated, async (req, res) => {
   if (req.user.role !== "freelancer") return res.sendStatus(403);
   const welcome = req.session.welcomeFreelancer;
   delete req.session.welcomeFreelancer;
   designPage(req, res, "Verify credentials", '<a href="/dashboard/credentials">My credentials</a>', {
     welcome: welcome ? "yes" : "",
     screen: "credentials", formats: req.config.formats, limit: req.config.uploadMB,
+    documents: JSON.stringify(await credentials.own(req.user.id)),
   });
 });
 async function authenticated(req, res, next) {
   if (req.session.userId) await expireAccess(User.collection);
   const u = req.session.userId ? await User.findById(req.session.userId)
-    .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback jobSkills matchCache city bookable privacy noticesSeen" +
+    .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback jobSkills matchCache city bookable privacy noticesSeen headline rate availability bio wallet" +
       (req.method === "GET" ? " +profilePhoto" : "") +
       (req.params.section === "account" ? " +socialLinks" : "")) : null;
   if (u && req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress. Please try again later.");
@@ -1061,7 +1072,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   if (viewingLogs) await sessions.expire(section === "my-log" ? { loginAccount: u._id } : {});
   const events = viewingLogs ? await authEvents(u, section, requested === "activity" ? {} : req.query) : null;
   const overview = section === "overview";
-  const market = await marketplace.load(u, section, req.query, req.config);
+  const market = await marketplace.load(u, section, req.query, req.config, req.session);
   if (section === "member" && !market?.member)
     return res.status(404).send("This profile is unavailable in your current workspace.");
   const owner = u.role === "systemadmin";
@@ -1069,6 +1080,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const Job = mongoose.model("Job");
   const work = workspace && (overview || Object.hasOwn(workspace.pages, section))
     ? await workspace.load(Job, u, section, req.query, req.config) : null;
+  const extra = workspace ? await require("./freelancer-pages").load({ Job, user: u, section, query: req.query, config: req.config, market, session: req.session }) : null;
   const review = u.role === "moderator" ? await moderation.load(section, u) : null;
   const credentialInsights = section === "cases" && req.pages.some(([key]) => key === "credential-review")
     ? await require("./admin-insights").load("credential-review", User, Job, credentials.Credential) : null;
@@ -1159,7 +1171,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
     review.documents = credentialPanel;
     credentialPanel = "";
   }
-  res.send(renderDashboard({ overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
+  res.send(renderDashboard({ extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
 });
 app.post("/dashboard/gigs", authenticated, async (req, res) => {
   const workspace = userWorkspace();
@@ -1176,7 +1188,8 @@ app.post("/dashboard/gigs", authenticated, async (req, res) => {
     _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole, suspended: { $ne: true },
   }, update, { runValidators: true });
   if (!result.matchedCount) return res.sendStatus(403);
-  res.redirect(303, "/dashboard/gigs" + (saved === "1" ? "?saved=1" : ""));
+  const back = typeof req.body.back === "string" && /^(\?[\w=&%.+~-]{0,300})?$/.test(req.body.back) ? req.body.back : null;
+  res.redirect(303, back !== null ? "/dashboard/board" + back : "/dashboard/gigs" + (saved === "1" ? "?saved=1" : ""));
 });
 app.post("/dashboard/settings", authenticated, async (req, res) => {
   if (req.user.role !== "systemadmin") return res.sendStatus(403);
@@ -1227,7 +1240,7 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
     if (inline && !saved) return res.status(422).json({ message });
     req.session.notice = message;
     if (inline) return res.sendStatus(204);
-    return res.redirect(303, "/dashboard/account");
+    return res.redirect(303, req.body.form === "freelancer" && !saved ? "/dashboard/edit-profile" : "/dashboard/account");
   };
   const { username, contactPhone } = req.body;
   if (typeof username !== "string" || typeof contactPhone !== "string") return res.sendStatus(400);
@@ -1255,6 +1268,14 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
       if (!url) return finish("Use a valid " + network.label + " profile link like https://" + network.example + ".");
       fields["socialLinks." + key] = url;
     }
+  }
+  if (req.body.form === "freelancer") {
+    if (req.user.role !== "freelancer") return res.sendStatus(403);
+    const edits = require("./freelancer-pages").profileFields(req.body, req.config);
+    if (typeof edits === "string") return finish(edits);
+    Object.assign(fields, edits.set);
+    Object.assign(unset, edits.unset);
+    if (edits.set.jobSkills !== req.user.jobSkills) unset.matchCache = 1;
   }
   if (username) fields.usernameKey = username.toLowerCase();
   else unset.usernameKey = 1;
