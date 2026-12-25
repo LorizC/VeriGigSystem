@@ -78,7 +78,7 @@ function AccountBar({ account }: { account: Account }) {
         </nav>
         <form method="post" action="/logout" className="mt-1.5 border-t border-line pt-2">
           <input type="hidden" name="csrf" value={document.body.dataset.csrf} />
-          <button className="flex w-full items-center gap-3 rounded-[9px] px-3 py-2 text-left text-[14px] font-medium text-ink hover:bg-indigo-wash hover:text-[#463be6]"><Icon svg={account.logout} />Log out</button>
+          <button className="flex w-full items-center gap-3 rounded-[9px] px-3 py-2 text-left text-[14px] font-medium text-[#d92d20] hover:bg-[#fef3f2] hover:text-[#b42318]"><Icon svg={account.logout} />Log out</button>
         </form>
       </div>
     </>

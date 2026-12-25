@@ -713,3 +713,7 @@ main input:user-invalid { outline:2px solid #c93b53 }
 .vg-field-error { display:block; margin-top:5px; color:#b91c1c; font-size:12px; font-weight:500; text-transform:none; letter-spacing:normal }
 .vg-field-error[hidden] { display:none }
 input[aria-invalid], textarea[aria-invalid] { border-color:#dc2626 !important; box-shadow:0 0 0 3px #fee2e2 !important }
+
+/* Log out in the side and account menus is red. */
+body aside form button.logout, body aside form button.logout svg { color:#d92d20 }
+body aside form button.logout:hover { color:#b42318; background:#fef3f2 }

@@ -653,7 +653,7 @@ async function testSettings(email, password) {
       assert.equal(await db.collection("credentials").countDocuments({ _id: { $in: [extra[0], extra[1]] } }), 0);
       await db.collection("credentials").deleteOne({ _id: extra[2] });
       // Skill offering descriptions follow the listing rules: long enough and no contact details.
-      const offer = { action: "save", title: "I can build a responsive business website", category: "Design", price: "1000",
+      const offer = { action: "save", title: "I can build a responsive business website", category: "Tech & Web", price: "1000",
         delivery: require("./offerings").deliveries[0], milestones: "2", credential: String(doc._id) };
       const offers = db.collection("offerings");
       for (const description of ["Too short", "I build sites <script>alert(1)</script> fast", "Logo work {{7*7}} and more", "I build fast business websites with React. Call me on 0917 123 4567 to talk about your project.",

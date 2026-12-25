@@ -40,7 +40,7 @@ try {
   const owner = String(seller.insertedId)
   seeded = seller.insertedId
   const cred = await db.collection('credentials').insertOne({ owner, title: 'Diploma', format: 'PDF', status: 'Verified', badge: 'Bachelor\'s Degree' })
-  await db.collection('offerings').insertOne({ owner, title: 'Business website ' + token, category: 'Development', price: 15000, delivery: '7–10 Days',
+  await db.collection('offerings').insertOne({ owner, title: 'Business website ' + token, category: 'Tech & Web', price: 15000, delivery: '7–10 Days',
     milestones: 2, description: 'Responsive business website with a booking flow', credential: String(cred.insertedId), state: 'Live', views: 0 })
   await page.goto('/')
   await page.getByRole('heading', {name:/Post your skills/}).waitFor()
@@ -50,7 +50,7 @@ try {
   assert.equal(await page.locator('article').count(), 1)
   assert.equal(await page.getByRole('link', {name:'Loriz Neil Carlos'}).getAttribute('href'), '/dashboard/member?role=freelancer&id=' + owner)
   await page.getByText("✓ Bachelor's Degree").waitFor()
-  await page.getByRole('button', {name:'Design', exact:true}).click()
+  await page.getByRole('button', {name:'Design & Creative', exact:true}).click()
   await page.getByText('No skill offerings match your search.').waitFor()
   await page.getByText('Clear filters').click()
   await page.setViewportSize({width:320,height:800})

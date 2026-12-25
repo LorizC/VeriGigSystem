@@ -244,7 +244,7 @@ ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
     ${links}
   </nav>
   <form method="post" action="/logout"><input type="hidden" name="csrf" value="${csrf}">
-    <button>${icon("logout")}Log out</button>
+    <button class="logout">${icon("logout")}Log out</button>
   </form>
 </aside>
 <button id="shade" aria-label="Close sidebar" tabindex="-1"></button>

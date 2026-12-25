@@ -261,19 +261,25 @@ app.use((req, res, next) => {
   next();
 });
 let milestoneDefaultChecked = false, categoryRenamed = false;
+const oldCategoryLists = ["Design, Development, Writing, Marketing, Other",
+  "Design, Development, Writing, Marketing, Video & Animation, Photography, Data & AI, Virtual Assistance, Finance & Accounting, Other",
+  "Design, Development, Writing, Marketing, Video & Animation, Photography, Tech & Web, Virtual Assistance, Finance & Accounting, Other"];
+const categoryMoves = { Design: "Design & Creative", Development: "Tech & Web", "Data & AI": "Tech & Web", Writing: "Writing & Copy",
+  "Video & Animation": "Video & Media", Photography: "Video & Media", "Finance & Accounting": "Virtual Assistance" };
 app.use(async (req, res, next) => {
   req.settings = await Settings.findById("dashboard").select("-changes").lean();
   // Lists saved before the five newer categories were added still hold the old default: upgrade those,
   // and leave lists an admin customised alone.
-  if (req.settings?.options?.categories === "Design, Development, Writing, Marketing, Other")
+  // Lists saved with an earlier default category set follow the current one (the six from the Skill
+  // Offerings design); a list an admin customised stays as it is.
+  if (oldCategoryLists.includes(req.settings?.options?.categories))
     req.settings.options.categories = policy.defaults.categories;
-  // "Data & AI" was renamed "Tech & Web": rename it in a saved list, and once on projects and offerings.
-  if (typeof req.settings?.options?.categories === "string")
-    req.settings.options.categories = req.settings.options.categories.replace(/(^|,)(\s*)Data & AI(?=\s*(,|$))/, "$1$2Tech & Web");
-  if (!categoryRenamed) {
+  // With the current categories in use, projects and offerings filed under an old name move once to
+  // the closest new one.
+  if (!categoryRenamed && (req.settings?.options?.categories ?? policy.defaults.categories) === policy.defaults.categories) {
     categoryRenamed = true;
-    await Promise.all(["jobs", "offerings"].map(name => mongoose.connection.collection(name)
-      .updateMany({ category: "Data & AI" }, { $set: { category: "Tech & Web" } })));
+    await Promise.all(["jobs", "offerings"].flatMap(name => Object.entries(categoryMoves).map(([from, to]) =>
+      mongoose.connection.collection(name).updateMany({ category: from }, { $set: { category: to } }))));
   }
   // The milestone limit used to default to 1, and saving settings stored that default. A stored 1
   // that no admin ever changed is cleared once, so the current default applies; an admin's choice stays.

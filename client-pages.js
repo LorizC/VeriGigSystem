@@ -563,7 +563,7 @@ function talent(ctx) {
       <input type="search" name="q" maxlength="60" aria-label="Search talent" placeholder="Search by skill, service or name (e.g. React, logo design, Figma)…" value="${esc(f.q)}">
       <button class="vg-btn">Search</button>
     </form>
-    <div class="vg-chips" role="group" aria-label="Category">${[["", "All Categories"], ...list(config.categories).map(c => [c, c])].map(([val, label]) =>
+    <div class="vg-chips" role="group" aria-label="Category">${[["", "Best AI Match"], ...list(config.categories).map(c => [c, c])].map(([val, label]) =>
       `<label class="vg-chip"><input type="radio" form="talent-filters" name="category" value="${esc(val)}" ${f.category === val ? "checked" : ""}>${esc(label)}</label>`).join("")}</div>
     <div class="vg-board">
       <div class="vg-card vg-filters" role="group" aria-label="Filters">

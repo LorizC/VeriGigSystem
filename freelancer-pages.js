@@ -616,7 +616,7 @@ function board(ctx, icon) {
       <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search projects by skill, keyword, or title (e.g. website, React, Figma)…" value="${esc(market.search)}">
       <button class="vg-btn">Search with AI</button>
     </form>
-    <div class="vg-chips" role="group" aria-label="Category">${[["", "All Matches"], ...list(config.categories).map(c => [c, c])].map(([val, label]) =>
+    <div class="vg-chips" role="group" aria-label="Category">${[["", "Best AI Match"], ...list(config.categories).map(c => [c, c])].map(([val, label]) =>
       `<label class="vg-chip"><input type="radio" form="board-filters" name="category" value="${esc(val)}" ${b.category === val ? "checked" : ""}>${esc(label)}</label>`).join("")}</div>
     <div class="vg-board">
       <div class="vg-card vg-filters" role="group" aria-label="Filters">
