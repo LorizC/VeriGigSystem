@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+const mongoose = createRequire(new URL('../package.json', import.meta.url))('mongoose')
 
 const base = 'http://127.0.0.1:3227'
 const server = spawn(process.execPath, ['server.js'], {
@@ -11,7 +13,7 @@ const server = spawn(process.execPath, ['server.js'], {
   env: {...process.env, SESSION_SECRET:randomUUID(), NODE_ENV:'development', PORT:'3227',
     BASE_URL:base, MAIL_MODE:'console', MONGODB_URI:'mongodb://127.0.0.1:27017/verigig_ui_test'},
 })
-let logs = '', browser
+let logs = '', browser, seeded
 server.stdout.on('data', chunk => logs += chunk)
 server.stderr.pipe(process.stderr)
 try {
@@ -30,22 +32,30 @@ try {
     await page.click('button[type=submit]')
     await page.waitForURL('**/'+target)
   }
+  // One live offering from a verified, market-visible freelancer, so the landing page has real data.
+  const token = 'Smoke' + randomUUID().replaceAll('-', '').slice(0, 10)
+  const db = (await mongoose.connect('mongodb://127.0.0.1:27017/verigig_ui_test')).connection.db
+  const seller = await db.collection('users').insertOne({ email: randomUUID() + '@example.com', name: 'Loriz Neil Carlos', role: 'freelancer',
+    emailVerified: true, sessionVersion: 0, permissions: [], city: 'Pangasinan', privacy: { freelancer: { audience: 'market', city: true } } })
+  const owner = String(seller.insertedId)
+  seeded = seller.insertedId
+  const cred = await db.collection('credentials').insertOne({ owner, title: 'Diploma', format: 'PDF', status: 'Verified', badge: 'Bachelor\'s Degree' })
+  await db.collection('offerings').insertOne({ owner, title: 'Business website ' + token, category: 'Development', price: 15000, delivery: '7–10 Days',
+    milestones: 2, description: 'Responsive business website with a booking flow', credential: String(cred.insertedId), state: 'Live', views: 0 })
   await page.goto('/')
   await page.getByRole('heading', {name:/Post your skills/}).waitFor()
-  await page.locator('header a[href="#skill-offerings"]').click()
-  await page.waitForURL('**/#skill-offerings')
-  await page.getByRole('searchbox').fill('website')
+  await page.getByRole('searchbox').fill(token)
   await page.getByRole('button', {name:'Find AI Matches'}).click()
   await page.getByRole('link', {name:'Loriz Neil Carlos'}).waitFor()
   assert.equal(await page.locator('article').count(), 1)
-  await page.getByRole('button', {name:'Design & Creative'}).click()
+  assert.equal(await page.getByRole('link', {name:'Loriz Neil Carlos'}).getAttribute('href'), '/dashboard/member?role=freelancer&id=' + owner)
+  await page.getByText("✓ Bachelor's Degree").waitFor()
+  await page.getByRole('button', {name:'Design', exact:true}).click()
   await page.getByText('No skill offerings match your search.').waitFor()
   await page.getByText('Clear filters').click()
   await page.setViewportSize({width:320,height:800})
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await page.getByRole('button', {name:/Book with Escrow/}).first().click()
-  await page.getByRole('button', {name:'Close', exact:true}).click()
-  await page.getByRole('link', {name:'Loriz Neil Carlos'}).click()
+  await page.goto('/#/profile')
   await page.click('a[href="#/edit-profile"]')
   await page.getByLabel('First Name').fill('Demo')
   await page.click('button[type=submit]')
@@ -174,5 +184,12 @@ try {
 } finally {
   await browser?.close()
   server.kill()
+  if (seeded) {
+    const db = mongoose.connection.db
+    await db.collection('offerings').deleteMany({ owner: String(seeded) })
+    await db.collection('credentials').deleteMany({ owner: String(seeded) })
+    await db.collection('users').deleteOne({ _id: seeded })
+  }
+  await mongoose.disconnect()
 }
 

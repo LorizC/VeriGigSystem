@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react'
 import Marketplace, { Browse } from './pages/Marketplace'
 import ProfilePreview, { EditProfile, initialProfile, type OpenAction } from './pages/Profile'
 import { Action } from './components/ui'
-import { categories } from './data/offers'
 
 const routes: Record<string, string> = {
   'sign-in': '/login', 'sign-up': '/signup', 'client-sign-up': '/signup#client-sign-up',
@@ -33,7 +32,6 @@ export default function PublicSite() {
   const root = useRef<HTMLDivElement>(null)
   const [path, search] = (hash.startsWith('#/') ? hash.slice(2) : '').split('?')
   const query = new URLSearchParams(search)
-  const category = Number(query.get('category'))
   const openAction: OpenAction = title => setDialog(title)
 
   useEffect(() => {
@@ -57,7 +55,7 @@ export default function PublicSite() {
 
   return <>
     <div ref={root} tabIndex={-1} key={path} className="animate-dissolve outline-none">
-      {path === 'skills' ? <Browse query={query.get('q') || ''} category={Number.isInteger(category) && categories[category] ? category : 0} book={setDialog} />
+      {path === 'skills' ? <Browse query={query.get('q') || ''} category={query.get('category') || ''} />
         : path === 'profile' ? <ProfilePreview profile={profile} openAction={openAction} />
         : path === 'edit-profile' ? <EditProfile profile={profile} save={setProfile} openAction={openAction} />
         : <Marketplace />}

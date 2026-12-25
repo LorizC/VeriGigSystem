@@ -1,4 +1,6 @@
 const mongoose = require("mongoose");
+const { descriptionProblem, titleProblem } = require("./public/listing-rules");
+const attachments = require("./attachments");
 const escrow = require("./escrow");
 const bookings = require("./bookings");
 const work = require("./work-ui");
@@ -17,7 +19,10 @@ const schema = new mongoose.Schema({
     settledAt: Date, contract: String },
   reviewDue: Date, disputeDue: Date, resolutionDue: Date, reminded: Boolean, claimedBy: String,
   state: { type: String, default: "Open" },
-  applications: [{ _id: false, applicant: String, pitch: String }],
+  // A proposal: cover letter, the freelancer's offered amount and delivery time, and attachment ids.
+  applications: [{ _id: false, applicant: String, pitch: String, bid: Number, timeline: String, files: [String] }],
+  // Files the client attached to a booking request.
+  files: [String],
   worker: String, delivery: String, revision: String,
   chain: [{ _id: false, action: String, role: String, at: Date, hash: String, raw: String,
     blockHash: String, block: Number, address: String, locked: Number, released: Number, refunded: Number, feePaid: Number, feePercent: Number }],
@@ -142,6 +147,10 @@ async function submit(req, res) {
     const skills = clean(req.body.skills, 250);
     const budget = clean(req.body.budget, 8);
     if (!title || !skills || !note || !/^[1-9]\d{0,7}$/.test(budget)) return null;
+    const titleIssue = titleProblem(title);
+    if (titleIssue) return { problem: "Project title: " + titleIssue };
+    const problem = descriptionProblem(note, { min: 10, max: 1000 });
+    if (problem) return { problem: "Deliverable and acceptance criteria: " + problem };
     const categories = list(config.categories);
     const category = req.body.category ?? categories[0];
     const allowed = skillsOf(config.skills);
@@ -192,6 +201,7 @@ async function submit(req, res) {
     }
     const input = listing();
     if (!input) return res.sendStatus(400);
+    if (input.problem) return res.status(400).send(input.problem);
     const current = await Job.findOne({ ...own, state: "Open" }).select("applications budget milestones prefund").lean();
     if (!current) return res.status(409).send("Only open listings without a hired freelancer can be edited. Refresh the page to check the current status.");
     const quoted = current.applications.length > 0;
@@ -214,6 +224,7 @@ async function submit(req, res) {
   if (action === "publish" && client) {
     const input = listing();
     if (!input) return res.sendStatus(400);
+    if (input.problem) return res.status(400).send(input.problem);
     if (!input.limits) return res.status(400).send(input.error || "Check budget and milestone limits.");
     if (config.maxJobs && await Job.countDocuments({ owner: id, state: "Open" }) >= config.maxJobs)
       return res.status(409).send("Close an existing posting before publishing another.");
@@ -232,7 +243,7 @@ async function submit(req, res) {
   if (escrow.actions.includes(action)) return escrow.transition(Job, req, res, note, done);
   // Match role, ownership and current stage in the write to prevent competing transitions.
   const filter = { _id: job };
-  let update, page = "contracts", message;
+  let update, page = "contracts", message, files = [];
   if (freelancer && (action === "apply" || action === "report")) {
     if (!note) return res.sendStatus(400);
     Object.assign(filter, { state: "Open", owner: { $ne: id }, $or: [{ expires: null }, { expires: { $gt: new Date() } }] });
@@ -241,7 +252,17 @@ async function submit(req, res) {
         return res.status(403).send("A verified credential is required. Open Credentials to submit one.");
       filter["applications." + (config.maxProposals - 1)] = { $exists: false };
       filter["applications.applicant"] = { $ne: id };
-      update = { $push: { applications: { applicant: id, pitch: note } } };
+      const problem = descriptionProblem(note, { min: 10, max: 1000 });
+      if (problem) return res.status(400).send("Cover letter: " + problem);
+      // The offered amount defaults to the posted budget; delivery is one of the offering choices.
+      const bid = req.body.bid === undefined || req.body.bid === "" ? null : Number(req.body.bid);
+      if (bid !== null && (!Number.isInteger(bid) || bid < Math.max(1, config.minBudget) || bid > config.maxBudget))
+        return res.status(400).send(`Offer a whole amount from ${Math.max(1, config.minBudget).toLocaleString("en-PH")} to ${config.maxBudget.toLocaleString("en-PH")}.`);
+      const timeline = req.body.timeline === undefined || req.body.timeline === "" ? "" : req.body.timeline;
+      if (timeline && !require("./offerings").deliveries.includes(timeline)) return res.sendStatus(400);
+      files = attachments.ids(req.body.files);
+      if (!files || !await attachments.unclaimed(id, files)) return res.status(400).send("Attach the files again: one of them is no longer available.");
+      update = { $push: { applications: { applicant: id, pitch: note, ...(bid !== null && { bid }), ...(timeline && { timeline }), files } } };
       page = "applications";
       message = "Proposal sent.";
     } else {
@@ -292,6 +313,7 @@ async function submit(req, res) {
     message = await applyPrefund(result, config) ? "Freelancer selected. Your prefunded deposit now funds the first milestone in escrow."
       : "Freelancer selected. The prefunded deposit couldn't be applied and was refunded. Fund the first milestone with test credits to begin.";
   if (action === "select") await req.notify(result.worker, "jobAlerts", "You were selected for " + result.title);
+  if (action === "apply") await attachments.claim(id, files, result._id);
   if (action === "apply") await req.notify(result.owner, "jobAlerts", "New proposal for " + result.title);
   return done(page, message);
 }

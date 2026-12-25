@@ -45,7 +45,7 @@ main > * + .profile-page { margin-top: 18px }
 .profile-page [hidden] { display: none }
 .profile-page :focus-visible { outline: 3px solid var(--link); outline-offset: 3px }
 .profile-page form { margin: 0; border: 0; padding: 0 }
-.profile-page .profile-primary { background: var(--action); color: white }
+.profile-page .profile-primary, #profile-dialog .profile-primary { background: var(--action); color: white }
 .profile-primary:hover { filter: brightness(1.1) }
 .profile-page .profile-hint { font-size: 13px; color: var(--muted); margin-top: 6px; line-height: 1.5 }
 .profile-identity { text-align: center; overflow: hidden; padding-top: 0 }
@@ -185,3 +185,7 @@ main:has(.profile-page) { container-type: inline-size }
   .profile-page .profile-add, .profile-row button, .photo-actions button { min-height: 34px }
   #profile-editor input:not([type=hidden],[type=file]) { font-size: 16px }
 }
+
+/* The editor dialog also sits outside .profile-page (the card-layout My Profile pages), so it carries
+   the same variables itself, in the site's indigo. */
+#profile-dialog { --action:#4f46e5; --link:#4338ca; --soft:#eef2ff; --gap:20px; --pad:clamp(20px, 2vw, 28px) }

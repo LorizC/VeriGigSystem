@@ -110,7 +110,7 @@ function chatWindow(user, full, peer) {
 </div>`;
 }
 
-function staffHeader(pages, section, workspace, logo, role, avatar, unreadId) {
+function staffHeader(pages, section, workspace, logo, role, avatar, unreadId, chatUnread = 0) {
   const labels = {
     overview: "Dashboard", accounts: "Accounts", access: "Moderators",
     settings: "Settings", "auth-logs": "Security", "system-logs": "System logs", escrow: "Escrow", users: "Accounts",
@@ -126,10 +126,11 @@ function staffHeader(pages, section, workspace, logo, role, avatar, unreadId) {
   if (current && !tabs.includes(current)) tabs[4] = current;
   const brand = workspace === "Orbit" ? "VeriGig" : workspace;
   return `<header class="vg-top">
-    <a class="vg-logo" href="/dashboard">${logo ? `<img src="${logo}" width="36" height="36" alt="">` : "<b>V</b>"}${brand}</a>
+    <a class="vg-logo" href="/dashboard"><b>V</b>${brand}</a>
     <nav aria-label="Primary">${tabs.map(([key,[title]]) =>
       `<a href="${url(key)}" ${key === section ? 'aria-current="page"' : ""}>${labels[key] || title}</a>`).join("")}</nav>
     <span class="vg-credit">${role}</span>
+    <a class="vg-msg-link" href="/dashboard/messages" aria-label="Staff messages${chatUnread ? `, ${chatUnread} unread` : ""}" ${section === "messages" ? 'aria-current="page"' : ""}>${icon("chat")}${chatUnread ? `<span class="vg-msg-count" aria-hidden="true">${chatUnread > 9 ? "9+" : chatUnread}</span>` : ""}</a>
     <button popovertarget="notifications" aria-label="Notifications${unreadId ? ", unread updates" : ""}"
       ${unreadId ? `data-unread="${unreadId}"` : ""}>${icon("bell")}</button>
     <button id="menu" popovertarget="sidebar" aria-controls="sidebar" aria-label="Account and workspace menu">${avatar} &#9662;</button>
@@ -218,12 +219,14 @@ ${["bookings","contracts"].includes(section) ? '<link rel="stylesheet" href="/as
 ${["account","member","staff-profile","preview"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
 ${clientWs ? '<link rel="stylesheet" href="/assets/client.css">' : ""}
 ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : ""}
+${section === "account" || section === "edit-profile" ? '<script defer src="/assets/profile-rules.js"></script>' : ""}
 <script defer src="/assets/session.js" data-page="${context.pageId || ""}" data-idle="${context.idleMs || ""}"></script>
 <script defer src="/assets/dashboard.js"></script>
-${staffChat ? '<link rel="stylesheet" href="/assets/staff-chat.css"><script defer src="/assets/staff-chat.js"></script>' : ""}
+${staffChat && section === "messages" ? '<link rel="stylesheet" href="/assets/staff-chat.css"><script defer src="/assets/staff-chat.js"></script>' : ""}
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
 ${topNav || (section === "member" && context.market?.member?.side === "freelancer") ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}
 ${vg ? '<script defer src="/assets/freelancer.js"></script>' : ""}
+${vg ? '<script defer src="/assets/listing-rules.js"></script><script defer src="/assets/attachments.js"></script>' : ""}
 ${section === "inbox" && context.dm ? '<link rel="stylesheet" href="/assets/inbox.css"><script defer src="/assets/inbox.js"></script>' : ""}
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
 <body class="${vg ? "freelancer vg-shell" + (clientWs ? " client-shell" : "") : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
@@ -248,7 +251,7 @@ ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
 <div id="workspace">
 ${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread) :
   clientWs ? require("./client-pages").header(context, avatar, icon, unread) :
-  staffChat ? staffHeader(pages, section, esc(workspace), config.logo === "Orbit" ? "" : logo, heading, avatar, unread && latest._id) : `<header>
+  staffChat ? staffHeader(pages, section, esc(workspace), config.logo === "Orbit" ? "" : logo, heading, avatar, unread && latest._id, context.chatUnread) : `<header>
   <button id="menu" aria-label="Toggle sidebar" aria-controls="sidebar">${icon("menu")}</button>
   <h1>${title}</h1>
   <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"
@@ -281,9 +284,9 @@ ${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
   ${user.role === "moderator" && user.accessUntil ? `<p class="notice">Moderator access ends ${accessDate(user.accessUntil)} (Manila).</p>` : ""}
   ${notice ? flashPopup(notice, context.noticeTone, esc) : ""}
   ${section === "account" ? freelancer ? require("./freelancer-pages").account(context, icon) :
-    clientWs && context.extra?.sums ? require("./client-pages").account(context, icon) : require("./profile").render(context, icon, heading) : pageContent(context)}
+    clientWs && context.extra?.sums ? require("./client-pages").account(context, icon) :
+      staffChat ? require("./profile").staffAccount(context, icon, heading) : require("./profile").render(context, icon, heading) : pageContent(context)}
 </main></div>
-${staffChat && section !== "messages" ? chatWindow(user, false) : ""}
 <dialog id="confirm-action" aria-labelledby="confirm-title" aria-describedby="confirm-message">
   <h2 id="confirm-title"></h2>
   <p id="confirm-message"></p>
@@ -456,7 +459,25 @@ function settingsPanel(ctx, workspace) {
   return require("./system-settings").render(ctx, workspacePanel, grantPanel);
 }
 
-module.exports = { renderDashboard };
+// The freelancer account menu as data, for pages outside the dashboard (the React credentials page):
+// the same groups and order as sidebarLinks, each item with its icon markup.
+function accountMenu(pages, current, badges = {}) {
+  const mode = "freelancer";
+  const permitted = new Map(pages.filter(([key]) => !workspaceHidden[mode].includes(key)));
+  const item = (href, label, glyph, extra = {}) => ({ href, label, icon: icon(glyph), current: href === current, ...extra });
+  const groups = [];
+  if (permitted.has("overview")) groups.push({ title: "", items: [item("/dashboard", permitted.get("overview")[0], permitted.get("overview")[1])] });
+  const categories = [...sidebarCategories.filter(([title]) => title === "Personal"), ...sidebarCategories.filter(([title]) => title !== "Personal")];
+  for (const [title, keys] of categories) {
+    const items = keys.filter(key => permitted.has(key)).map(key => item(url(key), permitted.get(key)[0], permitted.get(key)[1], badges[key] ? { badge: badges[key] } : {}));
+    if (title === "Personal") items.unshift(item("/dashboard/account", "My Profile", "profile"),
+      item("/dashboard/edit-profile#wallet", "MetaMask Wallet Settings", "wallet"), item("/credentials", "Verified Documents", "shield"));
+    if (items.length) groups.push({ title, items });
+  }
+  return { groups, settings: icon("settings"), logout: icon("logout"), chat: icon("chat"), bell: icon("bell") };
+}
+
+module.exports = { renderDashboard, accountMenu };
 
 const accessDate = value => value ? value.toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" }) : "Permanent";
 const verbs = { suspend: "Suspended", reactivate: "Reactivated", delete: "Deleted", expire: "Expired", grant: "Granted", update: "Updated", revoke: "Revoked", migrate: "Migrated Auditor to" };

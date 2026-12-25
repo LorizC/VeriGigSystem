@@ -7,8 +7,8 @@ const originalLogo = preview.src;
 document.getElementById("logo-reset").addEventListener("click", () => {
   picker.value = "";
   picker.setCustomValidity("");
-  logoField.value = "Orbit";
-  preview.src = "/assets/Orbit.svg";
+  logoField.value = "VeriGig";
+  preview.src = "/assets/VeriGig.svg";
   message.textContent = "Save changes to restore the default logo.";
 });
 

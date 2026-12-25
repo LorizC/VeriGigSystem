@@ -268,4 +268,63 @@ function member(view, esc, icon, csrf) {
   </div>`;
 }
 
-module.exports = { render, member, staff, editor, socialList, historyPanel, reputationPanel };
+// My Profile for System Admins and Moderators, in the same card layout as the freelancer and client
+// profiles (freelancer.css): a hero card, access details on the left, account details on the right.
+function staffAccount({ user, csrf, esc }, icon, role) {
+  const features = require("./features");
+  const { permissionGroups } = require("./access-policy");
+  const { pill, avatar } = require("./freelancer-pages").helpers;
+  const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ") || user.name;
+  const parts = fullName.trim().split(/\s+/);
+  const initials = esc((parts[0][0] + (parts.length > 1 ? parts.at(-1)[0] : "")).toUpperCase());
+  const day = value => value ? new Date(value).toLocaleDateString("en-PH", { dateStyle: "long", timeZone: "Asia/Manila" }) : "";
+  const openEditor = key => `type="button" data-edit="${key}" aria-haspopup="dialog" aria-controls="profile-dialog"`;
+  const shortcut = (glyph, path, text) => `<a href="/dashboard/${path}">${icon(glyph)}${text}${icon("chevron")}</a>`;
+  const admin = user.role === "systemadmin";
+  const granted = admin ? [] : (user.permissions || []).filter(key => Object.hasOwn(features.moderator, key));
+  const groups = admin ? [] : permissionGroups(granted);
+  const since = user.createdAt || user._id?.getTimestamp?.();
+  const sub = [user.city && esc(user.city), since && "Staff since " + day(since)].filter(Boolean);
+  return `<section class="vg-home vg-page staff-account">
+    <article class="vg-card vg-hero">
+      <div class="profile-portrait vg-portrait">${avatar(user.profilePhoto, fullName, esc, "xl")}
+        <button ${openEditor("photo")} aria-label="Change profile photo">${icon("camera")}</button></div>
+      <div class="vg-hero-text">
+        <div class="vg-rowline"><h1>${esc(fullName)}</h1>${pill("✓ " + esc(role), "mint")}</div>
+        <p class="vg-sub">${sub.join(" · ") || `<button class="vg-link" ${openEditor("city")}>Add your city</button>`}</p>
+        <p class="vg-sub">${user.username ? "@" + esc(user.username) : `<button class="vg-link" ${openEditor("username")}>Add a username</button>`}</p>
+      </div>
+      <div class="vg-actions"><button class="vg-btn black" ${openEditor("username")}>Edit Profile</button></div>
+    </article>
+    <div class="vg-columns">
+      <div class="vg-feed">
+        <article class="vg-card"><div class="vg-rowline vg-between"><h2>Access &amp; Permissions</h2>
+          ${admin ? pill("Full access", "blue") : pill(`${granted.length} of ${Object.keys(features.moderator).length} permissions`, "blue")}</div>
+          ${admin ? `<p class="vg-empty">System Admins can manage accounts, moderators, settings, announcements and every review area.</p>` :
+            groups.map(({ title, keys }) => `<div class="vg-line"><div><b>${esc(title)}</b><small>${keys.map(key => esc(features.moderator[key])).join(" · ")}</small></div>
+              ${pill(keys.length + (keys.length === 1 ? " permission" : " permissions"))}</div>`).join("") ||
+            '<p class="vg-empty">No permissions granted yet. A System Admin can grant them in Moderator management.</p>'}
+          ${!admin && user.accessUntil ? `<div class="vg-line"><div><small>Access ends</small><b>${esc(day(user.accessUntil))}</b></div>${pill("Temporary", "gold")}</div>` : ""}
+        </article>
+      </div>
+      <div class="vg-side">
+        <article class="vg-card"><h2>Account Details</h2>
+          <div class="vg-line"><div><small>Sign-in email</small><b>${esc(user.email)}</b></div>${user.emailVerified !== false ? pill("✓ Verified", "mint") : ""}</div>
+          <div class="vg-line"><div><small>Contact Number</small><b>${user.contactPhone ? esc(user.contactPhone) : "Not added"}</b></div>
+            <button class="vg-link" ${openEditor("contactPhone")}>${user.contactPhone ? "Edit" : "Add"}</button></div>
+          <div class="vg-line"><div><small>City or municipality</small><b>${user.city ? esc(user.city) : "Not added"}</b></div>
+            <button class="vg-link" ${openEditor("city")}>${user.city ? "Edit" : "Add"}</button></div>
+          <div class="vg-line"><div><small>Role</small><b>${esc(role)}</b></div></div>
+          <p class="vg-hint">Your sign-in email can't be changed here.</p>
+        </article>
+        <nav class="vg-card profile-links" aria-label="Account shortcuts">
+          ${shortcut("settings", "preferences", "Personal settings")}${shortcut("shield", "preferences#password", "Change password")}
+          ${shortcut("clock", "my-log", "My activity")}${shortcut("chat", "messages", "Staff messages")}
+        </nav>
+      </div>
+    </div>
+    ${editor(user, csrf, esc, icon, false, initials)}
+  </section>`;
+}
+
+module.exports = { render, member, staff, editor, socialList, historyPanel, reputationPanel, staffAccount };

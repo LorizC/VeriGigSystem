@@ -13,6 +13,10 @@ const deliveries = ["1–3 Days", "3–5 Days", "5–7 Days", "7–10 Days", "2�
 const plans = { 1: "1 Milestone (100%)", 2: "2 Milestones (50% / 50%)", 3: "3 Milestones (30% / 40% / 30%)" };
 const limit = 10;
 const validId = id => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
+// Service description rules, shared with the browser (public/listing-rules.js).
+const { descriptionProblem: rule, titleProblem } = require("./public/listing-rules");
+const descriptionRules = { min: 10, max: 600 };
+const descriptionProblem = value => rule(value, descriptionRules);
 const text = (value, max) => typeof value === "string" && value.trim().length <= max ? value.trim() : null;
 
 function own(owner, filter = {}) {
@@ -51,6 +55,10 @@ async function submit(req, res) {
   const price = Number(body.price);
   const categories = list(config.categories);
   const milestones = Number(body.milestones);
+  const titleIssue = title === null ? "Keep the title to 90 characters or fewer." : titleProblem(title);
+  if (titleIssue) return done("Skill title: " + titleIssue, "/dashboard/skills" + (validId(id) ? "?edit=" + id : "") + "#offering-form");
+  const problem = description === null ? "Keep the description to 600 characters or fewer." : descriptionProblem(description);
+  if (title && problem) return done(problem, "/dashboard/skills" + (validId(id) ? "?edit=" + id : "") + "#offering-form");
   if (!title || !description || !categories.includes(body.category) || !deliveries.includes(body.delivery) ||
       !Object.hasOwn(plans, milestones) || !Number.isInteger(price) ||
       price < Math.max(1, config.minBudget) || price > config.maxBudget)
@@ -72,4 +80,4 @@ async function submit(req, res) {
   return done("Skill offering published. It is now live and searchable.");
 }
 
-module.exports = { Offering, deliveries, plans, limit, own, hires, submit, validId };
+module.exports = { Offering, deliveries, plans, limit, own, hires, submit, validId, descriptionProblem, descriptionRules };

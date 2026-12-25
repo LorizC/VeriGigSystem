@@ -1,25 +1,11 @@
-/* Shared VeriGig navigation, sized for the staff workspace. */
-@media (min-width:1051px) {
-  body.staff { --gutter:max(5.55vw, (100vw - 1280px) / 2) }
-}
-.staff .vg-top { font-size:14px; min-height:74px }
-.staff .vg-logo { font-size:20px; overflow-wrap:anywhere; line-height:1.15 }
-.staff .vg-logo :is(b,img), .staff .vg-top .avatar { width:36px; height:36px; flex:none }
-.staff .vg-logo b { font-size:19px }
-.staff .vg-top .avatar { font-size:13px }
+/* The staff workspace uses the same top bar as clients and freelancers (.vg-top in freelancer.css);
+   only the role pill and the account menu need these touches. */
+.staff .vg-logo img { width:31px; height:31px; flex:none; border-radius:9px }
 .staff .vg-identity a { margin:0 0 0 auto; flex:none; color:var(--vg) }
-.staff .vg-top nav { min-width:0; overflow-x:auto; scrollbar-width:thin }
-.staff .vg-credit { font-size:12px; font-weight:600; padding:4px 12px }
+.staff .vg-top nav { min-width:0; overflow-x:auto; scrollbar-width:none }
 .staff :is(#sidebar,#notifications,#settings,dialog) { border-radius:18px }
-@media (min-width:891px) {
-  .staff :is(#sidebar,#notifications,#settings) { top:66px }
-}
-@media (max-width:560px) {
-  .staff .vg-top { font-size:13px; gap:5px }
-  .staff .vg-top .vg-credit { display:none }
-}
 
-.staff main { padding-bottom:86px; font-size:15px }
+.staff main { font-size:15px }
 .staff-path {
   display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px;
   margin:0 0 14px; font-size:12px; font-weight:500; color:var(--muted)
@@ -282,3 +268,102 @@
   .staff-charts,.staff-rail { display:block }
   .staff main { padding:0 }
 }
+
+/* Credential review: assisted verification Result dialog (credentials.js, credential-result.js) */
+.credential-actions button.credential-result-open { background:#eef2ff; color:#3b30d1 }
+.credential-result { width:min(640px, calc(100vw - 28px)); max-height:min(86vh, 900px); padding:0; border:1px solid var(--line); border-radius:20px; background:var(--panel); color:var(--ink); box-shadow:0 24px 60px #0c163e40; overflow:auto }
+.credential-result::backdrop { background:#120f1d88 }
+.credential-result-head { position:sticky; top:0; z-index:1; display:flex; justify-content:space-between; align-items:start; gap:12px; padding:20px 22px 14px; background:var(--panel); border-bottom:1px solid var(--line) }
+.credential-result-head small { color:var(--muted); letter-spacing:.08em }
+.credential-result-head h2 { margin:4px 0 0; font-size:18px; line-height:1.25; overflow-wrap:anywhere }
+.credential-result-close { width:34px; height:34px; padding:0; justify-content:center; border-radius:50%; font-size:20px; color:var(--muted); flex:none }
+.credential-result-body { display:grid; gap:18px; padding:18px 22px 4px }
+.credential-result-body h3 { margin:0 0 8px; font-size:13px; letter-spacing:.02em }
+.credential-result-note { margin:0; padding:12px 22px 18px; font-size:12px; color:var(--muted) }
+.cr-verdict { display:grid; gap:3px; padding:13px 15px; border-radius:13px; font-size:13px }
+.cr-verdict strong { font-size:14px }
+.cr-verdict.ok { background:#ecfdf5; color:#065f46 }
+.cr-verdict.bad { background:#fef2f2; color:#991b1b }
+.cr-verdict.warn { background:#fffbeb; color:#92400e }
+.cr-verdict.neutral { background:var(--bg); color:var(--ink) }
+.cr-list { margin:0; display:grid; gap:0; border:1px solid var(--line); border-radius:12px; overflow:hidden }
+.cr-row { display:grid; grid-template-columns:150px minmax(0,1fr); gap:12px; padding:9px 12px; font-size:13px }
+.cr-row + .cr-row { border-top:1px solid var(--line) }
+.cr-row dt { color:var(--muted); font-weight:600 }
+.cr-row dd { margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; overflow-wrap:anywhere; min-width:0 }
+.cr-row code { font-size:11px; color:var(--muted); word-break:break-all }
+.cr-badge { display:inline-block; padding:2px 8px; border-radius:20px; font-size:11px; font-weight:700; white-space:nowrap }
+.cr-badge.ok { background:#dcfce7; color:#047857 }
+.cr-badge.bad { background:#ffe4ea; color:#a32339 }
+.cr-badge.warn { background:#fff6da; color:#975400 }
+.cr-badge.neutral { background:var(--bg); color:var(--muted); border:1px solid var(--line) }
+.cr-checks { list-style:none; margin:0; padding:0; display:grid; gap:8px }
+.cr-checks li { display:flex; gap:10px; align-items:start; font-size:13px }
+.cr-checks li > div { display:grid; gap:2px; min-width:0 }
+.cr-checks small { color:var(--muted); font-size:12px; overflow-wrap:anywhere; text-transform:none; letter-spacing:normal; font-weight:400 }
+.cr-hint { margin:0 0 8px; font-size:12px; color:var(--muted) }
+.cr-ipfs { display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; margin-top:10px; font-size:13px }
+.cr-ipfs small { flex-basis:100%; color:var(--muted); font-size:12px; text-transform:none; letter-spacing:normal; font-weight:400 }
+.cr-ipfs a { color:var(--vg); font-weight:600 }
+.cr-lookup { background:var(--accent); color:white; padding:9px 15px; font-size:13px }
+.cr-lookup:disabled { opacity:.7; cursor:progress }
+.cr-error { color:#a32339; font-size:13px }
+@media(max-width:560px) { .cr-row { grid-template-columns:minmax(0,1fr); gap:2px } }
+
+/* Credential Result card (credentials.js resultCard, credential-result.js) */
+.credential-result.cr-card { width:min(1200px, calc(100vw - 28px)); max-height:92vh; position:fixed }
+.cr-card .credential-result-close { position:absolute; top:14px; right:14px; z-index:3; background:var(--panel) }
+.cr-card-body { padding:22px 24px 20px }
+.cr-loading, .cr-card-body > .cr-error { margin:30px 0; text-align:center; color:var(--muted) }
+.cr-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:14px 24px; padding:0 40px 18px 0; border-bottom:1px solid var(--line); margin-bottom:18px }
+.cr-head small { color:var(--muted); letter-spacing:.08em; text-transform:uppercase; font-size:11px; font-weight:700 }
+.cr-head h2 { margin:4px 0; font-size:20px; overflow-wrap:anywhere }
+.cr-head p { margin:0; color:var(--muted); font-size:14px }
+.cr-head-side { display:flex; flex-wrap:wrap; align-items:center; gap:10px 14px }
+.cr-decide { display:flex; gap:10px; margin:0; padding:0; border:0; background:none; box-shadow:none }
+.cr-decide button { padding:11px 18px; border-radius:12px; font-weight:700; font-size:14px; border:0; cursor:pointer }
+.cr-verify { background:#4f46e5; color:#fff }
+.cr-verify:hover { background:#4338ca }
+.cr-reject { background:#fff1f2; color:#be123c; border:1px solid #fecdd3 !important }
+.cr-reject:hover { background:#ffe4e6 }
+.cr-decided { margin:0; color:var(--muted); font-size:13px }
+.cr-layout { display:grid; grid-template-columns:minmax(0,1.1fr) minmax(0,1fr); gap:22px; align-items:start }
+.cr-viewer { position:sticky; top:0; display:grid; gap:10px; min-width:0 }
+.cr-viewer h3 { margin:0; font-size:13px }
+.cr-frame { width:100%; height:min(70vh, 820px); border:1px solid var(--line); border-radius:12px; background:#f4f4f7 }
+.cr-image { width:100%; max-height:70vh; object-fit:contain; border:1px solid var(--line); border-radius:12px; background:#f4f4f7 }
+.cr-source, .cr-text { margin:0; max-height:68vh; overflow:auto; padding:14px; border:1px solid var(--line); border-radius:12px; background:var(--bg); font:12px/1.55 ui-monospace, SFMono-Regular, Consolas, monospace; white-space:pre-wrap; overflow-wrap:anywhere }
+.cr-text { max-height:300px; font-size:13px; line-height:1.6; font-family:inherit }
+.cr-viewer-empty { margin:0; padding:30px; text-align:center; color:var(--muted); border:1px dashed var(--line); border-radius:12px }
+.cr-results { min-width:0 }
+.cr-results .credential-result-body { padding:0 }
+.cr-results .credential-result-note { padding:14px 0 0 }
+.cr-source-tag { display:block; margin-top:2px; font-size:11px; font-weight:500; color:var(--muted); opacity:.8; text-transform:none !important; letter-spacing:normal !important }
+.cr-compare { display:grid; border:1px solid var(--line); border-radius:12px; overflow:hidden }
+.cr-compare-row { display:grid; grid-template-columns:120px minmax(0,1fr) minmax(0,1fr) 78px; gap:10px; align-items:start; padding:10px 12px; font-size:13px }
+.cr-compare-row + .cr-compare-row { border-top:1px solid var(--line) }
+.cr-compare-row small { display:block; color:var(--muted); font-size:11px; font-weight:600; text-transform:none; letter-spacing:normal }
+.cr-compare-row span { overflow-wrap:anywhere }
+.cr-compare-label { display:grid; gap:2px; justify-items:start; text-align:left }
+.cr-compare-label b, .cr-compare-label small { display:block; float:none; text-align:left }
+.cr-compare-state { justify-self:end }
+@media(max-width:980px) { .cr-layout { grid-template-columns:minmax(0,1fr) } .cr-viewer { position:static } .cr-frame { height:60vh } }
+@media(max-width:640px) {
+  .cr-card-body { padding:18px 16px }
+  .cr-compare-row { grid-template-columns:minmax(0,1fr) auto }
+  .cr-compare-file, .cr-compare-sub { grid-column:1 / -1 }
+  .cr-compare-state { grid-row:1; grid-column:2 }
+  .cr-decide { width:100% } .cr-decide button { flex:1 }
+}
+
+/* The credential Result card and its panes scroll without a visible scrollbar. */
+.credential-result, .credential-result :is(.cr-source, .cr-text) { scrollbar-width:none; -ms-overflow-style:none }
+:is(.credential-result, .credential-result .cr-source, .credential-result .cr-text)::-webkit-scrollbar { display:none }
+
+/* Public badge title chosen when verifying (Result card and queue rows). */
+.cr-decide { align-items:center; flex-wrap:wrap }
+.cr-badge { display:flex; align-items:center; gap:8px; margin:0; font-size:12px; font-weight:700; color:var(--muted) }
+.cr-badge select, .credential-actions select { min-height:42px; padding:0 34px 0 12px; border:1px solid var(--line); border-radius:12px; background-color:#f6f5f2; font:600 13px/1 inherit; color:inherit; max-width:260px }
+.credential-actions select { min-height:34px; border-radius:10px; font-size:12px; max-width:210px }
+.cr-badge select:focus-visible, .credential-actions select:focus-visible { outline:2px solid #4f46e5; outline-offset:1px }
+@media (max-width:760px) { .cr-badge { width:100% } .cr-badge select { flex:1; max-width:none } }

@@ -92,8 +92,8 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
     urls.current.delete(draft.url)
   }
   function acceptable(file: File) {
-    return /\.(pdf|png|jpe?g)$/i.test(file.name) && file.size > 0 && file.size <= limit * 1048576 &&
-      (!api || formats.split(', ').includes(fileFormat(file)))
+    return /\.(pdf|png|jpe?g|json|jsonld|jwt)$/i.test(file.name) && file.size > 0 && file.size <= limit * 1048576 &&
+      (!api || fileFormat(file) === 'VC' || formats.split(', ').includes(fileFormat(file)))
   }
 
   function add(list: FileList | null) {
@@ -186,9 +186,9 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
       {welcome && <Notification title="Email verified" message="Your freelancer account is ready. Upload your credentials for review." action="Continue" onClose={() => setWelcome(false)} />}
       {submitted > 0 && <Notification title="Documents submitted" message={`${submitted === 1 ? 'Your credential is' : `${submitted} credentials are`} now waiting for review. You can view, replace or remove ${submitted === 1 ? 'it' : 'them'} under Submitted credentials.`} action="Continue" onClose={() => setSubmitted(0)} />}
       {confirm && <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />}
-      <input ref={fileInput} type="file" accept=".pdf,.png,.jpg,.jpeg" multiple hidden onChange={event => { add(event.target.files); event.target.value = '' }} />
-      <input ref={replaceInput} type="file" accept=".pdf,.png,.jpg,.jpeg" hidden onChange={event => { void replace(event.target.files?.[0]); event.target.value = '' }} />
-      <main className="mx-auto flex max-w-[1128px] flex-col gap-6 px-4 pt-8 pb-14 sm:px-6 sm:pt-11">
+      <input ref={fileInput} type="file" accept=".pdf,.png,.jpg,.jpeg,.json,.jsonld,.jwt" multiple hidden onChange={event => { add(event.target.files); event.target.value = '' }} />
+      <input ref={replaceInput} type="file" accept=".pdf,.png,.jpg,.jpeg,.json,.jsonld,.jwt" hidden onChange={event => { void replace(event.target.files?.[0]); event.target.value = '' }} />
+      <main className={api ? 'ws-main flex flex-col gap-6' : 'mx-auto flex max-w-[1128px] flex-col gap-6 px-4 pt-8 pb-14 sm:px-6 sm:pt-11'}>
         <div className="flex flex-col items-start gap-2">
           <Badge>Step 2 · Required Before Posting Skill Offerings</Badge>
           <h1 tabIndex={-1} className="font-bold-face text-[clamp(24px,6vw,30px)] leading-tight font-bold">Verify your credentials &amp; documents</h1>
@@ -203,7 +203,7 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
               </div>
               <button type="button" onClick={() => fileInput.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true) }} onDragLeave={() => setDragging(false)} onDrop={event => { event.preventDefault(); setDragging(false); add(event.dataTransfer.files) }} className={`flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-[1.5px] border-dashed border-accent px-4 py-9 text-center hover:bg-indigo-100 sm:px-6 ${dragging ? 'bg-indigo-100' : 'bg-indigo-wash'}`}>
                 <span className="font-bold-face text-[15px] font-bold text-accent">Drop your Diploma, Certificate, or License here</span>
-                <span className="text-[12px] text-[#525260]">or click to browse · {formats} up to {limit} MB per file</span>
+                <span className="text-[12px] text-[#525260]">or click to browse · {formats} up to {limit} MB per file · or a W3C Verifiable Credential (.json, .jwt)</span>
               </button>
               {drafts.length > 0 && (
                 <ul aria-label="Files ready to submit" className="flex flex-col gap-3">
@@ -241,12 +241,12 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                       {api
                         ? <a href={`/dashboard/documents/${record.id}?view=1`} target="_blank" rel="noopener noreferrer" className={actionButton} aria-label={`View ${record.title}`}>View</a>
                         : <button type="button" className={actionButton} onClick={() => setListMessage(offlineMessage)}>View</button>}
-                      <button type="button" disabled={working} className={actionButton} aria-label={`Replace ${record.title}`}
-                        onClick={() => record.status === 'Verified'
-                          ? setConfirm({ title: 'Replace a verified file?', message: `“${record.title}” will lose its Verified status and go back to the review queue.`, action: 'Choose new file', run: () => chooseReplacement({ record }) })
-                          : chooseReplacement({ record })}>Replace</button>
+                      {record.status === 'Pending' && <button type="button" disabled={working} className={actionButton} aria-label={`Replace ${record.title}`}
+                        onClick={() => chooseReplacement({ record })}>Replace</button>}
                       <button type="button" disabled={working} className={removeButton} aria-label={`Remove ${record.title}`}
-                        onClick={() => setConfirm({ title: 'Remove this credential?', message: `“${record.title}” will be deleted and reviewers will no longer see it.`, action: 'Remove credential', danger: true, run: () => void removeRecord(record) })}>Remove</button>
+                        onClick={() => setConfirm({ title: 'Remove this credential?', message: record.status === 'Verified'
+                          ? `“${record.title}” will be deleted and its public badge${record.badge ? ` “${record.badge}”` : ''} will disappear from your profile. To get it back you'll need to upload it and be verified again.`
+                          : `“${record.title}” will be deleted and reviewers will no longer see it.`, action: 'Remove credential', danger: true, run: () => void removeRecord(record) })}>Remove</button>
                     </>}>
                       <div className="flex min-w-0 flex-col items-start gap-1.5">
                         <p className="max-w-full truncate font-semibold-face text-[14px] font-semibold" title={record.title}>{record.title}</p>
@@ -254,6 +254,8 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                           <Badge tone={statusTone[record.status]}>{working ? 'Updating…' : statusLabel[record.status]}</Badge>
                           <span>{record.format}{record.submitted && ` · ${new Date(record.submitted).toLocaleDateString(undefined, { dateStyle: 'medium' })}`}</span>
                         </div>
+                        {record.status === 'Verified' && <p className="text-[12px] text-muted">{record.badge ? <>Public badge: <b className="font-semibold-face font-semibold text-ink">✓ {record.badge}</b> · </> : null}Clients can open this file from your badge. Reviewed files can't be replaced.</p>}
+                        {(record.status === 'Rejected' || record.status === 'Expired') && <p className="text-[12px] text-muted">Reviewed files can't be replaced. Remove it and upload a new file to submit again.</p>}
                       </div>
                     </Row>
                   })}

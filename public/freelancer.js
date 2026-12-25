@@ -496,3 +496,54 @@
     refresh();
   }
 })();
+
+
+// Booking card form: choosing an offering fills its deal (price, delivery, milestones), sets the
+// minimum budget and suggests a title; "Schedule for later" shows the start date.
+(() => {
+  for (const dialog of document.querySelectorAll("[data-booking-card]")) {
+    const form = dialog.querySelector("form");
+    const pick = form.querySelector("[data-offering]"), budget = form.querySelector("[data-budget]");
+    const deal = dialog.querySelector("[data-offering-deal]"), mode = form.querySelector("[data-mode]");
+    const date = form.querySelector("[data-date]");
+    const money = value => new Intl.NumberFormat("en-PH", { maximumFractionDigits: 0 }).format(value);
+    function offering() {
+      const option = pick.selectedOptions[0];
+      budget.min = option.dataset.min;
+      if (option.value && Number(budget.value) < Number(option.dataset.min)) budget.value = option.dataset.min;
+      deal.hidden = !option.value;
+      if (option.value) {
+        deal.querySelector("[data-deal-price]").textContent = money(option.dataset.min);
+        deal.querySelector("[data-deal-delivery]").textContent = option.dataset.delivery;
+        deal.querySelector("[data-deal-milestones]").textContent = option.dataset.milestones;
+        if (!form.elements.title.value.trim()) {
+          form.elements.title.value = option.dataset.title.slice(0, 90);
+          form.elements.title.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      }
+    }
+    function schedule() {
+      const later = mode.value === "scheduled";
+      date.hidden = !later;
+      date.querySelector("input").disabled = !later;
+    }
+    pick.addEventListener("change", offering);
+    mode.addEventListener("change", schedule);
+    for (const button of document.querySelectorAll(`[data-open="${dialog.id}"]`))
+      button.addEventListener("click", () => {
+        pick.value = button.dataset.offeringPick || "";
+        offering();
+      });
+    offering(); schedule();
+    // Book with Escrow on the landing page opens this card with the offering and project details filled in.
+    const params = new URLSearchParams(location.search);
+    if (params.has("book") && !dialog.open) {
+      if ([...pick.options].some(option => option.value === params.get("book"))) { pick.value = params.get("book"); offering(); }
+      const details = (params.get("details") || "").replace(/[^\p{L}\p{M}0-9\s.!@^~,'’&/]/gu, "").slice(0, 1000);
+      if (details) { form.elements.note.value = details; form.elements.note.dispatchEvent(new Event("input", { bubbles: true })); }
+      params.delete("book"); params.delete("details");
+      history.replaceState(null, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
+      dialog.showModal();
+    }
+  }
+})();

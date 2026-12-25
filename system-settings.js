@@ -6,7 +6,7 @@ const choice = (label, options) => ({ label, options, value: options[0] });
 const text = (label, value = "", max = 250) => ({ label, value, max });
 const tabs = {
   general: ["General", "Branding and public information", {
-    logo: text("Logo and favicon", "Orbit"),
+    logo: text("Logo and favicon", "VeriGig"),
     language: choice("Language and regional formatting", ["en-PH", "en-US", "en-GB"]),
     zone: choice("Time zone for notices and settings history", ["Asia/Manila", "UTC", "Asia/Singapore", "America/New_York", "Europe/London"]),
     support: text("Support email", "", 254),
@@ -40,7 +40,7 @@ const tabs = {
     reviewDeletion: toggle("Require System Admin approval for account deletion"),
   }],
   projects: ["Projects & skills", "Job posting rules", {
-    categories: text("Project categories, separated by commas", "Design, Development, Writing, Marketing, Video & Animation, Photography, Data & AI, Virtual Assistance, Finance & Accounting, Other", 500),
+    categories: text("Project categories, separated by commas", "Design, Development, Writing, Marketing, Video & Animation, Photography, Tech & Web, Virtual Assistance, Finance & Accounting, Other", 500),
     skills: text("Allowed skills, separated by commas · blank allows any", "", 1000),
     minBudget: number("Minimum project budget", 1, 1, 99999999),
     maxBudget: number("Maximum project budget", 99999999, 1, 99999999),
@@ -92,7 +92,7 @@ const defaults = Object.fromEntries(Object.entries(fields).map(([key, field]) =>
 const list = value => value.split(",").map(entry => entry.trim()).filter(Boolean);
 const day = 86400000;
 
-const presets = ["Orbit", "Check", "Briefcase"];
+const presets = ["VeriGig", "Orbit", "Check", "Briefcase"];
 function logoUrl(value) {
   return presets.includes(value) ? `/assets/${value}.svg` : value;
 }

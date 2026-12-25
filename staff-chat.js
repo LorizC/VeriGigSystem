@@ -100,4 +100,20 @@ function install(app, authenticated, User, rateLimit) {
   });
 }
 
-module.exports = { install, profile, peerFilter };
+// How many staff members have unread messages for this user, for the header's messages icon.
+async function unreadCount(User, user) {
+  const filter = peerFilter(user);
+  if (!filter) return 0;
+  const peers = await User.find({ ...filter, _id: { $ne: user._id } }).select("role").lean();
+  const id = String(user._id);
+  const ids = role => peers.filter(p => p.role === role).map(p => String(p._id));
+  const moderators = ids("moderator");
+  const scope = user.role === "systemadmin" ? { systemadmin: id } : {
+    $or: [{ moderator: id, systemadmin: { $in: ids("systemadmin") } },
+      { moderator: id, moderatorPeer: { $in: moderators } },
+      { moderatorPeer: id, moderator: { $in: moderators } }],
+  };
+  return (await Message.distinct("sender", { ...scope, unread: true, sender: { $ne: id } })).length;
+}
+
+module.exports = { install, profile, peerFilter, unreadCount };

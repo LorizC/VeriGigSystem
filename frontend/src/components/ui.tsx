@@ -56,7 +56,7 @@ export function MarketHeader({ browse = false }: { browse?: boolean }) {
       <Logo />
       <nav aria-label="Main navigation" className="col-span-2 row-start-2 flex items-center justify-center gap-7 text-[13px] md:col-span-1 md:col-start-2 md:row-start-1">
         <a href="#/" aria-current={!browse ? 'page' : undefined} className={`inline-flex min-h-11 items-center ${browse ? 'text-[#3f3f4b]' : 'font-semi font-semibold'}`}>Home</a>
-        <a href={browse ? '#/skills' : '#skill-offerings'} aria-current={browse ? 'page' : undefined} className={`relative inline-flex min-h-11 items-center ${browse ? 'font-semi font-semibold after:absolute after:bottom-1 after:left-1/4 after:h-0.5 after:w-1/2 after:bg-accent' : 'text-[#3f3f4b]'}`}>Skill Offerings</a>
+        <a href="#/skills" aria-current={browse ? 'page' : undefined} className={`relative inline-flex min-h-11 items-center ${browse ? 'font-semi font-semibold after:absolute after:bottom-1 after:left-1/4 after:h-0.5 after:w-1/2 after:bg-accent' : 'text-[#3f3f4b]'}`}>Skill Offerings</a>
       </nav>
       <div className="col-start-2 row-start-1 flex items-center justify-end gap-1 md:col-start-3 md:gap-3"><Action kind="plain" className="px-2 sm:px-4" href="/login">Log in</Action><Action className="px-3 sm:px-4" href="/signup#sign-up">Post a skill</Action></div>
     </div>

@@ -61,7 +61,7 @@ async function load(Job, user, section, query, config) {
   await Job.updateMany({ ...filter, state: "Requested", starts: { $lte: now } }, { $set: { state: "Expired" } });
   const search = work.searchFilter(filter, query.q, ["title"]);
   const page = /^[1-9]\d{0,4}$/.test(String(query.page)) ? Number(query.page) : 1;
-  const rows = await Job.find(filter).select("title owner invited starts state budget currency brief bookingType")
+  const rows = await Job.find(filter).select("title owner invited starts state budget currency brief bookingType files")
     .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * 10).limit(11).lean();
   const more = rows.length > 10;
   if (more) rows.pop();
@@ -81,7 +81,8 @@ async function load(Job, user, section, query, config) {
       if (!providers.some(p => p.id === provider.id)) providers.unshift(provider);
     }
   }
-  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles, prefill };
+  const files = new Map((await require("./attachments").describe(rows.flatMap(r => r.files || []))).map(f => [String(f.id), f]));
+  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles, prefill, files };
 }
 
 async function submit(Job, req, res, done) {
@@ -101,6 +102,13 @@ async function submit(Job, req, res, done) {
   }
   if (client && body.action === "book") {
     const title = text(body.title, 90), brief = text(body.note, 1000);
+    const { descriptionProblem, titleProblem } = require("./public/listing-rules");
+    const problem = (title && titleProblem(title) && "Project title: " + titleProblem(title)) ||
+      (brief && descriptionProblem(brief, { min: 10, max: 1000 }) && "Project details: " + descriptionProblem(brief, { min: 10, max: 1000 }));
+    if (problem) return res.status(400).send(problem);
+    const attachments = require("./attachments");
+    const files = attachments.ids(body.files);
+    if (!files || !await attachments.unclaimed(user.id, files)) return res.status(400).send("Attach the files again: one of them is no longer available.");
     const budget = Number(text(body.budget, 8));
     if (!valid(body.worker) || body.worker === user.id || !title || !brief || !Number.isInteger(budget) ||
       budget < Math.max(config.minBudget, config.minimumDeposit, 1) || budget > config.maxBudget ||
@@ -123,9 +131,10 @@ async function submit(Job, req, res, done) {
     }
     if (config.maxJobs && await Job.countDocuments({ owner: user.id, $or: [{ state: "Requested", starts: { $gt: now } }, { state: "Open" }] }) >= config.maxJobs)
       return res.status(409).send("Close an open listing or withdraw a pending request first.");
-    await Job.create({ owner: user.id, invited: body.worker, title, brief, budget, currency: config.currency,
+    const created = await Job.create({ owner: user.id, invited: body.worker, title, brief, budget, currency: config.currency, files,
       fee: config.fee, skills: offering ? offering.category : "Direct booking", starts, bookingType: body.mode, state: "Requested",
       ...(offering && { offering: String(offering._id), category: offering.category }) });
+    await attachments.claim(user.id, files, created._id);
     await req.notify(body.worker, "jobAlerts", "Booking request for " + title + " · " + when(starts));
     return done("bookings", "Request sent. Wait for acceptance before funding.");
   }
@@ -165,7 +174,7 @@ function render({ market: m, user, esc, csrf, config }, icon) {
       <div class="work-meta"><span>${icon("Calendar")}<time datetime="${row.starts.toISOString()}">${when(row.starts)}</time></span>
         <span>${icon("profile")}${person ? privacy.link(person, esc) : "Private profile"}</span>
         ${person?.showRating ? m.ratings.get(id) || "No ratings yet" : ""}</div>
-      <p class="work-brief">${esc(row.brief)}</p>
+      <p class="work-brief">${esc(row.brief)}</p>${require("./attachments").links((row.files || []).map(id => m.files?.get(String(id))).filter(Boolean), esc)}
       ${actions ? `<div class="work-actions">${actions}</div>` : ""}</article>`;
   };
   const provider = p => `<article class="panel work-provider" id="provider-${p.id}">

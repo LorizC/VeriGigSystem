@@ -19,7 +19,8 @@ function post(action: string, values: Record<string, string>): Promise<never> {
   return new Promise<never>(() => {})
 }
 
-export const fileFormat = (file: File) => file.name.split('.').pop()!.toUpperCase().replace(/^JPG$/, 'JPEG')
+// W3C Verifiable Credential files (.json, .jsonld, .jwt) upload as VC, whatever document formats are set.
+export const fileFormat = (file: File) => file.name.split('.').pop()!.toUpperCase().replace(/^JPG$/, 'JPEG').replace(/^(JSON|JSONLD|JWT)$/, 'VC')
 
 function encode(file: File) {
   return new Promise<string>((resolve, reject) => {

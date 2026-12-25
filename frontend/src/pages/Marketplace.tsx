@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Action, Badge, Icon, Logo, MarketHeader, content, type IconName } from '../components/ui'
-import { categories, offers, money, skillLink } from '../data/offers'
+import { useCatalog, money, skillLink, profileLink, colorOf, type Offer } from '../data/offers'
+import { BookDialog } from '../components/MarketDialog'
 
 function Search({ landing = false, initial = '', onSearch }: { landing?: boolean; initial?: string; onSearch: (query: string) => void }) {
   const [query, setQuery] = useState(initial)
@@ -12,15 +13,15 @@ function Search({ landing = false, initial = '', onSearch }: { landing?: boolean
 }
 
 const heading = 'font-extra text-[clamp(30px,3.3vw,42px)] font-extrabold leading-[1.15] tracking-[-1.5px]'
-const tiles: { title: string; description: string; style: string; icon: IconName; iconStyle: string; tag?: string; tagStyle?: string; category: number }[] = [
-  { title: 'Design & Creative', description: 'Logos, brand identities, social media kits, UI design, and pitch decks from verified creatives.', style: 'bg-accent text-white lg:row-span-2', icon: 'layers', iconStyle: 'size-14 rounded-2xl bg-white/16', tag: 'Verified Talent', tagStyle: 'bg-[#4338ca]', category: 1 },
-  { title: 'Writing, Marketing & Growth', description: 'Copywriting, SEO articles, social media management, and digital campaigns delivered per milestone.', style: 'bg-[#ffb515] sm:col-span-2', icon: 'code', iconStyle: 'size-12 rounded-[14px] bg-ink/10', tag: 'Milestone Escrow Ready', tagStyle: 'bg-ink text-white', category: 2 },
-  { title: 'Video, Audio & Media', description: 'Short-form reels, YouTube editing, podcast production, and voiceovers.', style: 'bg-[#7c5cff] text-white', icon: 'media', iconStyle: 'size-11 rounded-[14px] bg-white/14', category: 3 },
-  { title: 'Tech, Web & Admin', description: 'Websites, automation, virtual assistance, bookkeeping, and research.', style: 'bg-[#b8f036]', icon: 'lockTile', iconStyle: 'size-11 rounded-[14px] bg-ink/14', category: 6 },
+const tiles: { title: string; description: string; style: string; icon: IconName; iconStyle: string; tag?: string; tagStyle?: string; category: string[] }[] = [
+  { title: 'Design & Creative', description: 'Logos, brand identities, social media kits, UI design, and pitch decks from verified creatives.', style: 'bg-accent text-white lg:row-span-2', icon: 'layers', iconStyle: 'size-14 rounded-2xl bg-white/16', tag: 'Verified Talent', tagStyle: 'bg-[#4338ca]', category: ['Design', 'Photography'] },
+  { title: 'Writing, Marketing & Growth', description: 'Copywriting, SEO articles, social media management, and digital campaigns delivered per milestone.', style: 'bg-[#ffb515] sm:col-span-2', icon: 'code', iconStyle: 'size-12 rounded-[14px] bg-ink/10', tag: 'Milestone Escrow Ready', tagStyle: 'bg-ink text-white', category: ['Writing', 'Marketing'] },
+  { title: 'Video, Audio & Media', description: 'Short-form reels, YouTube editing, podcast production, and voiceovers.', style: 'bg-[#7c5cff] text-white', icon: 'media', iconStyle: 'size-11 rounded-[14px] bg-white/14', category: ['Video & Animation'] },
+  { title: 'Tech, Web & Admin', description: 'Websites, automation, virtual assistance, bookkeeping, and research.', style: 'bg-[#b8f036]', icon: 'lockTile', iconStyle: 'size-11 rounded-[14px] bg-ink/14', category: ['Development', 'Tech & Web', 'Virtual Assistance', 'Finance & Accounting'] },
 ]
 const steps = [
   ['Post Skill', 'Freelancers create verified profiles and publish the skills they offer.', 'Brand Identity Kit', 'Live', 'bg-[#fff1ee]', 'text-accent'],
-  ['AI Match', 'AI recommends matching projects and freelancers from skills & credentials.', 'Philip C. · Verified', '97% Match', 'bg-[#fcf4e2]', 'text-[#6d28d9]'],
+  ['AI Match', 'AI recommends matching projects and freelancers from skills & credentials.', 'Verified freelancer', 'Skill match', 'bg-[#fcf4e2]', 'text-[#6d28d9]'],
   ['Lock Escrow', 'Clients fund a blockchain escrow smart contract before work starts.', '🔒 Milestone Escrow', 'Locked', 'bg-[#eee9ff]', 'text-accent'],
   ['Release', 'Approve agreed milestones to release payouts and update analytics.', '✓ Milestone Done', 'Released', 'bg-[#ecf6d8]', 'text-[#047857]'],
 ]
@@ -28,6 +29,14 @@ type Stats = { active: number; satisfaction: number | null; rating: number | nul
 
 export default function Marketplace() {
   const [data, setData] = useState<Stats | null>(null)
+  const catalog = useCatalog()
+  const offerings = catalog?.offerings ?? []
+  const count = (names: string[]) => names.reduce((sum, name) => sum + (catalog?.counts[name] ?? 0), 0)
+  // Popular chips: the categories with the most live offerings.
+  const popular = Object.entries(catalog?.counts ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 5)
+  // Top verified freelancers: one offering per person, best rated first.
+  const top = [...new Map(offerings.map(offer => [offer.owner, offer])).values()]
+    .sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0) || b.reviews - a.reviews).slice(0, 3)
   useEffect(() => {
     const controller = new AbortController()
     fetch('/api/marketplace-stats', { signal: controller.signal, credentials: 'omit' })
@@ -50,7 +59,7 @@ export default function Marketplace() {
         <h1 className="font-extra text-[clamp(36px,4.5vw,56px)] leading-[1.14] font-extrabold tracking-[-0.035em]">Post your skills.<br />Get paid with <span className="text-accent">secured escrow.</span></h1>
         <p className="max-w-[690px] text-[16px] leading-6 text-muted">VeriGig helps freelancers post verified skills, discover AI-recommended projects, protect milestone payments via blockchain escrow, and track earnings.</p>
         <Search landing onSearch={query => { window.location.hash = skillLink(query) }} />
-        <div className="flex flex-wrap items-center justify-center gap-2 text-[12px] text-muted"><span>Popular:</span>{['Logo design', 'Copywriting', 'Video editing', 'Virtual assistant', 'Social media'].map((label, index) => <Action key={label} kind="white" href={skillLink('', [1, 2, 3, 5, 4][index])} className="px-3 text-[12px]">{label}</Action>)}</div>
+        {popular.length > 0 && <div className="flex flex-wrap items-center justify-center gap-2 text-[12px] text-muted"><span>Popular:</span>{popular.map(([name]) => <Action key={name} kind="white" href={skillLink('', name)} className="px-3 text-[12px]">{name}</Action>)}</div>}
       </section>
     </div>
     <main>
@@ -60,9 +69,9 @@ export default function Marketplace() {
           <Action href={skillLink()} kind="white" className="px-[22px]">Browse skill offerings →</Action>
         </div>
         <div className="grid gap-[18px] sm:grid-cols-2 lg:grid-cols-[.98fr_1fr_1fr]">
-          {tiles.map((tile, index) => <a href={skillLink('', tile.category)} key={tile.title} className={`flex min-h-[220px] flex-col justify-between gap-6 rounded-[24px] p-6 hover:brightness-[.97] sm:p-7 ${tile.style}`}>
+          {tiles.map((tile, index) => <a href={skillLink('', tile.category.find(name => catalog?.categories.includes(name)) ?? '')} key={tile.title} className={`flex min-h-[220px] flex-col justify-between gap-6 rounded-[24px] p-6 hover:brightness-[.97] sm:p-7 ${tile.style}`}>
             <div><h3 className={`font-extra leading-tight font-extrabold tracking-[-.5px] ${index < 2 ? 'text-[28px]' : 'text-[24px]'}`}>{index === 0 ? <>Design &amp;<br />Creative</> : tile.title}</h3><p className={`mt-2 max-w-[520px] text-[14px] leading-[21px] ${index === 0 ? 'text-[#e0e7ff]' : index === 2 ? 'text-[#f5f2ff]' : ''}`}>{tile.description}</p></div>
-            <div className="flex items-center justify-between gap-2">{tile.tag && <span className={`rounded-full px-3.5 py-1.5 font-semi text-[12px] font-semibold ${tile.tagStyle}`}>{tile.tag}</span>}<span className={`grid shrink-0 place-items-center ${tile.iconStyle}`}><Icon name={tile.icon} /></span></div>
+            <div className="flex items-center justify-between gap-2">{catalog ? <span className={`rounded-full px-3.5 py-1.5 font-semi text-[12px] font-semibold ${tile.tagStyle ?? (index === 2 ? 'bg-white/16' : 'bg-ink/10')}`}>{count(tile.category)} live {count(tile.category) === 1 ? 'offering' : 'offerings'}</span> : tile.tag && <span className={`rounded-full px-3.5 py-1.5 font-semi text-[12px] font-semibold ${tile.tagStyle}`}>{tile.tag}</span>}<span className={`grid shrink-0 place-items-center ${tile.iconStyle}`}><Icon name={tile.icon} /></span></div>
           </a>)}
         </div>
       </section>
@@ -76,12 +85,15 @@ export default function Marketplace() {
               <div className="mt-4 flex flex-wrap gap-2"><Badge tone="purple">✦ Skills &amp; Experience</Badge><Badge tone="green">✓ Verified Credentials</Badge><Badge>🔒 Smart Escrow</Badge></div>
             </article>
             <article className="rounded-[20px] border border-[#efece7] bg-white p-5">
-              <div className="flex items-center justify-between gap-2"><b className="text-[13px] text-accent">Sample VeriGig matches</b><Badge>3 AI matches</Badge></div>
-              <p className="mt-2.5 font-semi text-[13px] font-semibold">Top verified freelancers ranked by skills &amp; qualifications.</p>
-              <div className="mt-3 grid gap-2.5">{offers.slice(0, 3).map((offer, index) => <div key={offer.name} className="flex flex-wrap items-center gap-2 rounded-[12px] border border-[#efece7] bg-[#faf9f7] px-3 py-2">
-                <span className="grid size-[34px] shrink-0 place-items-center rounded-full font-boldface text-[11px] font-bold text-white" style={{ background: ['#4f46e5', '#0f172a', '#7c3aed'][index] }}>{offer.initials}</span>
-                <div className="min-w-0 flex-1"><b className="block text-[13px]">{offer.name}</b><p className="text-[11px] text-muted">{['Brand & Graphic Designer · 97% Match', 'Copywriter & Content Strategist · 94% Match', 'Digital Marketing & Research · 92% Match'][index]}</p></div><Badge tone="green">✓ Verified</Badge><Action href={skillLink(offer.name)} className="px-3.5 text-[11px]">View</Action>
-              </div>)}</div>
+              <div className="flex items-center justify-between gap-2"><b className="text-[13px] text-accent">Top verified freelancers</b><Badge>{top.length} live</Badge></div>
+              <p className="mt-2.5 font-semi text-[13px] font-semibold">Freelancers with live offerings, ranked by client ratings.</p>
+              <div className="mt-3 grid gap-2.5">{top.map(offer => <div key={offer.owner} className="flex flex-wrap items-center gap-2 rounded-[12px] border border-[#efece7] bg-[#faf9f7] px-3 py-2">
+                <span className="grid size-[34px] shrink-0 place-items-center rounded-full font-boldface text-[11px] font-bold text-white" style={{ background: colorOf(offer.owner) }}>{offer.initials}</span>
+                <div className="min-w-0 flex-1"><b className="block text-[13px]">{offer.name}</b><p className="text-[11px] text-muted">{offer.category} · ✓ {offer.credential}{offer.rating != null && ` · ${offer.rating.toFixed(1)}\u00a0★`}</p></div><Badge tone="green">✓ Verified</Badge><Action href={profileLink(offer)} className="px-3.5 text-[11px]">View</Action>
+              </div>)}
+                {catalog === undefined && <p className="text-[13px] text-muted">Loading freelancers…</p>}
+                {catalog !== undefined && !top.length && <p className="text-[13px] text-muted">No live offerings yet. Verified freelancers will appear here once they publish one.</p>}
+              </div>
             </article>
           </div>
         </div>
@@ -108,28 +120,35 @@ export default function Marketplace() {
   </>
 }
 
-const aliases = ['', 'logo design graphic design', 'copywriting seo writing', 'video editing reels media', 'social media marketing', 'virtual assistant virtual assistance admin', 'website react tech web']
-
-export function Browse({ query, category, book }: { query: string; category: number; book: (title: string) => void }) {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-  const visible = offers.filter(offer => (!category || offer.category === category) && terms.every(term => `${offer.name} ${offer.title} ${offer.description} ${aliases[offer.category]}`.toLowerCase().includes(term)))
+export function Browse({ query, category }: { query: string; category: string }) {
+  const [booking, setBooking] = useState<Offer | null>(null)
+  const catalog = useCatalog(query, category)
+  const all = useCatalog()
+  const visible: Offer[] = catalog?.offerings ?? []
+  const filters = ['', ...(all?.categories ?? catalog?.categories ?? [])]
   return <><MarketHeader browse /><main className={`${content} grid grid-cols-1 gap-[26px] pt-8 pb-16`}>
     <section className="flex flex-col items-start gap-3.5 rounded-[26px] bg-linear-to-r from-[#fff0ea] via-[#fff8eb] via-[55%] to-[#ebf6ff] px-5 py-[34px] shadow-[0_8px_28px_#0d0a1a0d] sm:px-10">
       <p className="font-boldface text-[12px] font-bold tracking-[1px] text-accent">BROWSE SKILL OFFERINGS</p><h1 className={heading}>Hire verified freelancers for the job.</h1>
-      <p className="text-[15px] text-[#5a5a6b]">Explore sample services, rates and matches. Visit the booking directory for current availability.</p>
+      <p className="text-[15px] text-[#5a5a6b]">Live services from verified freelancers. Sign in as a client to open a profile and book with escrow.</p>
       <a href="/dashboard/bookings" className="text-sm font-semibold text-accent hover:underline">Open booking directory &rarr;</a>
       <Search key={query} initial={query} onSearch={text => { window.location.hash = skillLink(text, category) }} />
     </section>
-    <div role="group" aria-label="Filter by skill category" className="flex flex-wrap gap-2.5">{categories.map((label, index) => <button key={label} type="button" aria-pressed={index === category} onClick={() => { window.location.hash = skillLink(query, index) }} className={`min-h-11 rounded-full px-4 font-medium text-[13px] font-medium ${index === category ? 'bg-ink text-white' : 'bg-wash text-[#3f3f4b]'}`}>{label}</button>)}</div>
+    <div role="group" aria-label="Filter by skill category" className="flex flex-wrap gap-2.5">{filters.map(name => <button key={name || 'all'} type="button" aria-pressed={name === category} onClick={() => { window.location.hash = skillLink(query, name) }} className={`min-h-11 rounded-full px-4 font-medium text-[13px] font-medium ${name === category ? 'bg-ink text-white' : 'bg-wash text-[#3f3f4b]'}`}>{name || 'Best AI Match'}</button>)}</div>
+    {catalog && <p className="-mt-3 text-[12px] text-muted">{catalog.matchedOn === 'search' ? '✦ Ranked by AI match to your search.'
+      : catalog.matchedOn === 'projects' ? '✦ Ranked by AI match to your open projects.' : '✦ Search for a skill to rank offerings by AI match. Top rated freelancers first until then.'}</p>}
     <section aria-label="Skill search results" className="grid grid-cols-1 gap-x-5 gap-y-[26px] md:grid-cols-2 xl:grid-cols-3">
-      {visible.map(offer => <article key={offer.title} className="flex min-w-0 flex-col gap-3 rounded-[22px] border border-[#efece7] bg-white px-[22px] pt-[22px] pb-5 shadow-[0_6px_20px_#0d0a1a0d]">
-        <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 items-center gap-3"><span className="grid size-[42px] shrink-0 place-items-center rounded-full font-boldface text-[13px] font-bold text-white" style={{ background: offer.color }}>{offer.initials}</span><div>{offer.initials === 'LC' ? <a href="#/profile" className="font-boldface text-[14px] font-bold hover:underline">{offer.name}</a> : <b className="block text-[14px]">{offer.name}</b>}<p className="text-[11px] text-[#047857]">✓ Verified · {offer.city}, PH</p></div></div><strong className="shrink-0 font-extra text-[21px] font-extrabold">{money(offer.price)}</strong></div>
+      {visible.map(offer => <article key={offer.id} className="flex min-w-0 flex-col gap-3 rounded-[22px] border border-[#efece7] bg-white px-[22px] pt-[22px] pb-5 shadow-[0_6px_20px_#0d0a1a0d]">
+        <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 items-center gap-3"><span className="grid size-[42px] shrink-0 place-items-center rounded-full font-boldface text-[13px] font-bold text-white" style={{ background: colorOf(offer.owner) }}>{offer.initials}</span><div><a href={profileLink(offer)} className="font-boldface text-[14px] font-bold hover:underline">{offer.name}</a><p className="text-[11px] text-[#047857]">✓ Verified{offer.city && ` · ${offer.city}`}{offer.rating != null && <span className="whitespace-nowrap text-[#b45309]"> · {offer.rating.toFixed(1)} ★ ({offer.reviews})</span>}</p></div></div><strong className="shrink-0 font-extra text-[21px] font-extrabold">{money(offer.price, catalog?.currency)}</strong></div>
         <h2 className="font-extra text-[17px] font-extrabold tracking-[-.35px]">{offer.title}</h2>
-        <div className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-1 text-[11px] text-muted"><Icon name="clock" />{offer.days} days</span><Badge tone="purple">✦ {offer.match}% Match</Badge><Badge tone="green">Escrow Ready</Badge></div>
+        <div className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-1 text-[11px] text-muted"><Icon name="clock" />{offer.days ? `${offer.days} days` : offer.delivery}</span>{offer.match != null && <Badge tone="purple">✦ {offer.match}% Match</Badge>}<Badge tone="violet">{offer.category}</Badge>{offer.bookable && <Badge tone="green">Escrow Ready</Badge>}<Badge tone="violet">✓ {offer.credential}</Badge></div>
         <p className="flex-1 text-[12px] leading-[18px] text-muted">{offer.description}</p>
-        <Action className="w-full text-[12px]" onClick={() => book(offer.title)}>Book with Escrow →</Action>
+        {offer.bookable
+          ? <Action className="w-full text-[12px]" onClick={() => setBooking(offer)}>Book with Escrow &rarr;</Action>
+          : <Action className="w-full text-[12px]" href={profileLink(offer)}>View profile &rarr;</Action>}
       </article>)}
-      {!visible.length && <div className="col-span-full rounded-2xl border border-line p-6"><p>No skill offerings match your search.</p><Action kind="soft" href={skillLink()} className="mt-3">Clear filters</Action></div>}
+      {catalog === undefined && <p className="col-span-full text-muted">Loading skill offerings…</p>}
+      {catalog === null && <p className="col-span-full text-muted">Skill offerings couldn't be loaded. Refresh the page to try again.</p>}
+      {catalog && !visible.length && <div className="col-span-full rounded-2xl border border-line p-6"><p>{query || category ? 'No skill offerings match your search.' : 'No live skill offerings yet.'}</p>{(query || category) && <Action kind="soft" href={skillLink()} className="mt-3">Clear filters</Action>}</div>}
     </section>
-  </main></>
+  </main>{booking && <BookDialog offer={booking} currency={catalog?.currency} onClose={() => setBooking(null)} />}</>
 }

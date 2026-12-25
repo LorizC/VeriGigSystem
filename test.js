@@ -285,6 +285,46 @@ async function run() {
 run().finally(() => server.kill());
 
 // Run inside --client --messages, whose client account has room under the per-minute job action limit.
+async function testCardForms(jobs, client, freelancer, other, tag, as) {
+  // Apply and booking card forms: file uploads, offer terms, and who can open the files.
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF").toString("base64");
+  const upload = async (body, status) => {
+    const r = await fetch(base + "/dashboard/attachments", { method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ csrf, ...body }) });
+    assert.equal(r.status, status);
+    return status === 201 ? r.json() : null;
+  };
+  const view = async (id, status) => assert.equal((await fetch(base + "/dashboard/attachments/" + id, { headers: { cookie }, redirect: "manual" })).status, status);
+  const title = "Card form test " + tag;
+  as(client);
+  await request("/dashboard/jobs", { action: "publish", title, skills: "CSS", budget: "1000", note: "Landing page with a contact form" }, 303);
+  const job = await jobs.findOne({ title });
+  as(freelancer);
+  await upload({ file: Buffer.from("not a real file").toString("base64"), name: "notes.txt" }, 400);
+  const sample = await upload({ file: pdf, name: "Portfolio <sample>.pdf" }, 201);
+  assert.equal(sample.format, "PDF");
+  assert.ok(!/[<>]/.test(sample.name));
+  const apply = { job: String(job._id), action: "apply", note: "I can build this landing page in a week", timeline: "5–7 Days" };
+  await request("/dashboard/jobs", { ...apply, bid: "12.5", files: sample.id }, 400);
+  await request("/dashboard/jobs", { ...apply, bid: "900", files: "000000000000000000000000" }, 400);
+  await request("/dashboard/jobs", { ...apply, bid: "900", files: sample.id }, 303);
+  const sent = (await jobs.findOne({ _id: job._id })).applications[0];
+  assert.deepEqual([sent.bid, sent.timeline, sent.files], [900, "5–7 Days", [sample.id]]);
+  assert.match(await request("/dashboard/applications"), /Portfolio sample\.pdf/);
+  await view(sample.id, 200);
+  as(client);
+  await view(sample.id, 200);
+  assert.match(await request("/dashboard/applicants"), /Portfolio sample\.pdf/);
+  as(other);
+  await view(sample.id, 403);
+  // A claimed file can't be attached to a second proposal.
+  as(freelancer);
+  const second = { title: title + " two", owner: client.id, state: "Open", applications: [], budget: 1000, skills: "CSS", brief: "x", createdAt: new Date() };
+  const { insertedId } = await jobs.insertOne(second);
+  await request("/dashboard/jobs", { ...apply, job: String(insertedId), files: sample.id }, 400);
+  await jobs.deleteMany({ _id: { $in: [job._id, insertedId] } });
+}
+
 async function testPrefund(jobs, client, freelancer, tag, as, owner) {
   const path = "/dashboard/jobs";
   const title = "Prefund test " + tag;
@@ -295,7 +335,7 @@ async function testPrefund(jobs, client, freelancer, tag, as, owner) {
   assert.match(await request("/dashboard/job-posting"), /✓ Escrow prefunded · [^<]*6,000 held for the first milestone/);
   // Milestone rows: amounts must add up to the budget, and blank amounts split it evenly.
   assert.match(await request("/dashboard/job-posting"), /data-milestones data-max="5"[\s\S]*data-ms-add/);
-  const rows = { action: "publish", skills: "CSS", budget: "6000", note: "Phased", title: "Rows " + title, stepTitle: ["Design", "Build"] };
+  const rows = { action: "publish", skills: "CSS", budget: "6000", note: "Phased build", title: "Rows " + title, stepTitle: ["Design", "Build"] };
   await request(path, { ...rows, stepBudget: ["2000", "3000"] }, 400);
   await request(path, { ...rows, stepTitle: ["Design"], stepBudget: ["6000"], title: "Single row " + title }, 303);
   assert.deepEqual((await jobs.findOne({ title: "Single row " + title })).milestones.map(m => [m.title, m.budget]), [["Design", 6000]]);
@@ -323,7 +363,7 @@ async function testPrefund(jobs, client, freelancer, tag, as, owner) {
     assert.ok(phasedBoard.includes("Phased " + title) && !phasedBoard.includes("Unfunded " + title));
     assert.match(phasedBoard, /Milestone Protected · 2/);
     assert.match(await request("/dashboard/board?q=" + encodeURIComponent("Unfunded " + title)), /Escrow on hire/);
-    await request(path, { job: String(prefunded._id), action: "apply", note: "Prefund proposal" }, 303);
+    await request(path, { job: String(prefunded._id), action: "apply", note: "Prefund proposal for this project" }, 303);
     as(client);
     await request(path, { action: "select", job: String(prefunded._id), worker: freelancer.id }, 303);
     const hired = await jobs.findOne({ _id: prefunded._id });
@@ -449,6 +489,7 @@ async function testMessages(email, password) {
     await request("/dashboard/profile", { form: "client", firstName: "Rico", lastName: "Reyes", username: "", contactPhone: "" }, 403);
     // Escrow prefunding: held while the listing is open, applied to escrow on hire, refunded on close.
     await testPrefund(db.collection("jobs"), client, freelancer, tag, as, owner);
+    await testCardForms(db.collection("jobs"), client, freelancer, other, tag, as);
     as(freelancer);
     // Message buttons, and staff cannot use member messages.
     const listing = await db.collection("jobs").insertOne({ title: "Messages open " + tag, owner: client.id, state: "Open", applications: [], budget: 500 });
@@ -481,7 +522,7 @@ async function testSettings(email, password) {
   const self = String(me._id);
   const setRole = (role, permissions = []) => users.updateOne({ email }, { $set: { role, permissions } });
   const path = "/dashboard/settings";
-  const title = "Settings test " + randomUUID();
+  const title = "Settings test " + randomUUID().replaceAll("-", "");
   try {
     await request(path + "/report", null, 403);
     await request(path + "/options", { currentPassword: password }, 403);
@@ -507,9 +548,9 @@ async function testSettings(email, password) {
     await save("general", { logo: "", announcement: "<example>", support: "help@example.org" });
     const branded = await request("/dashboard");
     assert.ok(branded.includes('rel="icon" href="' + logo + '"'));
-    assert.ok(branded.includes('src="' + logo + '"'));
+    assert.match(branded, /<a class="vg-logo" href="\/dashboard"><b>V<\/b>/);
     await save("general", { logo: defaults.logo });
-    assert.ok((await request("/dashboard")).includes('/assets/Orbit.svg'));
+    assert.ok((await request("/dashboard")).includes('rel="icon" href="/assets/VeriGig.svg"'));
     assert.match(await request("/dashboard"), /&lt;example&gt;/);
     await save("security", { idleMinutes: 9, passwordMin: 10, loginAttempts: 4, lockMinutes: 7 });
     const security = (await settings.findOne({ _id: "dashboard" })).options;
@@ -564,7 +605,7 @@ async function testSettings(email, password) {
       await request("/login");
       await completeLogin(workerEmail, password);
       await request("/dashboard");
-      const apply = { job: String(job._id), action: "apply", note: "Test" };
+      const apply = { job: String(job._id), action: "apply", note: "Test proposal for this job" };
       await request("/dashboard/jobs", apply, 403);
       await request("/dashboard/jobs", { action: "skills", skills: "CSS" }, 303);
       assert.match(await request("/dashboard/board"), /70%/);
@@ -573,21 +614,74 @@ async function testSettings(email, password) {
           csrf, title: "Certificate", format: "PDF", file: Buffer.from("%PDF-1.4\n%%EOF").toString("base64"),
         }) });
       assert.equal(upload.status, 201);
+      // W3C Verifiable Credentials upload as VC whatever document formats are allowed.
+      const vcIssuer = require("./credential-fixtures").issuerKey();
+      const vcUpload = file => fetch(base + "/dashboard/documents", { method: "POST", headers: { cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ csrf, title: "Degree VC", format: "VC", file: Buffer.from(file).toString("base64") }) });
+      assert.equal((await vcUpload(require("./credential-fixtures").asJwt(require("./credential-fixtures").credential(vcIssuer), vcIssuer))).status, 201);
+      assert.equal((await vcUpload("%PDF-1.4 not a credential")).status, 400);
+      assert.match((await db.collection("credentials").findOne({ owner: worker, format: "VC" })).sha256, /^[a-f0-9]{64}$/);
+      await db.collection("credentials").deleteMany({ owner: worker, format: "VC" });
       const workerSession = { cookie, csrf };
       const doc = await db.collection("credentials").findOne({ owner: worker });
       ({ cookie, csrf } = ownerSession);
       await setRole("moderator", ["documents", "assignAdmins"]);
       await request("/dashboard/access", null, 403);
-      await request("/dashboard/document-review", { id: String(doc._id), decision: "Verified" }, 303);
+      // Verifying needs a public badge title from the list; the badge replaces the file name publicly.
+      await request("/dashboard/document-review", { id: String(doc._id), decision: "Verified" }, 400);
+      await request("/dashboard/document-review", { id: String(doc._id), decision: "Verified", badge: "My own title" }, 400);
+      assert.equal((await db.collection("credentials").findOne({ _id: doc._id })).status, "Pending");
+      await request("/dashboard/document-review", { id: String(doc._id), decision: "Verified", badge: "Course Completion" }, 303);
+      assert.equal((await db.collection("credentials").findOne({ _id: doc._id })).badge, "Course Completion");
       const [waiting, decisions] = (await request("/dashboard/cases?outcome=Verified")).split("<h2>Activity history");
-      assert.ok(!waiting.includes("/dashboard/documents/" + doc._id));
-      assert.ok(decisions.includes("/dashboard/documents/" + doc._id + "?view=1"));
+      assert.ok(!waiting.includes('data-credential-result="' + doc._id));
+      assert.ok(decisions.includes('data-credential-result="' + doc._id + '"'));
       assert.match(decisions, /Reviewed by You/);
+      assert.match(decisions, /Badge: Course Completion/);
       ({ cookie, csrf } = workerSession);
+      // Only pending credentials can be replaced; reviewed ones (verified or rejected) can still be removed.
+      const swap = id => ({ title: "Swap", format: "PDF", file: Buffer.from("%PDF-1.4\n%%EOF").toString("base64"), replace: String(id) });
+      await request("/dashboard/documents", swap(doc._id), 409);
+      assert.equal((await db.collection("credentials").findOne({ _id: doc._id })).status, "Verified");
+      const { insertedIds: extra } = await db.collection("credentials").insertMany([
+        { owner: worker, title: "Old badge", format: "PDF", status: "Verified", badge: "Diploma" },
+        { owner: worker, title: "Turned down", format: "PDF", status: "Rejected" },
+        { owner: worker, title: "Waiting", format: "PDF", status: "Pending" }]);
+      await request("/dashboard/documents", swap(extra[1]), 409);
+      await request("/dashboard/documents", swap(extra[2]), 200);
+      for (const id of [extra[0], extra[1]]) await request("/dashboard/document-review", { id: String(id), decision: "remove", respond: "json" }, 204);
+      assert.equal(await db.collection("credentials").countDocuments({ _id: { $in: [extra[0], extra[1]] } }), 0);
+      await db.collection("credentials").deleteOne({ _id: extra[2] });
+      // Skill offering descriptions follow the listing rules: long enough and no contact details.
+      const offer = { action: "save", title: "I can build a responsive business website", category: "Design", price: "1000",
+        delivery: require("./offerings").deliveries[0], milestones: "2", credential: String(doc._id) };
+      const offers = db.collection("offerings");
+      for (const description of ["Too short", "I build sites <script>alert(1)</script> fast", "Logo work {{7*7}} and more", "I build fast business websites with React. Call me on 0917 123 4567 to talk about your project.",
+        "I build fast business websites with React. Email me at someone@example.com to talk about your project."])
+        await request("/dashboard/skills", { ...offer, description }, 303);
+      assert.equal(await offers.countDocuments({ owner: worker }), 0);
+      await request("/dashboard/skills", { ...offer, description: "I build a fast three page business website with React and Tailwind. Includes a contact form and two revisions!" }, 303);
+      assert.equal(await offers.countDocuments({ owner: worker }), 1);
+      // The public landing page lists live offerings from market-visible freelancers only.
+      const publicList = async () => JSON.parse(await request("/api/public-offerings?q=three%20page%20business"));
+      const listed = (await publicList()).offerings.find(o => o.owner === worker);
+      assert.ok(listed && listed.credential === "Course Completion" && !("email" in listed));
+      // AI match: a search naming a skill the offering covers scores it; a search naming none doesn't.
+      assert.equal(listed.match, null);
+      const matched = JSON.parse(await request("/api/public-offerings?q=react%20three%20page")).offerings.find(o => o.owner === worker);
+      assert.equal(matched.match, 100);
+      assert.equal(JSON.parse(await request("/api/public-offerings?q=react%20three%20page")).matchedOn, "search");
+      await users.updateOne({ _id: insertedId }, { $set: { "privacy.freelancer.audience": "private" } });
+      assert.ok(!(await publicList()).offerings.some(o => o.owner === worker));
+      await users.updateOne({ _id: insertedId }, { $unset: { "privacy.freelancer.audience": 1 } });
+      await offers.deleteMany({ owner: worker });
       await request("/dashboard/jobs", apply, 303);
       ({ cookie, csrf } = ownerSession);
       await setRole("client");
       await request("/dashboard/jobs", { job: apply.job, action: "select", worker }, 303);
+      // A client who can open the freelancer's profile can open the file behind the verified badge.
+      await request("/dashboard/documents/" + doc._id + "?view=1", null, 200);
+      await request("/dashboard/documents/" + doc._id, null, 403);
       const stages = await db.collection("jobs").find({ parent: apply.job }).toArray();
       assert.equal(stages.length, 2);
       await request("/dashboard/jobs", { job: String(stages[0]._id), action: "fund", block: 0 }, 409);
@@ -630,7 +724,7 @@ async function testJobs(email, password) {
     return { cookie, csrf, id: String(insertedId) };
   }
   const path = "/dashboard/jobs";
-  const title = "Test " + randomUUID();
+  const title = "Test " + randomUUID().replaceAll("-", "");
   try {
     await request("/dashboard/board", null, 403);
     const emptyPostings = await request("/dashboard/postings");
@@ -678,7 +772,19 @@ async function testJobs(email, password) {
     assert.match(savedProfile, /Juan Dela Cruz/i);
     await request("/dashboard/profile", { ...profile, removePhoto: "on" }, 303);
     assert.ok(!(await request("/dashboard/account")).includes(photo));
-    await request(path, { action: "publish", title, city: "Baguio", skills: "CSS", budget: "7500", note: "<layout>" }, 303);
+    // Deliverables are plain text: markup and injection symbols, and too-short text, are refused.
+    const { descriptionProblem } = require("./public/listing-rules");
+    for (const note of ["Build {{7*7}} pages", "Run `rm` then $HOME", "x'; DROP TABLE jobs", "Two pages (one form)", "Too short"])
+      assert.ok(descriptionProblem(note, { min: 10, max: 1000 }), note);
+    assert.equal(descriptionProblem("Responsive layout. A contact page! Diseño rápido ^_^", { min: 10, max: 1000 }), "Use only letters, numbers, spaces and the symbols . ! @ ^ ~ , ' & /");
+    assert.equal(descriptionProblem("Responsive layout. A contact page! Diseño rápido ^^", { min: 10, max: 1000 }), "");
+    const { titleProblem } = require("./public/listing-rules");
+    for (const bad of ["Logo", "Site <b>", "Web site; fast", "e-commerce store", "Site \"pro\""]) assert.ok(titleProblem(bad), bad);
+    assert.equal(titleProblem("Build a landing page! Diseño rápido"), "");
+    assert.equal(titleProblem("Logo, UI/UX & brand kit for Juan's café"), "");
+    await request(path, { action: "publish", title, city: "Baguio", skills: "CSS", budget: "7500", note: "<layout>" }, 400);
+    assert.equal(await jobs.countDocuments({ title }), 0);
+    await request(path, { action: "publish", title, city: "Baguio", skills: "CSS", budget: "7500", note: "Responsive layout with a contact page!" }, 303);
     const job = String((await jobs.findOne({ title }))._id);
     const privacyPath = "/dashboard/privacy";
     const clientPage = "/dashboard/member?role=client&id=" + owner._id;
@@ -687,7 +793,7 @@ async function testJobs(email, password) {
     await request(privacyPath, { side: "client", audience: "everyone" }, 400);
     await request(clientPage, null, 404);
     await request("/dashboard/account-reports", { account: String(owner._id), reason: "Hidden profile" }, 404);
-    assert.match(await request("/dashboard/postings"), /&lt;layout&gt;/);
+    assert.match(await request("/dashboard/postings"), /Responsive layout with a contact page!/);
     const posted = await request("/dashboard/postings");
     assert.ok(posted.includes(title) && posted.includes("My Projects"));
     const duplicate = { action: "publish", title, skills: "CSS", budget: "7500", note: "Close this listing" };
@@ -708,7 +814,7 @@ async function testJobs(email, password) {
     assert.ok(slides.every(slide => (slide.match(/vg-listing"/g) || []).length <= 2));
     assert.match(slides[Number(editPage.match(/data-carousel data-start="(\d+)"/)[1])], new RegExp("<h3>Edit me " + title));
     // Forms on the Job Posting page bring the client back there.
-    assert.equal(await request(path, { ...draft, action: "edit", job: editing, note: "From page", source: "job-posting" }), "/dashboard/job-posting");
+    assert.equal(await request(path, { ...draft, action: "edit", job: editing, note: "Edited from the page", source: "job-posting" }), "/dashboard/job-posting");
     await request(path, { ...draft, action: "edit", job: editing, note: "Second draft", budget: "8000", city: "Baguio" }, 303);
     const edited = await jobs.findOne({ title: draft.title });
     assert.ok(edited.brief === "Second draft" && edited.budget === 8000 && edited.city === "Baguio" && edited.state === "Open");
@@ -775,8 +881,8 @@ async function testJobs(email, password) {
     await request(path, { action: "preferences", city: "Baguio" }, 303);
     assert.match(await request("/dashboard/board"), /In your city/);
     assert.ok((await request("/dashboard/board?q=" + encodeURIComponent(title))).includes(title));
-    await request(path, { job, action: "apply", note: "My private proposal" }, 303);
-    await request(path, { job, action: "apply", note: "Duplicate" }, 409);
+    await request(path, { job, action: "apply", note: "My private proposal for the job" }, 303);
+    await request(path, { job, action: "apply", note: "Duplicate proposal for the job" }, 409);
     await request(path, { job, action: "report", note: "Check this listing" }, 303);
     await request(path, { job, action: "select", worker: worker.id }, 403);
     const moderator = await signIn("moderator");
@@ -910,7 +1016,7 @@ async function testJobs(email, password) {
     assert.ok(clientAccount.includes(title) && clientAccount.includes("★ 5/5"));
     assert.match(await request("/dashboard/bookings"), /Recommended nearby/);
     const booking = { action: "book", title, worker: worker.id, mode: "scheduled", time: "13:00",
-      date: "2099-02-03", budget: "7500", note: "Booking test" };
+      date: "2099-02-03", budget: "7500", note: "Booking test for this freelancer" };
     ({ cookie, csrf } = worker);
     const linkedin = "https://linkedin.com/in/" + handle;
     await request("/dashboard/profile", { username: "", contactPhone: "", linkedin: linkedin + "?trk=profile" }, 303);
@@ -1065,7 +1171,9 @@ async function testAccess(email, password) {
     const profilePath = "/dashboard/staff-profile?peer=" + peer;
     const messagesPath = "/dashboard/messages?peer=" + peer;
     try {
-      assert.match(await request("/dashboard"), /id="staff-chat"/);
+      const staffHome = await request("/dashboard");
+      assert.match(staffHome, /class="vg-msg-link" href="\/dashboard\/messages" aria-label="Staff messages/);
+      assert.doesNotMatch(staffHome, /id="staff-chat"|chat-launch/);
       await request(profilePath, null, 404);
       await request(messagesPath, null, 404);
       await request("/dashboard/staff-profile?peer=" + self, null, 404);
@@ -1203,6 +1311,71 @@ async function testAccess(email, password) {
       status: i < 11 ? "Pending" : "Verified", reviewer: i < 11 ? undefined : String(registered._id)
     })));
     try {
+      // Assisted verification: the Result button and its checks.
+      const fixtures = require("./credential-fixtures");
+      const vcKey = fixtures.issuerKey();
+      const holder = (await users.findOne({ _id: insertedId })).name;
+      const signed = fixtures.asJwt(fixtures.credential(vcKey, { holder }), vcKey);
+      const forged = signed.slice(0, -4) + (signed.endsWith("AAAA") ? "BBBB" : "AAAA");
+      const vcDocs = await credentialRows.insertMany([signed, forged].map((file, i) => ({ owner: String(insertedId), title: "VC fixture " + i,
+        format: "VC", file: Buffer.from(file), status: "Pending", createdAt: new Date(500 + i), updatedAt: new Date(500 + i) })));
+      const { insertedId: copy } = await credentialRows.insertOne({ owner: String(registered._id), title: "Same PDF", format: "PDF", file: pdf,
+        status: "Verified", createdAt: new Date(400), updatedAt: new Date(400) });
+      try {
+        const checkJson = async id => (await fetch(base + "/dashboard/documents/" + id + "/check", { headers: { cookie } })).json();
+        const queue = await request("/dashboard/cases");
+        assert.match(queue, /class="credential-result-open" data-credential-result="[a-f0-9]{24}">Result<\/button>[\s\S]*<dialog class="credential-result cr-card" id="credential-result"[^>]*data-from="cases"[\s\S]*credential-result\.js/);
+        assert.doesNotMatch(queue, /download>Download|View file ↗/);
+        // The Result card: file viewer and the decision buttons.
+        const card = id => request("/dashboard/documents/" + id + "/result?from=cases");
+        const resultHtml = await card(vcDocs.insertedIds[0]);
+        assert.match(resultHtml, /data-result-id="[a-f0-9]{24}"[\s\S]*<pre class="cr-source">[\s\S]*VC-JWT payload[\s\S]*data-result-body/);
+        assert.match(resultHtml, /name="from" value="cases"[\s\S]*<select name="badge" required>[\s\S]*<option>Course Completion<\/option>[\s\S]*value="Rejected" formnovalidate>✗ Reject[\s\S]*value="Verified">✓ Verify credential/);
+        assert.doesNotMatch(resultHtml, /Case overview/);
+        const good = await checkJson(vcDocs.insertedIds[0]);
+        assert.equal(good.vc.verdict, "valid");
+        assert.equal(good.vc.fields.holder, holder);
+        assert.equal(good.vc.fields.title, "Bachelor of Science in Computer Science");
+        assert.equal(good.vc.fields.issuer, "Example State University");
+        assert.equal(good.nameMatch, true);
+        assert.equal(good.compare.find(row => row.label === "Holder name").ok, true);
+        assert.deepEqual(good.compare.map(row => row.label), ["Holder name", "Credential title"]);
+        assert.deepEqual(good.info.map(row => row.label), ["Document type", "Name", "Credential / course", "Issued by", "Date issued"]);
+        assert.equal(good.info.find(row => row.label === "Issued by").value, "Example State University");
+        // Text read from a PDF, compared with the submitter.
+        const zlib = require("node:zlib");
+        const content = zlib.deflateSync(`BT /F1 24 Tf 72 700 Td (Certificate of Completion) Tj 0 -40 Td (This certifies that) Tj 0 -30 Td [(${holder.split(" ")[0]}) -250 (${holder.split(" ").slice(1).join(" ")})] TJ 0 -30 Td (completed Web Development on June 12, 2024) Tj 0 -30 Td (Philippine Tech Institute) Tj ET`);
+        const textPdf = Buffer.concat([Buffer.from("%PDF-1.4\n1 0 obj << /Type /Page /Resources << /Font << /F1 2 0 R >> >> /Contents 3 0 R >> endobj\n2 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n3 0 obj << /Length " + content.length + " /Filter /FlateDecode >>\nstream\n"), content, Buffer.from("\nendstream\nendobj\n%%EOF")]);
+        const { insertedId: textDoc } = await credentialRows.insertOne({ owner: String(insertedId), title: "Web Development Certificate", format: "PDF", file: textPdf,
+          status: "Pending", createdAt: new Date(300), updatedAt: new Date(300) });
+        vcDocs.insertedIds[2] = textDoc;
+        const read = await checkJson(textDoc);
+        assert.match(read.fileData.text, /Certificate of Completion/);
+        assert.deepEqual(read.fileData.dates, ["June 12, 2024"]);
+        assert.equal(read.fileData.issuer, "Philippine Tech Institute");
+        const scanned = Object.fromEntries(read.info.map(row => [row.label, row.value]));
+        assert.equal(scanned["Document type"], "Certificate of Completion");
+        assert.equal(scanned.Name, holder);
+        assert.equal(scanned["Credential / course"], "Web Development");
+        assert.equal(scanned["Date issued"], "June 12, 2024");
+        assert.equal(scanned["Issued by"], "Philippine Tech Institute");
+        assert.deepEqual(Object.keys(scanned), ["Document type", "Name", "Credential / course", "Issued by", "Date issued"]);
+        assert.equal(read.compare.find(row => row.label === "Name on document").ok, true);
+        assert.equal(read.compare.find(row => row.label === "Credential title").ok, true);
+        assert.match(await card(textDoc), /<iframe class="cr-frame" src="\/dashboard\/documents\/[a-f0-9]{24}\?view=1#view=FitH"/);
+        // Deciding from the Result page returns to the queue; a second decision is refused there.
+        assert.equal(await request("/dashboard/document-review", { id: String(textDoc), decision: "Rejected", from: "cases" }), "/dashboard/cases#credential-review");
+        assert.equal((await credentialRows.findOne({ _id: textDoc })).status, "Rejected");
+        assert.equal(await request("/dashboard/document-review", { id: String(textDoc), decision: "Verified", badge: "Diploma", from: "cases" }), "/dashboard/cases#credential-review");
+        assert.match(await card(textDoc), /Rejected by you/);
+        assert.equal((await checkJson(vcDocs.insertedIds[1])).vc.verdict, "invalid");
+        const plain = await checkJson(batchDocs.insertedIds[0]);
+        assert.ok(plain.vc === null && plain.cids === undefined && plain.ipfs === undefined);
+        assert.ok(plain.duplicates >= 1);
+        assert.ok(Array.isArray(plain.info) && plain.info.every(row => ["Document type", "Name", "Credential / course", "Issued by", "Date issued"].includes(row.label)));
+      } finally {
+        await credentialRows.deleteMany({ _id: { $in: [...Object.values(vcDocs.insertedIds), copy] } });
+      }
       const preview = "/dashboard/documents/" + batchDocs.insertedIds[0] + "?view=1";
       const response = await fetch(base + preview, { headers: { cookie } });
       assert.equal(response.status, 200);
@@ -1210,7 +1383,7 @@ async function testAccess(email, password) {
       assert.match(response.headers.get("content-disposition"), /^inline/);
       assert.deepEqual(Buffer.from(await response.arrayBuffer()), pdf);
       const first = await request("/dashboard/cases");
-      assert.ok(first.includes(preview));
+      assert.ok(first.includes('data-credential-result="' + batchDocs.insertedIds[0] + '"'));
       assert.match(first, /pendingPage=2#credential-review/);
       assert.match(first, /historyPage=2#credential-review/);
       const second = await request("/dashboard/cases?pendingPage=2&historyPage=2&outcome=Verified");
@@ -1220,7 +1393,9 @@ async function testAccess(email, password) {
       assert.match(second, /pendingPage=2&amp;outcome=Verified#credential-review/);
       await users.updateOne({ email }, { $set: { permissions: ["queue"] } });
       await request(preview, null, 403);
+      await request("/dashboard/documents/" + batchDocs.insertedIds[0] + "/check", null, 403);
       assert.doesNotMatch(await request("/dashboard/queue"), /View file|Credential fixture/);
+      await request("/dashboard/documents/" + batchDocs.insertedIds[0] + "/result", null, 403);
       await users.updateOne({ email }, { $set: { permissions: ["credentials"] } });
       await request(preview, null, 200);
       await request("/dashboard/document-review", { id: String(batchDocs.insertedIds[0]), decision: "Verified" }, 403);

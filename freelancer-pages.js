@@ -34,8 +34,11 @@ function ago(value) {
 
 async function credentialsOf(owner) {
   const { Credential } = require("./credentials");
-  const docs = await Credential.find({ owner }).select("title kind format status expires createdAt updatedAt").sort({ createdAt: -1 }).limit(30).lean();
-  return docs.map(doc => ({ ...doc, id: String(doc._id), title: doc.title || doc.kind || "Document",
+  const docs = await Credential.find({ owner }).select("title kind format status expires badge createdAt updatedAt").sort({ createdAt: -1 }).limit(30).lean();
+  // A verified credential is shown by the badge title its moderator chose; the freelancer's own
+  // document name stays in `submitted` for their own lists.
+  return docs.map(doc => ({ ...doc, id: String(doc._id), submitted: doc.title || doc.kind || "Document",
+    title: (doc.status === "Verified" && doc.badge) || doc.title || doc.kind || "Document",
     status: doc.status === "Verified" && doc.expires && doc.expires <= new Date() ? "Expired" : doc.status }));
 }
 
@@ -144,6 +147,10 @@ async function load({ Job, user, section, query, config, market, session }) {
   const docCount = counts.reduce((sum, row) => sum + row.count, 0);
   const verified = await require("./credentials").verified(user.id);
   const base = { docCount, verified: !!verified };
+  if (section === "applications") {
+    const mine = (market?.rows || []).flatMap(job => job.applications.filter(a => a.applicant === user.id).flatMap(a => a.files || []));
+    return { ...base, files: new Map((await attachments.describe(mine)).map(f => [f.id, f])) };
+  }
   if (section === "overview") {
     const [items, months] = await Promise.all([liveOfferings(Job, user.id), monthly(Job, user.id, 2)]);
     return { ...base, offerings: items, months };
@@ -320,7 +327,7 @@ function account(ctx, icon) {
       <div class="vg-feed">
         <article class="vg-card"><div class="vg-rowline vg-between"><h2>Verified Documents &amp; Credentials</h2>
           <a class="vg-pill blue" href="/credentials">+ Upload Document (${extra.docCount})</a></div>
-          ${docs.map(doc => `<div class="vg-line"><div><b>${esc(doc.title)}</b><small>${esc(doc.format || "Document")} · Uploaded ${date(doc.createdAt)}</small></div>
+          ${docs.map(doc => `<div class="vg-line"><div><b>${esc(doc.title)}</b><small>${doc.title !== doc.submitted ? "Your file: " + esc(doc.submitted) + " · " : ""}${esc(doc.format || "Document")} · Uploaded ${date(doc.createdAt)}</small></div>
             ${pill(statusText[doc.status] || esc(doc.status), statusTone[doc.status])}</div>`).join("") ||
             '<p class="vg-empty">No documents yet. Upload a diploma or certificate to earn a Verified badge.</p>'}
         </article>
@@ -386,7 +393,7 @@ function editProfile(ctx) {
           ${field("First Name", `<input name="firstName" required minlength="2" maxlength="50" autocomplete="given-name" value="${esc(user.firstName || firstName(user.name))}">`)}
           ${field("Last Name", `<input name="lastName" required minlength="2" maxlength="50" autocomplete="family-name" value="${esc(user.lastName || user.name.split(/\s+/).slice(1).join(" "))}">`)}
           ${field("Headline / Role", `<input name="headline" maxlength="80" placeholder="e.g. Full-Stack Web Developer & UI Designer" value="${esc(user.headline || "")}">`)}
-          ${field("Starting Project Rate", `<span class="vg-affix"><span>${esc(money(0, config.currency).replace(/[\d.,\s]/g, "") || config.currency)}</span><input name="rate" inputmode="numeric" pattern="[1-9][0-9]{0,8}" placeholder="15000" value="${user.rate || ""}"><span>/ project</span></span>`)}
+          ${field("Starting Project Rate", `<span class="vg-affix"><span>${esc(money(0, config.currency).replace(/[\d.,\s]/g, "") || config.currency)}</span><input name="rate" inputmode="numeric" pattern="[1-9][0-9]{0,8}" data-max="${config.maxBudget}" placeholder="15000" value="${user.rate || ""}"><span>/ project</span></span>`)}
           ${field("Location", `<input name="city" maxlength="80" autocomplete="address-level2" placeholder="e.g. Pangasinan, Philippines" value="${esc(user.city || "")}">`)}
           ${field("Availability", `<select name="availability"><option value="">Not shown</option>${availabilities.map(option =>
             `<option ${user.availability === option ? "selected" : ""}>${option}</option>`).join("")}</select>`)}
@@ -428,10 +435,10 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
   const facts = [t.paid ? `${t.paid} escrow-verified ${t.paid === 1 ? "milestone" : "milestones"} completed` : "",
     pub.credentials.length ? "Credentials verified by VeriGig" : ""].filter(Boolean);
   const hire = view.bookable
-    ? preview ? '<span class="vg-btn" aria-disabled="true">Hire with Escrow →</span>' : `<a class="vg-btn" href="/dashboard/bookings#provider-${view.id}">Hire with Escrow →</a>`
+    ? preview ? '<span class="vg-btn" aria-disabled="true">Hire with Escrow →</span>' : `<button type="button" class="vg-btn" data-open="book-${view.id}">Hire with Escrow →</button>`
     : '<span class="vg-hint">Not taking direct bookings</span>';
   const book = item => !view.bookable ? "" : preview ? '<span class="vg-btn small" aria-disabled="true">Book with Escrow</span>' :
-    `<a class="vg-btn small" href="/dashboard/bookings?offering=${item.id}#freelancers">Book with Escrow</a>`;
+    `<button type="button" class="vg-btn small" data-open="book-${view.id}" data-offering-pick="${item.id}">Book with Escrow</button>`;
   const details = preview ? [] : [["pin", "City or municipality", view.city], ["phone", "Contact number", view.phone], ["mail", "Email", view.email]].filter(([, , value]) => value);
   const social = preview ? "" : profile.socialList(view.socialLinks, esc);
   return `${preview ? `<div class="vg-preview-bar">${pill("Public Preview", "solid")}
@@ -451,6 +458,7 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
       </div>
       <div class="vg-actions">${preview ? "" : `<a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>`}${hire}</div>
     </article>
+    ${view.bookable && !preview ? bookingCard(view, pub.offerings, { csrf, esc, config }) : ""}
     <div class="vg-columns">
       <div class="vg-feed">
         <article class="vg-card"><h2>Skill Offerings by ${esc(first)}</h2>
@@ -461,7 +469,7 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
           ${pub.offerings.length && !view.bookable ? `<p class="vg-hint">${preview ? 'Turn on direct bookings in <a href="/dashboard/preferences#location">Location and bookings</a> so clients can book these offerings.' : "This freelancer is not accepting direct bookings right now."}</p>` : ""}
         </article>
         ${view.showCredentials ? `<article class="vg-card"><h2>Verified Credentials (Public Badge Summary)</h2>
-          <div class="vg-rowline">${pub.credentials.map(doc => pill("✓ " + esc(doc.title), "mint")).join("") || '<p class="vg-empty">No verified credentials yet.</p>'}</div>
+          <div class="vg-rowline">${pub.credentials.map(doc => `<a class="vg-pill mint vg-badge-link" href="/dashboard/documents/${doc.id}?view=1" target="_blank" rel="noopener" title="Open the verified document">✓ ${esc(doc.title)}</a>`).join("") || '<p class="vg-empty">No verified credentials yet.</p>'}</div>
         </article>` : ""}
         ${view.jobSkills ? `<article class="vg-card"><h2>Skills</h2><div class="vg-rowline">${list(view.jobSkills).map(skill => pill(esc(skill), "blue")).join("")}</div></article>` : ""}
         ${details.length || social ? `<article class="vg-card profile-contact"><h2>Shared details</h2>
@@ -519,14 +527,14 @@ function skills(ctx) {
         <h2>${editing ? "Edit Skill Offering" : "Post a New Skill Offering"}</h2>
         <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="save">
         ${editing ? `<input type="hidden" name="id" value="${editing.id}">` : ""}
-        <label>What can you do? (Skill Title)<input name="title" required maxlength="90" placeholder="I can build a responsive business website with React &amp; Tailwind" value="${value("title")}"></label>
+        <label>What can you do? (Skill Title)<input name="title" required maxlength="90" data-listing-rules="title" data-min="5" data-max="90" placeholder="I can build a responsive business website with React and Tailwind" value="${value("title")}"></label>
         <div class="vg-grid">
           <label>Category${select("category", list(config.categories).map(c => [c, c]), editing?.category)}</label>
           <label>Starting Price (${esc(currency)})<input name="price" type="number" required min="${Math.max(1, config.minBudget)}" max="${config.maxBudget}" step="1" placeholder="15000" value="${value("price")}"></label>
           <label>Estimated Delivery${select("delivery", offerings.deliveries.map(d => [d, d]), editing?.delivery || "7–10 Days")}</label>
           <label>Default Escrow Milestones${select("milestones", Object.entries(offerings.plans), editing?.milestones || 2)}</label>
         </div>
-        <label>Service Description<textarea name="description" rows="3" required maxlength="600" placeholder="What’s included, what you need from the client, and what they receive.">${value("description")}</textarea></label>
+        <label>Service Description<textarea name="description" rows="3" required maxlength="600" data-listing-rules data-min="10" data-max="600" placeholder="What’s included, what you need from the client, and what they receive.">${value("description")}</textarea></label>
         <fieldset class="vg-choices"><legend>Attach Verified Credential (Shown to Clients)</legend>
           ${canPublish ? extra.credentials.map((doc, index) => `<label class="vg-choice"><input type="radio" name="credential" value="${doc.id}" required
             ${(editing ? editing.credential === doc.id : index === 0) ? "checked" : ""}><span>✓ ${esc(doc.title)}</span></label>`).join("") :
@@ -596,7 +604,7 @@ function board(ctx, icon) {
           `<button class="vg-btn" data-open="apply-${id}">Apply Now</button>`}
       </div>
       <div class="vg-rowline vg-card-foot">${report ? `<small>Report status · ${esc(report.outcome)}</small>` : `<button type="button" class="vg-link small" data-open="report-${id}">Report listing</button>`}</div>
-      ${own || verifiedRequired ? "" : modal("apply-" + id, esc(job.title), csrf, id, "apply", "Send proposal", "Describe your approach and timeline")}
+      ${own || verifiedRequired ? "" : applyCard(job, ctx, view?.name)}
       ${report ? "" : modal("report-" + id, "Report “" + esc(job.title) + "”", csrf, id, "report", "Send report", "What should a moderator investigate?")}
     </article>`;
   };
@@ -649,7 +657,9 @@ function applications(ctx) {
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
         ${status}</div>
-      <div class="vg-proposal"><small>Your proposal</small><p>${esc(own?.pitch || "")}</p></div>
+      <div class="vg-proposal"><small>Your proposal</small><p>${esc(own?.pitch || "")}</p>
+        ${own?.bid || own?.timeline ? `<div class="vg-offer-terms">${own.bid ? `<span>Your offer <b>${money(own.bid, job.currency || currency)}</b></span>` : ""}${own.timeline ? `<span>Delivery <b>${esc(own.timeline)}</b></span>` : ""}</div>` : ""}
+        ${attachments.links((own?.files || []).map(id => ctx.extra?.files?.get(id)).filter(Boolean), esc)}</div>
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}
         <small>· ${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
@@ -727,6 +737,80 @@ function projects(ctx, groups) {
       ${work.page > 1 || work.more ? `<div class="vg-rowline vg-between">${work.page > 1 ? `<a class="vg-btn light small" href="${url(status, work.page - 1)}">← Previous</a>` : "<span></span>"}${work.more ? `<a class="vg-btn light small" href="${url(status, work.page + 1)}">Next →</a>` : ""}</div>` : ""}
     </div>
   </section>`;
+}
+
+// ---------- Card forms: Apply (freelancer → project) and Book (client → freelancer) ----------
+
+const attachments = require("./attachments");
+const manilaDay = date => new Date(+date + 8 * 3600000).toISOString().slice(0, 10);
+
+// Apply Now: the project's deal (budget, milestones, skills) at the top, then the freelancer's cover
+// letter, offered amount, delivery time and portfolio files.
+function applyCard(job, ctx, client) {
+  const { csrf, esc, config } = ctx;
+  const id = String(job._id);
+  const currency = job.currency || config.currency;
+  const steps = job.milestones?.length ? job.milestones : [{ title: "Full project", budget: job.budget }];
+  return `<dialog class="vg-modal vg-card-form" id="apply-${id}" aria-labelledby="apply-${id}-title">
+    <div class="vg-form-head"><div><small>Send a proposal</small><h2 id="apply-${id}-title">${esc(job.title)}</h2>
+      <p>${client ? esc(client) + " · " : ""}${job.category ? esc(job.category) + " · " : ""}${job.city ? esc(job.city) : "Remote"}</p></div>
+      <button type="button" class="vg-x" data-close aria-label="Close">×</button></div>
+    <div class="vg-deal">
+      <div><small>Posted budget</small><b>${money(job.budget, currency)}</b></div>
+      <div><small>Escrow milestones</small><b>${steps.length}</b></div>
+      <div><small>Payment</small><b>${job.prefund?.state === "Held" ? "✓ Prefunded" : "Funded on hire"}</b></div>
+    </div>
+    <ol class="vg-deal-steps">${steps.map(step => `<li><span>${esc(step.title)}</span><b>${money(step.budget, currency)}</b></li>`).join("")}</ol>
+    ${job.brief ? `<p class="vg-deal-brief">${esc(job.brief)}</p>` : ""}
+    <form method="post" action="/dashboard/jobs" class="vg-form">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="apply">
+      <input type="hidden" name="job" value="${id}"><input type="hidden" name="return" value="/dashboard/board">
+      <label>Cover letter<textarea name="note" rows="5" required maxlength="1000" data-listing-rules data-min="10" data-max="1000"
+        placeholder="How you'll approach it, similar work you've done, and what you need from the client."></textarea></label>
+      <div class="vg-grid">
+        <label>Your offer (${esc(currency)})<input type="number" name="bid" required step="1" min="${Math.max(1, config.minBudget)}" max="${config.maxBudget}" value="${job.budget}"></label>
+        <label>Estimated delivery<select name="timeline">${offerings.deliveries.map(d => `<option${d === "7–10 Days" ? " selected" : ""}>${d}</option>`).join("")}</select></label>
+      </div>
+      <p class="vg-hint">If you're hired, escrow uses the posted budget and milestones. Your offer tells the client what you'd charge, so agree any change by message first.</p>
+      ${attachments.picker(esc, "Portfolio or work samples (optional)")}
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button type="submit" class="vg-btn">Send proposal →</button></div>
+    </form></dialog>`;
+}
+
+// Book with Escrow: pick one of the freelancer's live offerings (or a custom request), describe the
+// work, set the budget (at least the offering's price), choose when it starts, and attach files.
+function bookingCard(view, items, ctx) {
+  const { csrf, esc, config } = ctx;
+  const currency = config.currency;
+  const min = Math.max(1, config.minBudget, config.minimumDeposit);
+  const tomorrow = manilaDay(Date.now() + 86400000);
+  return `<dialog class="vg-modal vg-card-form" id="book-${view.id}" aria-labelledby="book-${view.id}-title" data-booking-card>
+    <div class="vg-form-head"><div><small>Book with escrow</small><h2 id="book-${view.id}-title">Book ${esc(view.name)}</h2>
+      <p>The freelancer accepts or declines. You fund escrow only after they accept.</p></div>
+      <button type="button" class="vg-x" data-close aria-label="Close">×</button></div>
+    <form method="post" action="/dashboard/jobs" class="vg-form">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="book">
+      <input type="hidden" name="worker" value="${view.id}"><input type="hidden" name="return" value="/dashboard/member?role=freelancer&amp;id=${view.id}">
+      <label>Service<select name="offering" data-offering>
+        <option value="" data-min="${min}">Custom request</option>
+        ${items.map(item => `<option value="${item.id}" data-min="${Math.max(min, item.price)}" data-title="${esc(item.title)}" data-delivery="${esc(item.delivery)}" data-milestones="${item.milestones}">${esc(item.title)} · from ${money(item.price, currency)}</option>`).join("")}
+      </select></label>
+      <div class="vg-deal" data-offering-deal hidden>
+        <div><small>Starting price</small><b data-deal-price></b></div><div><small>Delivery</small><b data-deal-delivery></b></div><div><small>Milestones</small><b data-deal-milestones></b></div>
+      </div>
+      <label>Project title<input name="title" required maxlength="90" data-listing-rules="title" data-min="5" data-max="90" placeholder="Logo and brand kit for my bakery"></label>
+      <label>Project details<textarea name="note" rows="4" required maxlength="1000" data-listing-rules data-min="10" data-max="1000"
+        placeholder="What you need, what the freelancer should deliver, and how you'll decide it's done."></textarea></label>
+      <div class="vg-grid">
+        <label>Budget (${esc(currency)} · test credits)<input type="number" name="budget" required step="1" min="${min}" max="${config.maxBudget}" data-budget></label>
+        <label>Booking type<select name="mode" data-mode><option value="today">Same day</option><option value="scheduled">Schedule for later</option></select></label>
+        <label data-date hidden>Start date<input type="date" name="date" min="${tomorrow}" disabled required></label>
+        <label>Start time (Manila)<input type="time" name="time" required></label>
+      </div>
+      ${config.fee ? `<p class="vg-hint">Service fee: ${config.fee}% of the freelancer's award, in test credits.</p>` : ""}
+      ${attachments.picker(esc, "Reference files (optional)", "briefs, mockups or examples")}
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button type="submit" class="vg-btn">Request booking →</button></div>
+    </form></dialog>`;
 }
 
 function modal(id, title, csrf, job, action, button, label) {

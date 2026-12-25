@@ -45,4 +45,16 @@ function relatedTo(profile, skills) {
   });
 }
 
-module.exports = { skillMatcher, relatedTo, version, relatedStatus: relatedData.status };
+// How much of what's needed a set of skills covers, from 0 to 1, each needed skill counted by its
+// weight. Extra skills don't lower it. A missing skill earns partial credit from the most related
+// skill on hand (at most relatedData.maxCredit of its weight).
+function coverage(have, need) {
+  const own = new Set(have), wanted = [...new Set(need)];
+  const total = wanted.reduce((sum, skill) => sum + square(skill), 0);
+  if (!own.size || !total) return 0;
+  const got = wanted.reduce((sum, skill) => sum + square(skill) *
+    (own.has(skill) ? 1 : Math.max(0, ...[...own].map(o => relation(o, skill)))), 0);
+  return Math.min(1, got / total);
+}
+
+module.exports = { skillMatcher, relatedTo, coverage, version, relatedStatus: relatedData.status };

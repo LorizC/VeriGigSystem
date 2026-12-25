@@ -160,6 +160,7 @@ app.use(express.urlencoded({ extended: false, limit: "10kb" }));
 // A 10 MB credential takes about 13.34 MB after base64 encoding.
 app.use("/dashboard/documents", express.json({ limit: "14mb" }));
 app.use("/dashboard/wallet", express.json({ limit: "4kb" }));
+app.use("/dashboard/attachments", express.json({ limit: "7mb" }));
 app.use("/assets", express.static("public"));
 app.get("/api/marketplace-stats", async (req, res) => {
   const now = new Date();
@@ -259,13 +260,21 @@ app.use((req, res, next) => {
     return res.status(403).send("Invalid form. Reload and try again.");
   next();
 });
-let milestoneDefaultChecked = false;
+let milestoneDefaultChecked = false, categoryRenamed = false;
 app.use(async (req, res, next) => {
   req.settings = await Settings.findById("dashboard").select("-changes").lean();
   // Lists saved before the five newer categories were added still hold the old default: upgrade those,
   // and leave lists an admin customised alone.
   if (req.settings?.options?.categories === "Design, Development, Writing, Marketing, Other")
     req.settings.options.categories = policy.defaults.categories;
+  // "Data & AI" was renamed "Tech & Web": rename it in a saved list, and once on projects and offerings.
+  if (typeof req.settings?.options?.categories === "string")
+    req.settings.options.categories = req.settings.options.categories.replace(/(^|,)(\s*)Data & AI(?=\s*(,|$))/, "$1$2Tech & Web");
+  if (!categoryRenamed) {
+    categoryRenamed = true;
+    await Promise.all(["jobs", "offerings"].map(name => mongoose.connection.collection(name)
+      .updateMany({ category: "Data & AI" }, { $set: { category: "Tech & Web" } })));
+  }
   // The milestone limit used to default to 1, and saving settings stored that default. A stored 1
   // that no admin ever changed is cleared once, so the current default applies; an admin's choice stays.
   if (!milestoneDefaultChecked && req.settings?.options?.milestones === 1) {
@@ -280,6 +289,7 @@ app.use(async (req, res, next) => {
   req.notify = (account, type, message) => operations.notify(req.config, account, type, message, preview ? null : transport);
   next();
 });
+require("./public-offerings").install(app);
 const { authLimit } = require("./auth-limit");
 const signupCodeLimit = authLimit();
 const loginCodeLimit = authLimit();
@@ -878,6 +888,9 @@ app.post("/login", loginBurst, async (req, res) => {
   });
 });
 
+// Only dashboard pages, as a path on this site, and not too long to keep in the session.
+const returnPath = url => typeof url === "string" && url.length <= 2000 && /^\/dashboard(\/[a-z-]+)?(\?[^#\\]*)?$/.test(url) ? url : "";
+
 async function finishLogin(req, res, u, { verified = true, viaGoogle = false, newAccount = false,
   remember = !newAccount && req.body.remember === "true" } = {}) {
   if (req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress.");
@@ -888,6 +901,7 @@ async function finishLogin(req, res, u, { verified = true, viaGoogle = false, ne
     if (!current) return res.redirect("/login");
     u = current;
   }
+  const back = returnPath(req.session.returnTo);
   if (req.session.userId) await sessions.beforeLogin(req.sessionID);
   await sessionAction(req, "regenerate");
   if (remember) req.session.cookie.maxAge = 7200000;
@@ -902,7 +916,7 @@ async function finishLogin(req, res, u, { verified = true, viaGoogle = false, ne
   await recordAuth(u, "login", method + (verified ? " and email code verified" : " verified"));
   await User.updateOne({ _id: u._id, sessionVersion: u.sessionVersion },
     { $set: { lastLoginAt: new Date(), emailVerified: true } }, { timestamps: false });
-  res.redirect(onboarding ? "/credentials" : "/dashboard");
+  res.redirect(onboarding ? "/credentials" : back || "/dashboard");
 }
 function sessionAction(req, method) {
   return new Promise((resolve, reject) => {
@@ -977,6 +991,7 @@ const privacy = require("./market-privacy");
 const { networks, profileUrl } = require("./social-links");
 const credentials = require("./credentials");
 credentials.install(app, authenticated, rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => req.user.id }));
+require("./attachments").install(app, authenticated, rateLimit({ windowMs: 60000, limit: 15, keyGenerator: req => req.user.id }));
 require("./wallet").install(app, authenticated, User, rateLimit({ windowMs: 60000, limit: 20, keyGenerator: req => req.user.id }));
 app.post("/dashboard/skills", authenticated, require("./offerings").submit);
 app.get("/dashboard/earnings/export", authenticated, async (req, res) => {
@@ -993,10 +1008,20 @@ app.get("/credentials", authenticated, async (req, res) => {
   if (req.user.role !== "freelancer") return res.sendStatus(403);
   const welcome = req.session.welcomeFreelancer;
   delete req.session.welcomeFreelancer;
+  // The dashboard header's messages, notifications and account menu, for the signed-in page.
+  const u = req.user;
+  const latest = req.config.inApp ? await operations.Notice.findOne(notificationScope(req)).sort({ at: -1, _id: -1 }).select("_id at").lean() : null;
+  const seen = u.noticesSeen;
+  const unreadNotice = !!latest && (!seen?.at || latest.at > seen.at || (+latest.at === +seen.at && String(latest._id) > String(seen.id)));
+  const messages = userWorkspace() ? await directMessages.unreadCount(u) : 0;
+  const initials = u.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase();
+  const menu = require("./dashboard").accountMenu(navigation(u), "/credentials", { inbox: messages });
   designPage(req, res, "Verify credentials", '<a href="/dashboard/credentials">My credentials</a>', {
     welcome: welcome ? "yes" : "",
     screen: "credentials", formats: req.config.formats, limit: req.config.uploadMB,
     documents: JSON.stringify(await credentials.own(req.user.id)),
+    account: JSON.stringify({ name: u.name, initials, photo: u.profilePhoto || "", wallet: u.wallet?.address || "", verified: !!(await credentials.verified(u.id)),
+      messages, notices: unreadNotice, ...menu }),
   });
 });
 async function authenticated(req, res, next) {
@@ -1007,8 +1032,11 @@ async function authenticated(req, res, next) {
       (req.params.section === "account" ? " +socialLinks" : "")) : null;
   if (u && req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress. Please try again later.");
   if (u?.role === "moderator" && !req.config.delegation) u.permissions = u.permissions.filter(k => k !== "assignAdmins");
-  if (!u || u.suspended || u.role === "deleted" || u.sessionVersion !== req.session.version || (u.accessUntil && u.accessUntil <= new Date()))
+  if (!u || u.suspended || u.role === "deleted" || u.sessionVersion !== req.session.version || (u.accessUntil && u.accessUntil <= new Date())) {
+    // Signed-out visitors from the landing page (Book with Escrow, Post a skill) return here after signing in.
+    if (!u && req.method === "GET" && returnPath(req.originalUrl)) req.session.returnTo = req.originalUrl;
     return res.redirect("/login");
+  }
   if (req.method === "GET" && req.params.section === "admins" && u.role === "systemadmin")
     return res.redirect("/dashboard/access" + req.originalUrl.slice(req.path.length));
   if (req.method === "GET" && req.params.section === "insights" && u.role === "systemadmin")
@@ -1244,7 +1272,8 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
     review.documents = credentialPanel;
     credentialPanel = "";
   }
-  res.send(renderDashboard({ logs, accountActivity, dm, dmUnread, extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, noticeTone, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
+  const chatUnread = staffChat.peerFilter(u) ? await staffChat.unreadCount(User, u) : 0;
+  res.send(renderDashboard({ logs, accountActivity, dm, dmUnread, chatUnread, extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, noticeTone, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
 });
 app.post("/dashboard/gigs", authenticated, async (req, res) => {
   const workspace = userWorkspace();

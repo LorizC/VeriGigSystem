@@ -23,7 +23,7 @@ export interface AccountApi {
 }
 
 export type CredentialStatus = 'Pending' | 'Verified' | 'Rejected' | 'Expired'
-export interface CredentialRecord { id: string; title: string; format: string; status: CredentialStatus; submitted: string }
+export interface CredentialRecord { id: string; title: string; format: string; status: CredentialStatus; submitted: string; badge?: string }
 
 export const sampleEmail = 'philip.cabangon@verigig.io'
 export const offlineMessage = 'This action needs a connected backend. Nothing was submitted.'
