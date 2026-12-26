@@ -357,3 +357,4 @@ form > button:last-child:hover { background:#3730a3 }
   .entry { grid-area:2/1; padding:32px 16px }
   .pitch { padding:32px 20px }
 }
+.brand i.v-mark { font:800 21px/1 Inter, system-ui, sans-serif; font-style:normal; color:white }

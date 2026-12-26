@@ -379,8 +379,13 @@ async function load(user, section, query, config, session) {
   const board = section === "board" && !client ? await boardFilters(filter, user, query, config) : null;
   const page = typeof query.page === "string" && /^[1-9]\d{0,4}$/.test(query.page) ? Number(query.page) : 1;
   const sort = ["rate", "finished"].includes(stage) ? { updatedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
-  const rows = await Job.find(filter).select("-chain.raw").sort(sort).skip((page - 1) * 10).limit(11).lean();
-  const more = rows.length > 10;
+  // The Escrow page (freelancer and client) groups every active milestone into projects and pages between projects itself,
+  // so it takes all of them (newest activity first) instead of one page of ten.
+  const grouped = escrowOnly;
+  const rows = grouped
+    ? await Job.find(filter).select("-chain.raw").sort({ updatedAt: -1, _id: -1 }).limit(200).lean()
+    : await Job.find(filter).select("-chain.raw").sort(sort).skip((page - 1) * 10).limit(11).lean();
+  const more = !grouped && rows.length > 10;
   if (more) rows.pop();
   const ids = rows.flatMap(row => [row.owner, row.worker, ...(section === "applicants" ? row.applications.map(a => a.applicant) : [])]).filter(Boolean);
   const profiles = await privacy.profiles(Job, user, ids);
@@ -418,7 +423,7 @@ async function boardFilters(filter, user, query, config) {
 
 const { greetingName } = require("./dashboard-pages");
 
-function render({ market, user, section, csrf, esc, config }, cards, icon) {
+function render({ market, user, section, csrf, esc, config, escrowParts }, cards, icon) {
   if (market.bookings) return bookings.render({ market, user, csrf, esc, config }, icon);
   if (market.ledger) return escrow.render(market, user, csrf, esc, cards);
   const { summary, rows, names, page, more, search } = market;
@@ -564,9 +569,11 @@ function render({ market, user, section, csrf, esc, config }, cards, icon) {
         <div class="work-meta">${[job.category,job.city,job.skills].filter(Boolean).map(s => esc(s)).join(" · ")}${fee ? " · Service fee " + fee + "% of the freelancer’s award" : ""}</div>
         <div class="work-controls">${controls(job)}${ratingStep(job)}</div></article>`;
     };
+    // The freelancer Escrow page lays out projects itself and only needs each milestone's controls.
+    if (escrowParts) return new Map(rows.map(job => [String(job._id), controls(job) + ratingStep(job)]));
     return `<section class="market work-page">
-      <div class="work-top"><p>${icon("shield")} Escrow uses test credits. No real money is transferred.</p>
-      <a href="/dashboard/bookings">Bookings →</a></div>
+      ${market.escrowOnly ? "" : `<div class="work-top"><p>${icon("shield")} Escrow uses test credits. No real money is transferred.</p>
+      <a href="/dashboard/bookings">Bookings →</a></div>`}
       ${filters}<div class="market-list">${rows.map(card).join("") || work.empty(section,market,client,icon)}</div>${pagination}</section>`;
   }
   const link = (n, label) => `<a href="/dashboard/${section}?page=${n}&amp;q=${encodeURIComponent(search)}${market.pending ? "&amp;status=pending" : ""}">${label}</a>`;

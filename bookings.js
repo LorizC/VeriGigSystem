@@ -174,7 +174,7 @@ function render({ market: m, user, esc, csrf, config }, icon) {
       <div class="work-meta"><span>${icon("Calendar")}<time datetime="${row.starts.toISOString()}">${when(row.starts)}</time></span>
         <span>${icon("profile")}${person ? privacy.link(person, esc) : "Private profile"}</span>
         ${person?.showRating ? m.ratings.get(id) || "No ratings yet" : ""}</div>
-      <p class="work-brief">${esc(row.brief)}</p>${require("./attachments").links((row.files || []).map(id => m.files?.get(String(id))).filter(Boolean), esc)}
+      <p class="work-brief">${esc(row.brief)}</p>${require("./attachments").links((row.files || []).map(id => m.files?.get(String(id))).filter(Boolean), esc, { from: person?.name || "Private profile", about: row.title })}
       ${actions ? `<div class="work-actions">${actions}</div>` : ""}</article>`;
   };
   const provider = p => `<article class="panel work-provider" id="provider-${p.id}">

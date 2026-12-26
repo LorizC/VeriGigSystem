@@ -504,24 +504,39 @@
   for (const dialog of document.querySelectorAll("[data-booking-card]")) {
     const form = dialog.querySelector("form");
     const pick = form.querySelector("[data-offering]"), budget = form.querySelector("[data-budget]");
-    const deal = dialog.querySelector("[data-offering-deal]"), mode = form.querySelector("[data-mode]");
+    const mode = form.querySelector("[data-mode]");
+    const price = dialog.querySelector("[data-deal-price]"), label = dialog.querySelector("[data-deal-label]");
+    const delivery = dialog.querySelector("[data-deal-delivery]"), steps = dialog.querySelector("[data-deal-steps]");
+    const brief = dialog.querySelector("[data-deal-brief]");
+    const currency = dialog.dataset.currency === "PHP" ? "₱" : (dialog.dataset.currency || "") + " ";
     const date = form.querySelector("[data-date]");
     const money = value => new Intl.NumberFormat("en-PH", { maximumFractionDigits: 0 }).format(value);
+    // A booking is one escrow payment: the whole budget, released when the client approves the work.
+    function summary() {
+      const option = pick.selectedOptions[0];
+      const amount = Number(budget.value) || (option.value ? Number(option.dataset.min) : 0);
+      label.textContent = option.value && !Number(budget.value) ? "Starting price" : "Your budget";
+      price.textContent = amount ? currency + money(amount) : "Set below";
+      delivery.textContent = option.dataset.delivery || "Agree by message";
+      const item = document.createElement("li"), name = document.createElement("span"), value = document.createElement("b");
+      name.textContent = "Full payment · released when you approve";
+      value.textContent = amount ? currency + money(amount) : "—";
+      item.append(name, value);
+      steps.replaceChildren(item);
+      brief.hidden = !option.dataset.description;
+      brief.textContent = option.dataset.description || "";
+    }
     function offering() {
       const option = pick.selectedOptions[0];
       budget.min = option.dataset.min;
       if (option.value && Number(budget.value) < Number(option.dataset.min)) budget.value = option.dataset.min;
-      deal.hidden = !option.value;
-      if (option.value) {
-        deal.querySelector("[data-deal-price]").textContent = money(option.dataset.min);
-        deal.querySelector("[data-deal-delivery]").textContent = option.dataset.delivery;
-        deal.querySelector("[data-deal-milestones]").textContent = option.dataset.milestones;
-        if (!form.elements.title.value.trim()) {
-          form.elements.title.value = option.dataset.title.slice(0, 90);
-          form.elements.title.dispatchEvent(new Event("input", { bubbles: true }));
-        }
+      if (option.value && !form.elements.title.value.trim()) {
+        form.elements.title.value = option.dataset.title.slice(0, 90);
+        form.elements.title.dispatchEvent(new Event("input", { bubbles: true }));
       }
+      summary();
     }
+    budget.addEventListener("input", summary);
     function schedule() {
       const later = mode.value === "scheduled";
       date.hidden = !later;
@@ -546,4 +561,56 @@
       dialog.showModal();
     }
   }
+})();
+
+// Escrow: "Need Help / Report Issue" jumps to the active milestone and opens its dispute form.
+(() => {
+  for (const link of document.querySelectorAll("[data-help]")) link.addEventListener("click", event => {
+    const card = document.getElementById(link.dataset.help);
+    if (!card) return;
+    event.preventDefault();
+    const dispute = [...card.querySelectorAll("details")].find(d => /dispute/i.test(d.querySelector("summary")?.textContent || ""));
+    if (dispute) dispute.open = true;
+    card.classList.add("is-help");
+    setTimeout(() => card.classList.remove("is-help"), 1600);
+    (dispute || card).scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+    dispute?.querySelector("textarea")?.focus({ preventScroll: true });
+  });
+})();
+
+// Skill offering details: a [data-offer-view] button opens its <template> in a popup card that rises in,
+// and closes with ×, Close, Esc or a click outside. Book with Escrow inside it hands over to the page's
+// own booking card with that offering chosen.
+(() => {
+  let dialog;
+  const close = () => {
+    if (!dialog?.open || dialog.classList.contains("is-closing")) return;
+    dialog.classList.add("is-closing");
+    setTimeout(() => { dialog.classList.remove("is-closing"); dialog.close(); dialog.replaceChildren(); }, 170);
+  };
+  document.addEventListener("click", event => {
+    const open = event.target.closest?.("[data-offer-view]");
+    if (!open) return;
+    const template = document.getElementById(open.dataset.offerView);
+    if (!template) return;
+    event.preventDefault();
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.className = "vg-offer-dialog";
+      document.body.append(dialog);
+      dialog.addEventListener("click", e => {
+        if (e.target === dialog || e.target.closest("[data-offer-close]")) return close();
+        const book = e.target.closest("[data-offer-book]");
+        if (!book) return;
+        const trigger = document.querySelector(`[data-open="${book.dataset.offerBook}"][data-offering-pick="${book.dataset.offeringPick}"]`);
+        dialog.classList.remove("is-closing"); dialog.close(); dialog.replaceChildren();
+        trigger?.click();
+      });
+      dialog.addEventListener("cancel", e => { e.preventDefault(); close(); });
+    }
+    dialog.replaceChildren(template.content.cloneNode(true));
+    dialog.setAttribute("aria-label", dialog.querySelector("h2")?.textContent || "Skill offering");
+    dialog.showModal();
+    dialog.querySelector("[data-offer-close]")?.focus();
+  });
 })();

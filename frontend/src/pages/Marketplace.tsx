@@ -25,7 +25,7 @@ const steps = [
   ['Lock Escrow', 'Clients fund a blockchain escrow smart contract before work starts.', '🔒 Milestone Escrow', 'Locked', 'bg-[#eee9ff]', 'text-accent'],
   ['Release', 'Approve agreed milestones to release payouts and update analytics.', '✓ Milestone Done', 'Released', 'bg-[#ecf6d8]', 'text-[#047857]'],
 ]
-type Stats = { active: number; satisfaction: number | null; rating: number | null; verified: number }
+type Stats = { registered: number; satisfaction: number | null; rating: number | null; verified: number }
 
 export default function Marketplace() {
   const [data, setData] = useState<Stats | null>(null)
@@ -46,7 +46,7 @@ export default function Marketplace() {
     return () => controller.abort()
   }, [])
   const stats = [
-    [data?.active.toLocaleString() ?? '—', 'Active Users', 'text-accent'],
+    [data?.registered.toLocaleString() ?? '—', 'Registered Users', 'text-accent'],
     [data?.satisfaction == null ? '—' : Math.round(data.satisfaction) + '%', 'Satisfied Clients', 'text-[#059669]'],
     [data?.rating == null ? '—' : data.rating.toFixed(1) + '/5', 'Average User Rating', 'text-[#d97706]'],
     [data?.verified.toLocaleString() ?? '—', 'Verified Freelancers', 'text-[#7c3aed]'],

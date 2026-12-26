@@ -49,7 +49,7 @@ async function load(Job, user, config, open) {
   const scores = new Map(suggestions.map(s => [s.id, s.score]));
   const available = { ...open, invited: null, "applications.applicant": { $ne: user.id },
     ["applications." + (config.maxProposals - 1)]: { $exists: false } };
-  const select = "title owner brief skills budget currency milestones.title category";
+  const select = "title owner brief skills budget currency milestones.title milestones.budget category city";
   let jobs = scores.size ? await Job.find({ ...available, _id: { $in: [...scores.keys()] } }).select(select).lean() : [];
   jobs.sort((a, b) => scores.get(String(b._id)) - scores.get(String(a._id)));
   if (!jobs.length) jobs = await Job.find(available).select(select).sort({ createdAt: -1 }).limit(3).lean();
@@ -113,8 +113,7 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
         <b>${budget(job)} · ${count} Milestone${count === 1 ? "" : "s"}</b>
         ${config.requireCredential && !work.verified ? '<a class="vg-btn" href="/credentials">Verify to apply</a>' :
           `<button class="vg-btn" data-open="${id}">Apply Now</button>`}</div>
-      ${modal(id, esc(job.title), hidden("action", "apply") + hidden("job", job._id) +
-        '<label>Describe your approach and timeline<textarea name="note" maxlength="1000" rows="5" required></textarea></label>', "Send proposal")}
+      ${config.requireCredential && !work.verified ? "" : require("./freelancer-pages").applyCard(job, { csrf, esc, config }, clients.get(job.owner)?.name || "Private client", "/dashboard")}
     </article>`;
   }).join("");
   const offeringList = `<article class="vg-card vg-skills">

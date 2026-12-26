@@ -44,7 +44,7 @@ export function Badge({ children, tone = 'violet' }: { children: ReactNode; tone
 export function Logo({ variant = 'market', subtitle }: { variant?: 'market' | 'simple' | 'auth' | 'footer'; subtitle?: string }) {
   return <a href="#/" aria-label="VeriGig home" className={`inline-flex min-h-11 shrink-0 items-center gap-2.5 ${variant === 'market' ? 'text-accent' : variant === 'simple' ? 'text-ink' : 'text-white'}`}>
     <span className={`grid shrink-0 place-items-center bg-accent text-white ${variant === 'auth' ? 'size-10 rounded-xl' : variant === 'simple' ? 'size-9 rounded-[10px]' : 'size-8 rounded-[10px]'}`}>
-      {variant === 'simple' ? <span className="font-extra text-lg font-extrabold">V</span> : <Icon name={variant === 'auth' ? 'authShield' : variant === 'footer' ? 'footerShield' : 'shield'} />}
+      <span aria-hidden="true" className={`font-extra font-extrabold leading-none ${variant === 'auth' ? 'text-[21px]' : 'text-lg'}`}>V</span>
     </span>
     <span className="leading-tight"><strong className="block text-xl">VeriGig</strong>{subtitle && <span className="block font-semi text-[9px] font-semibold tracking-[.5px] text-[#c7d2fe]">{subtitle}</span>}</span>
   </a>

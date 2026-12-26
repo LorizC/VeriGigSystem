@@ -226,7 +226,7 @@ ${staffChat && section === "messages" ? '<link rel="stylesheet" href="/assets/st
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
 ${topNav || (section === "member" && context.market?.member?.side === "freelancer") ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}
 ${vg ? '<script defer src="/assets/freelancer.js"></script>' : ""}
-${vg ? '<script defer src="/assets/listing-rules.js"></script><script defer src="/assets/attachments.js"></script>' : ""}
+${vg ? '<script defer src="/assets/listing-rules.js"></script>' : ""}<script defer src="/assets/attachments.js"></script>
 ${section === "inbox" && context.dm ? '<link rel="stylesheet" href="/assets/inbox.css"><script defer src="/assets/inbox.js"></script>' : ""}
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
 <body class="${vg ? "freelancer vg-shell" + (clientWs ? " client-shell" : "") : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
@@ -694,11 +694,11 @@ function pageContent(ctx) {
     if (ctx.section === "spending" && ctx.extra.series) return cp.spending(ctx);
     if (ctx.section === "edit-profile") return cp.editProfile(ctx);
     if (ctx.section === "preview" && ctx.extra.view) return cp.publicProfile(ctx, icon, { view: ctx.extra.view, preview: true });
-    if (ctx.section === "contracts" && ctx.extra.sums && ctx.market) return cp.contracts(ctx, require("./marketplace").render(ctx, cards, icon));
+    if (ctx.section === "contracts" && ctx.extra.sums && ctx.market) return cp.contracts(ctx, require("./marketplace").render({ ...ctx, escrowParts: true }, cards, icon));
   }
   if (workspaceUser && ctx.section === "applications" && ctx.market) return require("./freelancer-pages").applications(ctx);
   if (workspaceUser && ctx.section === "contracts" && ctx.extra?.escrow)
-    return require("./freelancer-pages").contracts(ctx, require("./marketplace").render(ctx, cards, icon));
+    return require("./freelancer-pages").contracts(ctx, require("./marketplace").render({ ...ctx, escrowParts: true }, cards, icon));
   if (ctx.market) return require("./marketplace").render(ctx, cards, icon);
   if (ctx.insights) return require("./admin-insights").render(ctx, { cards });
   const { section, user, csrf, esc, history, monitoring, workspace = "Orbit" } = ctx;

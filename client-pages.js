@@ -194,9 +194,11 @@ async function load({ Job, user, section, query, config, market }) {
     return { ...base, stats: await freelancerStats(Job, ids), views, files };
   }
   if (section === "contracts") {
-    const [sums, recent] = await Promise.all([escrowSums(Job, user.id), releases(Job, user.id, 4)]);
-    const names = await privacy.profiles(Job, user, recent.map(row => row.worker));
-    return { ...base, sums, releases: recent, names };
+    const [sums, recent, groups] = await Promise.all([escrowSums(Job, user.id), releases(Job, user.id, 4),
+      fp.escrowProjects(Job, user, market?.rows || [], "owner")]);
+    const names = await privacy.profiles(Job, user, [...recent.map(row => row.worker), ...groups.map(g => g.worker)].filter(Boolean));
+    const project = groups.find(g => g.key === query.project) || groups[0] || null;
+    return { ...base, sums, releases: recent, names, groups, project };
   }
   if (section === "spending") {
     const months = query.months === "12" ? 12 : 6;
@@ -324,6 +326,8 @@ function trustLine(stat) {
     `${stat.completed} completed`, stat.disputeFree != null ? `${stat.disputeFree}% dispute-free` : ""].filter(Boolean).join(" · ");
 }
 
+// Book with Escrow opens the freelancer's profile with the booking card already showing this offering.
+const bookHref = (view, item) => `/dashboard/member?role=freelancer&amp;id=${view.id}&amp;book=${item._id}`;
 function talentCard(row, esc, currency, compact = false) {
   const { view, stat, offerings: own } = row;
   const top = own[0];
@@ -336,9 +340,13 @@ function talentCard(row, esc, currency, compact = false) {
     ${row.match && row.project ? `<p class="vg-match-for">Best match for <b>${esc(row.project.title)}</b></p>` : ""}
     ${!compact && view.jobSkills ? `<div class="vg-tags">${list(view.jobSkills).slice(0, 5).map(s => pill(esc(s))).join("")}</div>` : ""}
     ${!compact && own.length ? `<div class="vg-offer-list">${own.slice(0, 2).map(o => `<div class="vg-offer-mini">
-      <div><b>${esc(o.title)}</b><small>${esc(o.category || "")} · ${esc(o.delivery || "")} · ${o.milestones || 1} ${o.milestones === 1 ? "milestone" : "milestones"}</small></div>
+      <div><b>${fp.offerButton(o, esc)}</b><small>${esc(o.category || "")} · ${esc(o.delivery || "")} · ${o.milestones || 1} ${o.milestones === 1 ? "milestone" : "milestones"}</small></div>
       <strong>From ${money(o.price, currency)}</strong>
-      <a class="vg-btn small" href="/dashboard/bookings?offering=${o._id}">Book with Escrow</a></div>`).join("")}</div>` : ""}
+      ${fp.offerButton(o, esc, '<span class="vg-btn light small">View</span>')}
+      <a class="vg-btn small" href="${bookHref(view, o)}">Book with Escrow</a></div>
+      ${fp.offerDetails(o, { esc, currency, by: `by ${esc(view.name)}${stat.verified ? " · ✓ Verified freelancer" : ""}`,
+        profile: `<a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a>`,
+        book: view.bookable ? `<a class="vg-btn" href="${bookHref(view, o)}">Book with Escrow</a>` : "" })}`).join("")}</div>` : ""}
     <div class="vg-rowline vg-card-foot">
       <b>${row.from ? "From " + money(row.from, currency) : "Rate on request"}</b>
       <a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a>
@@ -671,7 +679,7 @@ function applicants(ctx) {
         ${stat ? `<p class="vg-trust">${trustLine(stat)}${stat.titles.length ? " · " + stat.titles.map(t => esc(t)).join(", ") : ""}</p>` : ""}
         ${a.bid || a.timeline ? `<div class="vg-offer-terms">${a.bid ? `<span>Offer <b>${money(a.bid, job.currency || currency)}</b>${a.bid !== job.budget ? ` <small>(posted ${money(job.budget, job.currency || currency)})</small>` : ""}</span>` : ""}${a.timeline ? `<span>Delivery <b>${esc(a.timeline)}</b></span>` : ""}</div>` : ""}
         <p class="vg-pitch">${esc(a.pitch)}</p>
-        ${require("./attachments").links((a.files || []).map(id => extra.files?.get(id)).filter(Boolean), esc)}
+        ${require("./attachments").links((a.files || []).map(id => extra.files?.get(id)).filter(Boolean), esc, { from: view?.name || "Private freelancer", about: job.title })}
         <div class="vg-rowline vg-card-foot">
           ${view ? `<a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a><a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>` : ""}
           <form method="post" action="/dashboard/jobs">
@@ -691,9 +699,10 @@ function applicants(ctx) {
   </section>`;
 }
 
-function contracts(ctx, listHtml) {
+function contracts(ctx, controls) {
   const { user, csrf, esc, extra, config } = ctx;
   const s = extra.sums;
+  const { main, help } = fp.escrowBoard(ctx, controls, "client");
   const currency = config.currency;
   return `<section class="vg-home vg-page">
     ${intro("Escrow &amp; Milestones", "Fund each milestone before work starts, then approve the delivery to release payment to the freelancer.", pill("Simulated escrow · Test credits", "mint"))}
@@ -703,9 +712,9 @@ function contracts(ctx, listHtml) {
       ${metric("Total Released", credits(s.released, currency), `${s.hires} ${s.hires === 1 ? "freelancer" : "freelancers"} paid · ${s.disputes} ${s.disputes === 1 ? "dispute" : "disputes"}`, "blue", "/dashboard/spending")}
     </div>
     <div class="vg-columns">
-      <div class="vg-escrow-list">${listHtml}</div>
+      <div class="vg-escrow-list">${main}</div>
       <div class="vg-side">
-        ${walletCard(user, csrf, esc, { title: "MetaMask Funding Wallet", client: true })}
+        ${walletCard(user, csrf, esc, { title: "MetaMask Funding Wallet", client: true, actions: help })}
         <article class="vg-card"><h2>Recent Releases</h2>${extra.releases.map(row => `<div class="vg-line">
           <div><b>${esc(extra.names.get(row.worker)?.name || "Freelancer")} · ${esc(row.title)}</b>
           <small>${shortDate(row.last.at)} · Tx ${esc(String(row.last.hash || "").slice(0, 8))}…</small></div>

@@ -1,6 +1,6 @@
 const brand = require("./auth-brand.json");
 const icon = name => `<img alt="" src="/assets/${name}.svg">`;
-const logo = `<a class="brand" href="/login"><i>${icon("shield")}</i>VeriGig</a>`;
+const logo = `<a class="brand" href="/login"><i class="v-mark" aria-hidden="true">V</i>VeriGig</a>`;
 
 function panel(variant) {
   const copy = brand[variant];

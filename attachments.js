@@ -40,15 +40,19 @@ async function describe(list) {
   return (list || []).map(id => byId.get(String(id))).filter(Boolean).map(r => ({ id: String(r._id), name: r.name, format: r.format, size: r.size }));
 }
 const size = bytes => bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
-const links = (files, esc) => files?.length ? `<div class="vg-files">${files.map(f =>
-  `<a class="vg-file" href="/dashboard/attachments/${f.id}" target="_blank" rel="noopener"><b>${esc(f.format)}</b>${esc(f.name)}<small>${size(f.size)}</small></a>`).join("")}</div>` : "";
+// Attached files as chips. A click opens the file in a popup card (public/attachments.js) with its
+// details; `from` (who sent it) and `about` (the project) are shown in that card when given.
+const links = (files, esc, { from = "", about = "" } = {}) => files?.length ? `<div class="vg-files">${files.map(f =>
+  `<a class="vg-file" href="/dashboard/attachments/${f.id}" data-file-view data-name="${esc(f.name)}" data-format="${esc(f.format)}" data-size="${size(f.size)}"${from ? ` data-from="${esc(from)}"` : ""}${about ? ` data-about="${esc(about)}"` : ""}><b>${esc(f.format)}</b>${esc(f.name)}<small>${size(f.size)}</small></a>`).join("")}</div>` : "";
 
 // The file picker for a card form: files upload as they are chosen, and each upload adds a hidden
 // `files` input. Handled by public/attachments.js.
 const picker = (esc, label = "Attachments (optional)", hint = "") => `<div class="vg-attach" data-attach data-max="${maxFiles}" data-mb="${maxMB}">
     <span class="vg-attach-label">${esc(label)}</span>
     <label class="vg-attach-drop"><input type="file" accept="application/pdf,image/png,image/jpeg" multiple>
+      <span class="vg-attach-fill" aria-hidden="true"></span><span class="vg-attach-percent" aria-hidden="true"></span>
       <b>Add files</b><small>PDF, PNG or JPEG · up to ${maxFiles} files, ${maxMB} MB each${hint ? " · " + esc(hint) : ""}</small></label>
+    <button type="button" class="vg-attach-cancel" hidden>Cancel upload</button>
     <ul class="vg-attach-list"></ul><p class="vg-attach-status" role="status"></p>
   </div>`;
 

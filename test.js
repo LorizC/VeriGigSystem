@@ -1069,8 +1069,10 @@ async function testJobs(email, password) {
     assert.match(await request("/dashboard/bookings?mode=scheduled&q=nomatch"), /No matching results/);
     await request(path, { action: "acceptBooking", job: invited }, 303);
     await request(path, { action: "acceptBooking", job: invited }, 409);
-    assert.match(await request("/dashboard/contracts"), /Booking test/);
-    assert.match(await request("/dashboard/contracts?stage=active"), /Booking test/);
+    // The redesigned Escrow page lists the accepted booking as a project (by its title) with its milestone card.
+    const escrowPage = await request("/dashboard/contracts");
+    assert.ok(escrowPage.includes(title) && escrowPage.includes("vg-milestone"));
+    assert.ok(!escrowPage.includes("Escrow uses test credits"));
     const change = { currentPassword: password, password: "Changed.12345", confirm: "Changed.12345" };
     await request("/dashboard/password", { ...change, currentPassword: "Invalid.12345" }, 401);
     assert.equal(await request("/dashboard/password", change), "/login");

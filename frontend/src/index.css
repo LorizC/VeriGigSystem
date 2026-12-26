@@ -22,7 +22,6 @@
   --color-field: #ddd8d0;
   --color-indigo-wash: #eef2ff;
   --animate-dissolve: dissolve 200ms ease-in-out both;
-  --animate-role: dissolve 120ms ease-in-out both;
 }
 
 @keyframes dissolve {
@@ -56,6 +55,24 @@
   }
 }
 
+/* Sign-up account type toggle: one pill glides between the options, squashing on tap and in transit. */
+.role-pill { position:absolute; inset-block:4px; left:4px; width:calc((100% - 12px) / 2); border-radius:999px; background:#fff;
+  box-shadow:0 2px 6px #0d0a1a14; transition:translate 380ms cubic-bezier(.3,1.15,.5,1), scale 140ms ease-out }
+.role-pill-client { translate:calc(100% + 4px) }
+.role-toggle:has(a:active) .role-pill { scale:.95 .88 }
+.role-toggle a { transition:color 200ms, scale 140ms ease-out }
+.role-toggle a:active { scale:.95 }
+/* Two identical keyframes: changing the name restarts the squash on every switch. */
+.role-squash-client { animation:role-squash-client 380ms ease-out }
+.role-squash-freelancer { animation:role-squash-freelancer 380ms ease-out }
+@keyframes role-squash-client { 30% { scale:1.12 .8 } 65% { scale:.96 1.05 } }
+@keyframes role-squash-freelancer { 30% { scale:1.12 .8 } 65% { scale:.96 1.05 } }
+/* Role-specific copy and fields enter from the side the pill moved to. */
+.role-swap { animation:role-swap 280ms cubic-bezier(.2,.8,.3,1) backwards }
+span.role-swap { display:inline-block }
+.role-swap-client { --role-from:14px }
+.role-swap-freelancer { --role-from:-14px }
+@keyframes role-swap { from { opacity:0; translate:var(--role-from) } }
 
 /* Signed-in workspace header on React pages (credentials): the same measurements as the dashboard's
    .vg-top in public/freelancer.css and header in public/dashboard.css. */
@@ -90,3 +107,15 @@
 /* Scroll without a visible scrollbar: the top menu and the account menu. */
 .ws-top > nav, #account-menu { scrollbar-width:none; -ms-overflow-style:none }
 :is(.ws-top > nav, #account-menu)::-webkit-scrollbar { display:none }
+
+/* Terms popup on sign-up: the card pops in and the backdrop fades; closing plays it in reverse. */
+.terms-card { animation: terms-pop 260ms cubic-bezier(.2,.9,.3,1.2) both }
+.terms-card::backdrop { background: #120f1d8c; animation: terms-fade 260ms ease-out both }
+.terms-card.is-closing { animation: terms-out 180ms ease-in both }
+.terms-card.is-closing::backdrop { animation: terms-fade 180ms ease-in reverse both }
+.terms-body { scrollbar-width: none }
+.terms-body::-webkit-scrollbar { display: none }
+@keyframes terms-pop { from { opacity: 0; transform: translateY(18px) scale(.94) } }
+@keyframes terms-out { to { opacity: 0; transform: translateY(10px) scale(.97) } }
+@keyframes terms-fade { from { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .terms-card, .terms-card::backdrop { animation: none !important } }

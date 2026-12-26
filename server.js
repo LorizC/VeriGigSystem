@@ -164,10 +164,9 @@ app.use("/dashboard/attachments", express.json({ limit: "7mb" }));
 app.use("/assets", express.static("public"));
 app.get("/api/marketplace-stats", async (req, res) => {
   const now = new Date();
-  const [online, verified, [reviews]] = await Promise.all([
-    sessionCollection.distinct("loginAccount", {
-      endAt: { $gt: now }, closing: { $ne: true }, loginRole: { $in: ["client", "freelancer"] }
-    }),
+  const [registered, verified, [reviews]] = await Promise.all([
+    // Registered users: every client and freelancer account (deleted accounts have role "deleted").
+    User.countDocuments({ role: { $in: ["client", "freelancer"] } }),
     credentials.Credential.aggregate([
       { $match: { status: "Verified", $or: [{ expires: null }, { expires: { $gt: now } }] } },
       { $group: { _id: "$owner" } },
@@ -195,7 +194,7 @@ app.get("/api/marketplace-stats", async (req, res) => {
     ])
   ]);
   res.set("Cache-Control", "public, max-age=60, s-maxage=60").json({
-    active: online.length, verified: verified[0]?.count ?? 0,
+    registered, verified: verified[0]?.count ?? 0,
     satisfaction: reviews?.clients[0]?.percent ?? null, rating: reviews?.ratings[0]?.average ?? null
   });
 });

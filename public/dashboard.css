@@ -717,3 +717,35 @@ input[aria-invalid], textarea[aria-invalid] { border-color:#dc2626 !important; b
 /* Log out in the side and account menus is red. */
 body aside form button.logout, body aside form button.logout svg { color:#d92d20 }
 body aside form button.logout:hover { color:#b42318; background:#fef3f2 }
+
+/* Attached file viewer (public/attachments.js): a popup card with the file beside its details. */
+dialog.vg-file-dialog { width:min(980px, calc(100vw - 32px)); max-width:none; max-height:calc(100vh - 32px); padding:0; border:0; border-radius:20px; background:#fff; color:#17171c; box-shadow:0 30px 80px #0f0f2a40; overflow:hidden; animation:vg-file-in .22s cubic-bezier(.2,.8,.3,1) both }
+dialog.vg-file-dialog::backdrop { background:#0f0f1a8c; animation:vg-file-fade .22s ease-out both }
+dialog.vg-file-dialog.is-closing { animation:vg-file-out .16s ease-in both }
+dialog.vg-file-dialog.is-closing::backdrop { animation:vg-file-fade .16s ease-in reverse both }
+.vg-file-card { display:grid; grid-template-rows:auto minmax(0,1fr) auto; max-height:calc(100vh - 32px) }
+.vg-file-card .vg-file-head { display:flex; align-items:center; gap:12px; padding:16px 20px; border-bottom:1px solid #ecebe7 }
+.vg-file-card .vg-file-head > div { flex:1; min-width:0 }
+.vg-file-card h2 { margin:0; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-file-card .vg-file-head small { display:block; color:#6b6b76; font-size:12px; font-weight:500; letter-spacing:normal; text-transform:none }
+.vg-file-format { flex:none; padding:4px 8px; border-radius:8px; background:#eef2ff; color:#4338ca; font-size:11px; font-weight:800 }
+.vg-file-x { flex:none; width:34px; height:34px; border:0; border-radius:50%; background:#f4f3f0; font-size:20px; line-height:1; cursor:pointer; color:#3f3f46 }
+.vg-file-x:hover { background:#e7e5e0 }
+.vg-file-body { display:grid; grid-template-columns:minmax(0,1fr) 240px; gap:0; min-height:0; overflow:auto }
+.vg-file-preview { display:grid; place-items:center; min-height:420px; background:#f4f3f0; color:#6b6b76; font-size:13px }
+.vg-file-preview iframe { width:100%; height:min(68vh, 720px); border:0; background:#fff }
+.vg-file-preview img { max-width:100%; max-height:68vh; object-fit:contain; display:block }
+.vg-file-info { margin:0; padding:18px 20px; display:grid; align-content:start; gap:4px }
+.vg-file-info dt { color:#6b6b76; font-size:12px; margin-top:10px }
+.vg-file-info dt:first-child { margin-top:0 }
+.vg-file-info dd { margin:0; font-weight:600; font-size:14px; overflow-wrap:anywhere }
+.vg-file-card .vg-file-foot { display:flex; justify-content:flex-end; padding:12px 20px; border-top:1px solid #ecebe7 }
+@keyframes vg-file-in { from { opacity:0; transform:translateY(14px) scale(.97) } }
+@keyframes vg-file-out { to { opacity:0; transform:translateY(10px) scale(.97) } }
+@keyframes vg-file-fade { from { opacity:0 } }
+@media (max-width: 720px) {
+  .vg-file-body { grid-template-columns:1fr }
+  .vg-file-preview { min-height:280px }
+  .vg-file-preview iframe { height:55vh }
+}
+@media (prefers-reduced-motion: reduce) { dialog.vg-file-dialog, dialog.vg-file-dialog::backdrop { animation:none !important } }

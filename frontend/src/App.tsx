@@ -62,7 +62,8 @@ export default function App({ api }: { api?: AccountApi }) {
   if (route === 'credentials') return <CredentialsPage api={api} />
   if (route === 'verify-email') return <EmailPage api={api} email={settings.email || registration?.email || sampleEmail} role={settings.role === 'client' ? 'client' : registration?.role ?? 'freelancer'} />
 
-  return <AccountPage key={route} page={route} api={api} roleTransition={roleTransition}
+  // Both sign-up roles share a key so switching keeps the page mounted and only animates what differs.
+  return <AccountPage key={route === 'client-sign-up' ? 'sign-up' : route} page={route} api={api} roleTransition={roleTransition}
     emailDraft={registration && ((route === 'sign-up' && registration.role === 'freelancer') || (route === 'client-sign-up' && registration.role === 'client')) ? registration.email : undefined}
     onRegister={(email, role) => { setRegistration({ email, role }); window.location.hash = 'verify-email' }}
   />

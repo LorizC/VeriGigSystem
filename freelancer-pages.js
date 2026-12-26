@@ -191,10 +191,36 @@ async function load({ Job, user, section, query, config, market, session }) {
           submitted: { $sum: { $cond: [{ $eq: ["$state", "Submitted"] }, 1, 0] } },
           projects: { $addToSet: { $cond: [{ $gt: ["$last.locked", 0] }, { $ifNull: ["$parent", "$_id"] }, null] } } } }]),
       payouts(Job, user.id, 3), trust(Job, user.id)]);
-    const names = await privacy.profiles(Job, user, recent.map(row => row.owner));
-    return { ...base, escrow: { ...sums, projects: (sums.projects || []).filter(Boolean).length }, payouts: recent, trust: stats, names };
+    const groups = await escrowProjects(Job, user, market?.rows || []);
+    const names = await privacy.profiles(Job, user, [...recent.map(row => row.owner), ...groups.map(g => g.owner)]);
+    const project = groups.find(g => g.key === query.project) || groups[0] || null;
+    return { ...base, escrow: { ...sums, projects: (sums.projects || []).filter(Boolean).length }, payouts: recent, trust: stats, names,
+      groups, project };
   }
   return base;
+}
+
+// Active escrow work grouped by project: a multi-milestone posting and all its milestone contracts
+// (paid, in progress and upcoming), or a single-milestone project or booking on its own.
+async function escrowProjects(Job, user, rows, side = "worker") {
+  const keys = [...new Set(rows.map(job => job.parent || String(job._id)))];
+  const chain = "chain.action chain.role chain.at chain.hash chain.block chain.address chain.locked chain.released chain.refunded";
+  const [heads, steps] = await Promise.all([
+    Job.find({ _id: { $in: keys.filter(id => /^[a-f0-9]{24}$/.test(id)) }, [side]: user.id }).select("title owner worker milestones budget currency bookingType parent").lean(),
+    Job.find({ parent: { $in: keys }, [side]: user.id }).select("title owner worker state budget currency parent updatedAt " + chain).lean()]);
+  const active = new Map(rows.map(job => [String(job._id), job]));
+  return keys.map(key => {
+    const head = heads.find(job => String(job._id) === key) || active.get(key);
+    if (!head) return null;
+    const own = steps.filter(step => step.parent === key);
+    const order = (head.milestones || []).map(step => String(step._id));
+    const milestones = own.length
+      ? own.sort((a, b) => order.indexOf(String(a._id)) - order.indexOf(String(b._id))).map((step, index) => ({
+        ...(active.get(String(step._id)) || step), name: head.milestones?.[order.indexOf(String(step._id))]?.title || step.title, index }))
+      : [{ ...(active.get(key) || head), name: head.bookingType ? "Booking" : "Full project", index: 0 }];
+    return { key, title: head.title, owner: head.owner, worker: head.worker || milestones.find(m => m.worker)?.worker,
+      currency: head.currency, booking: !!head.bookingType, milestones };
+  }).filter(Boolean);
 }
 
 // Fields from the Edit Freelancer Profile form. Returns an error message or the update.
@@ -263,7 +289,7 @@ const metric = (label, value, detail, tone, href) => `<${href ? `a href="${href}
   ${label}<strong>${value}</strong>${pill(detail, tone)}</${href ? "a" : "div"}>`;
 const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 
-function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false } = {}) {
+function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false, actions = "" } = {}) {
   const address = user.wallet?.address;
   return `<article class="vg-card vg-wallet" ${id ? `id="${id}"` : ""} data-csrf="${csrf}">
     <div class="vg-rowline vg-between"><h2>${title}</h2>${address ? pill("Connected", "mint") : pill("Not linked", "gold")}</div>
@@ -273,7 +299,7 @@ function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = ""
       "Escrow on VeriGig is simulated. Approved milestones release test credits recorded against this address, and no real funds or gas are used."}</p>
     <div class="vg-rowline">
       <button type="button" class="vg-btn ${address ? "light" : ""}" data-wallet="connect">${address ? "Switch Wallet" : "Connect MetaMask"}</button>
-      ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}
+      ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}${actions}
     </div>
     <p class="vg-hint" role="status" data-wallet-status></p>
   </article>`;
@@ -293,6 +319,28 @@ function reviewRows(rows, names, esc, anonymous) {
       <small>${anonymous ? "Verified escrow client" : esc(names?.get(row.owner)?.name || "Client")} · ${esc(row.title)} · ${row.rating.toFixed(1)} ★</small>
     </blockquote>`).join("");
 }
+
+// A skill offering's full details, opened in a popup card by a [data-offer-view] button
+// (public/freelancer.js). `book` is the card's Book with Escrow action; `by` the freelancer line.
+function offerDetails(item, { esc, currency, by = "", book = "", profile = "" }) {
+  const id = String(item.id || item._id);
+  const plan = offerings.plans[item.milestones] || `${item.milestones || 1} Escrow Milestones`;
+  const facts = [["Starting price", money(item.price, currency)], ["Delivery", esc(item.delivery || "")], ["Escrow milestones", esc(plan)],
+    ["Category", esc(item.category || "")], ["Bookings", item.hires != null ? String(item.hires) : ""]].filter(([, value]) => value);
+  return `<template id="offer-${id}"><article class="vg-offer-card">
+    <div class="vg-offer-head"><div>${item.category ? pill(esc(item.category), "violet") : ""}<h2>${esc(item.title)}</h2>${by ? `<p>${by}</p>` : ""}</div>
+      <button type="button" class="vg-offer-x" data-offer-close aria-label="Close">×</button></div>
+    <div class="vg-offer-body">
+      <div class="vg-offer-price"><small>From</small><strong>${money(item.price, currency)}</strong><span>${esc(item.delivery || "")}</span></div>
+      <p class="vg-offer-text">${esc(item.description || "")}</p>
+      <dl class="vg-offer-facts">${facts.map(([term, value]) => `<div><dt>${term}</dt><dd>${value}</dd></div>`).join("")}</dl>
+      ${item.linked ? `<p class="vg-offer-cred">${pill("✓ Verified credential", "mint")} ${esc(item.linked.title)}</p>` : ""}
+      <p class="vg-hint">Booking opens a card to describe your project. Payment is held in escrow and released milestone by milestone as you approve the work.</p>
+    </div>
+    <div class="vg-offer-foot"><button type="button" class="vg-btn light" data-offer-close>Close</button>${profile}${book}</div>
+  </article></template>`;
+}
+const offerButton = (item, esc, label) => `<button type="button" class="vg-offer-open" data-offer-view="offer-${String(item.id || item._id)}">${label || esc(item.title)}</button>`;
 
 function offeringMeta(item, esc, currency) {
   return [esc(item.delivery), `${item.milestones} Escrow Milestone${item.milestones === 1 ? "" : "s"}`,
@@ -458,13 +506,17 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
       </div>
       <div class="vg-actions">${preview ? "" : `<a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>`}${hire}</div>
     </article>
-    ${view.bookable && !preview ? bookingCard(view, pub.offerings, { csrf, esc, config }) : ""}
+    ${view.bookable && !preview ? bookingCard(view, pub.offerings, { csrf, esc, config, verified: pub.verified }) : ""}
     <div class="vg-columns">
       <div class="vg-feed">
         <article class="vg-card"><h2>Skill Offerings by ${esc(first)}</h2>
           ${pub.offerings.map(item => `<div class="vg-offer">
-            <div><b>${esc(item.title)}</b><p>${esc(item.description)}</p><small>${offeringMeta(item, esc, currency)}</small></div>
-            <div class="vg-offer-side"><strong class="vg-price">From ${money(item.price, currency)}</strong>${book(item)}</div></div>`).join("") ||
+            <div><b>${offerButton(item, esc)}</b><p>${esc(item.description)}</p><small>${offeringMeta(item, esc, currency)}</small></div>
+            <div class="vg-offer-side"><strong class="vg-price">From ${money(item.price, currency)}</strong>
+              <div class="vg-rowline">${offerButton(item, esc, '<span class="vg-btn light small">View details</span>')}${book(item)}</div></div></div>
+            ${offerDetails(item, { esc, currency, by: `by ${esc(view.name)}${pub.verified ? " · ✓ Verified freelancer" : ""}`,
+              book: !view.bookable ? "" : preview ? '<span class="vg-btn" aria-disabled="true">Book with Escrow</span>'
+                : `<button type="button" class="vg-btn" data-offer-book="book-${view.id}" data-offering-pick="${item.id}">Book with Escrow</button>` })}`).join("") ||
             `<p class="vg-empty">${preview ? 'No live skill offerings. <a href="/dashboard/skills">Publish one →</a>' : "No skill offerings listed yet."}</p>`}
           ${pub.offerings.length && !view.bookable ? `<p class="vg-hint">${preview ? 'Turn on direct bookings in <a href="/dashboard/preferences#location">Location and bookings</a> so clients can book these offerings.' : "This freelancer is not accepting direct bookings right now."}</p>` : ""}
         </article>
@@ -659,7 +711,7 @@ function applications(ctx) {
         ${status}</div>
       <div class="vg-proposal"><small>Your proposal</small><p>${esc(own?.pitch || "")}</p>
         ${own?.bid || own?.timeline ? `<div class="vg-offer-terms">${own.bid ? `<span>Your offer <b>${money(own.bid, job.currency || currency)}</b></span>` : ""}${own.timeline ? `<span>Delivery <b>${esc(own.timeline)}</b></span>` : ""}</div>` : ""}
-        ${attachments.links((own?.files || []).map(id => ctx.extra?.files?.get(id)).filter(Boolean), esc)}</div>
+        ${attachments.links((own?.files || []).map(id => ctx.extra?.files?.get(id)).filter(Boolean), esc, { from: "You", about: job.title })}</div>
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}
         <small>· ${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
@@ -746,7 +798,8 @@ const manilaDay = date => new Date(+date + 8 * 3600000).toISOString().slice(0, 1
 
 // Apply Now: the project's deal (budget, milestones, skills) at the top, then the freelancer's cover
 // letter, offered amount, delivery time and portfolio files.
-function applyCard(job, ctx, client) {
+// The proposal card form, shared by Find Projects and the dashboard's recommended projects.
+function applyCard(job, ctx, client, back = "/dashboard/board") {
   const { csrf, esc, config } = ctx;
   const id = String(job._id);
   const currency = job.currency || config.currency;
@@ -764,7 +817,7 @@ function applyCard(job, ctx, client) {
     ${job.brief ? `<p class="vg-deal-brief">${esc(job.brief)}</p>` : ""}
     <form method="post" action="/dashboard/jobs" class="vg-form">
       <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="apply">
-      <input type="hidden" name="job" value="${id}"><input type="hidden" name="return" value="/dashboard/board">
+      <input type="hidden" name="job" value="${id}"><input type="hidden" name="return" value="${esc(back)}">
       <label>Cover letter<textarea name="note" rows="5" required maxlength="1000" data-listing-rules data-min="10" data-max="1000"
         placeholder="How you'll approach it, similar work you've done, and what you need from the client."></textarea></label>
       <div class="vg-grid">
@@ -780,34 +833,41 @@ function applyCard(job, ctx, client) {
 // Book with Escrow: pick one of the freelancer's live offerings (or a custom request), describe the
 // work, set the budget (at least the offering's price), choose when it starts, and attach files.
 function bookingCard(view, items, ctx) {
-  const { csrf, esc, config } = ctx;
+  const { csrf, esc, config, verified } = ctx;
   const currency = config.currency;
   const min = Math.max(1, config.minBudget, config.minimumDeposit);
   const tomorrow = manilaDay(Date.now() + 86400000);
-  return `<dialog class="vg-modal vg-card-form" id="book-${view.id}" aria-labelledby="book-${view.id}-title" data-booking-card>
+  // Laid out like the Send Proposal card: who and what at the top, the deal and its escrow
+  // milestones (which follow the chosen service and budget), the service description, then the form.
+  return `<dialog class="vg-modal vg-card-form" id="book-${view.id}" aria-labelledby="book-${view.id}-title" data-booking-card
+    data-currency="${esc(currency)}">
     <div class="vg-form-head"><div><small>Book with escrow</small><h2 id="book-${view.id}-title">Book ${esc(view.name)}</h2>
-      <p>The freelancer accepts or declines. You fund escrow only after they accept.</p></div>
+      <p>${[verified ? "✓ Verified freelancer" : "", view.city ? esc(view.city) : "", "Accepts or declines your request"].filter(Boolean).join(" · ")}</p></div>
       <button type="button" class="vg-x" data-close aria-label="Close">×</button></div>
+    <div class="vg-deal">
+      <div><small data-deal-label>Your budget</small><b data-deal-price>Set below</b></div>
+      <div><small>Delivery</small><b data-deal-delivery>Agree by message</b></div>
+      <div><small>Escrow</small><b>After they accept</b></div>
+    </div>
+    <ol class="vg-deal-steps" data-deal-steps></ol>
+    <p class="vg-deal-brief" data-deal-brief hidden></p>
     <form method="post" action="/dashboard/jobs" class="vg-form">
       <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="book">
       <input type="hidden" name="worker" value="${view.id}"><input type="hidden" name="return" value="/dashboard/member?role=freelancer&amp;id=${view.id}">
       <label>Service<select name="offering" data-offering>
-        <option value="" data-min="${min}">Custom request</option>
-        ${items.map(item => `<option value="${item.id}" data-min="${Math.max(min, item.price)}" data-title="${esc(item.title)}" data-delivery="${esc(item.delivery)}" data-milestones="${item.milestones}">${esc(item.title)} · from ${money(item.price, currency)}</option>`).join("")}
+        <option value="" data-min="${min}" data-milestones="1">Custom request</option>
+        ${items.map(item => `<option value="${item.id}" data-min="${Math.max(min, item.price)}" data-title="${esc(item.title)}" data-delivery="${esc(item.delivery)}" data-milestones="${item.milestones}" data-description="${esc(item.description || "")}">${esc(item.title)} · from ${money(item.price, currency)}</option>`).join("")}
       </select></label>
-      <div class="vg-deal" data-offering-deal hidden>
-        <div><small>Starting price</small><b data-deal-price></b></div><div><small>Delivery</small><b data-deal-delivery></b></div><div><small>Milestones</small><b data-deal-milestones></b></div>
-      </div>
       <label>Project title<input name="title" required maxlength="90" data-listing-rules="title" data-min="5" data-max="90" placeholder="Logo and brand kit for my bakery"></label>
-      <label>Project details<textarea name="note" rows="4" required maxlength="1000" data-listing-rules data-min="10" data-max="1000"
+      <label>Project details<textarea name="note" rows="5" required maxlength="1000" data-listing-rules data-min="10" data-max="1000"
         placeholder="What you need, what the freelancer should deliver, and how you'll decide it's done."></textarea></label>
       <div class="vg-grid">
-        <label>Budget (${esc(currency)} · test credits)<input type="number" name="budget" required step="1" min="${min}" max="${config.maxBudget}" data-budget></label>
+        <label>Your budget (${esc(currency)})<input type="number" name="budget" required step="1" min="${min}" max="${config.maxBudget}" data-budget></label>
         <label>Booking type<select name="mode" data-mode><option value="today">Same day</option><option value="scheduled">Schedule for later</option></select></label>
         <label data-date hidden>Start date<input type="date" name="date" min="${tomorrow}" disabled required></label>
         <label>Start time (Manila)<input type="time" name="time" required></label>
       </div>
-      ${config.fee ? `<p class="vg-hint">Service fee: ${config.fee}% of the freelancer's award, in test credits.</p>` : ""}
+      <p class="vg-hint">A booking is one escrow payment. You fund it only after the freelancer accepts, and it's released when you approve the work.${config.fee ? ` Service fee: ${config.fee}% of the freelancer's award, in test credits.` : ""}</p>
       ${attachments.picker(esc, "Reference files (optional)", "briefs, mockups or examples")}
       <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button type="submit" class="vg-btn">Request booking →</button></div>
     </form></dialog>`;
@@ -822,10 +882,98 @@ function modal(id, title, csrf, job, action, button, label) {
     </form></dialog>`;
 }
 
-function contracts(ctx, list) {
+// Escrow & Payouts: one project at a time (switch between them when there are several), with a
+// card per milestone. Active milestones carry their escrow controls; paid ones their receipt.
+// The project switcher, dark project header and milestone cards of the Escrow page. Shared by the
+// freelancer page (role "freelancer") and the client page (role "client"); `controls` maps each active
+// milestone id to its escrow actions (submit, fund, approve, dispute…). Returns { main, help }.
+function escrowBoard(ctx, controls, role = "freelancer") {
+  const { esc, extra, config } = ctx;
+  const client = role === "client";
+  const currency = config.currency;
+  const groups = extra.groups || [], project = extra.project;
+  const tail = hash => hash ? esc(hash.slice(0, 6) + "…" + hash.slice(-4)) : "";
+  const day = date => date ? new Date(date).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric" }) : "";
+  const done = m => ["Completed", "Resolved"].includes(m.state);
+  const names = { fund: "Deposit locked", accept: client ? "Released to freelancer" : "Released to you", resolve: "Settled by moderator", dispute: "Dispute opened" };
+  const pay = m => money(m.budget, m.currency || currency);
+  const receipt = m => m.chain?.length ? `<details class="vg-receipt"><summary class="vg-btn light small">View receipt</summary>
+    ${m.chain.map(tx => `<div class="vg-line"><div><b>${esc(names[tx.action] || tx.action)}</b><small>Block ${tx.block} · ${day(tx.at)} · ${esc(tx.role)}</small></div>
+      <code title="${esc(tx.hash)}">${tail(tx.hash)}</code></div>`).join("")}
+    <p class="vg-hint">Escrow contract ${esc(m.chain.at(-1).address || "")} · simulated chain, test credits.</p></details>` : "";
+  const waits = (m, previous) => m.state === "Awaiting deposit" && previous && !done(previous);
+  const status = (m, previous) => {
+    if (m.state === "Completed") return pill(client ? "✓ Released" : "✓ Paid", "mint");
+    if (m.state === "Resolved") return pill("Settled by moderator", "mint");
+    if (m.state === "Submitted") return pill(client ? "Submitted · Needs your approval" : "Submitted · Waiting for approval", "gold");
+    if (m.state === "Revision requested") return pill("Locked · Revision requested", "gold");
+    if (m.state === "Disputed") return pill("Disputed · Frozen", "red");
+    if (m.state === "In progress") return pill("Locked · In progress", "gold");
+    if (m.state === "Awaiting deposit") return pill(waits(m, previous) ? "Upcoming" : client ? "Awaiting your deposit" : "Awaiting client deposit", "blue");
+    return pill(esc(m.state));
+  };
+  const words = m => {
+    if (client) return {
+      Submitted: `The freelancer submitted this milestone. Review the delivery, then approve to release ${pay(m)} or request changes.`,
+      "Revision requested": "You asked for changes. The freelancer will resubmit for your review.",
+      Disputed: "This milestone is frozen while a moderator reviews the dispute.",
+      "Awaiting deposit": `Deposit ${pay(m)} into escrow so the freelancer can start this milestone.`,
+    }[m.state] || `The freelancer is working on this milestone. ${pay(m)} stays locked until you approve the delivery.`;
+    return { Submitted: "Your work is with the client for review. Approval releases the payout.",
+      Disputed: "This milestone is frozen while a moderator reviews the dispute." }[m.state]
+      || `Submit your deliverable so the client can review and release your ${pay(m)} payout.`;
+  };
+  const milestone = (m, i, all) => {
+    const previous = all[i - 1], last = m.chain?.at(-1);
+    const label = all.length > 1 ? `Milestone ${i + 1} · ${esc(m.name)}` : project.booking ? "Booking" : "Full project payment";
+    const amount = `<b>${client ? "Amount" : "Payout"}: ${pay(m)}</b>`;
+    let body;
+    if (done(m)) body = `<p>${m.state === "Completed" ? (client ? "You approved this" : "Approved by the client") : "Settled by a moderator"}${last?.at ? " on " + day(last.at) : ""}. Released ${credits(last?.released, currency)}${last?.hash ? ` (Tx ${tail(last.hash)})` : ""}.</p>
+      <div class="vg-rowline vg-between">${amount}${receipt(m)}</div>`;
+    else if (m.state === "Awaiting deposit" && (!client || waits(m, previous))) body = `<p>${waits(m, previous)
+        ? `Starts after Milestone ${i}. ${client ? "You deposit it into escrow once that milestone is done." : "The client deposits it into escrow before you begin."}`
+        : "The client deposits this milestone into escrow before you begin."}</p>
+      <div class="vg-rowline vg-between">${amount}<span class="vg-btn light small" aria-disabled="true">${waits(m, previous) ? `Starts after Milestone ${i}` : "Waiting for deposit"}</span></div>`;
+    else body = `<div class="vg-rowline vg-between"><p>${words(m)}</p>${amount}</div>
+      <div class="vg-ms-controls">${controls.get(String(m._id)) || ""}</div>`;
+    return `<article class="vg-card vg-milestone ${done(m) ? "is-done" : m.state === "Awaiting deposit" && !(client && !waits(m, previous)) ? "is-upcoming" : "is-active"}" id="ms-${m._id}">
+      <div class="vg-rowline vg-between"><h2>${label}</h2>${status(m, previous)}</div>${body}</article>`;
+  };
+  let main = client
+    ? '<article class="vg-card"><h2>No active escrow projects</h2><p class="vg-empty">Projects appear here with their milestones once you hire a freelancer. <a href="/dashboard/job-posting">Post a job</a> or <a href="/dashboard/talent">find talent →</a></p></article>'
+    : '<article class="vg-card"><h2>No active escrow projects</h2><p class="vg-empty">Projects you’re hired for appear here with their milestones once the client selects you. <a href="/dashboard/board">Find Projects →</a></p></article>';
+  let help = "";
+  if (project) {
+    const all = project.milestones;
+    const sums = all.reduce((sum, m) => { const last = m.chain?.at(-1); sum.total += m.budget || 0; sum.paid += (last?.released || 0) / 100; sum.locked += (last?.locked || 0) / 100; return sum; }, { total: 0, paid: 0, locked: 0 });
+    const current = all.find(m => !done(m) && m.state !== "Awaiting deposit") || all.find(m => !done(m));
+    const contract = (current || all.at(-1))?.chain?.at(-1)?.address;
+    const at = groups.indexOf(project);
+    const link = g => `/dashboard/contracts?project=${g.key}`;
+    const nav = groups.length > 1 ? `<nav class="vg-proj-nav" aria-label="Escrow projects">
+      ${at > 0 ? `<a class="vg-btn light small" href="${link(groups[at - 1])}" aria-label="Previous project">‹</a>` : '<span class="vg-btn light small" aria-disabled="true">‹</span>'}
+      <div class="vg-chips">${groups.map(g => `<a class="vg-chip" href="${link(g)}" ${g === project ? 'aria-current="page"' : ""}>${esc(g.title)}</a>`).join("")}</div>
+      <small>Project ${at + 1} of ${groups.length}</small>
+      ${at < groups.length - 1 ? `<a class="vg-btn light small" href="${link(groups[at + 1])}" aria-label="Next project">›</a>` : '<span class="vg-btn light small" aria-disabled="true">›</span>'}
+    </nav>` : "";
+    const other = client ? `Freelancer: ${esc(extra.names?.get(project.worker)?.name || "Private freelancer")}`
+      : `Client: ${esc(extra.names?.get(project.owner)?.name || "Private client")}`;
+    main = `${nav}<article class="vg-escrow-head">
+        <div><h2>${esc(project.title)}</h2><p>${other}${contract ? ` · Escrow contract: <code title="${esc(contract)}">${tail(contract)}</code>` : ""}</p></div>
+        <div class="vg-escrow-total"><strong>${money(sums.total, project.currency || currency)} Total Escrow</strong>
+          <small>${money(sums.paid, project.currency || currency)} ${client ? "Released" : "Paid"} · ${money(sums.locked, project.currency || currency)} Locked</small></div>
+      </article>${all.map(milestone).join("")}`;
+    if (current && current.state !== "Awaiting deposit" && !done(current))
+      help = `<a class="vg-btn light small gold" href="#ms-${current._id}" data-help="ms-${current._id}">Need Help / Report Issue</a>`;
+  }
+  return { main, help };
+}
+
+function contracts(ctx, controls) {
   const { user, csrf, esc, extra, config } = ctx;
   const e = extra.escrow, t = extra.trust;
   const currency = config.currency;
+  const { main, help } = escrowBoard(ctx, controls, "freelancer");
   return `<section class="vg-home vg-page">
     ${intro("My Escrow &amp; Payouts", "Milestone payments are locked in simulated escrow before work starts and released when the client approves your work.", pill("Simulated escrow · Test credits", "mint"))}
     <div class="vg-metrics three">
@@ -834,9 +982,9 @@ function contracts(ctx, list) {
       ${metric("Total Paid Out", credits(e.released, currency), `${t.paid} paid ${t.paid === 1 ? "milestone" : "milestones"} · ${t.disputes} ${t.disputes === 1 ? "dispute" : "disputes"}`, "blue", "/dashboard/earnings")}
     </div>
     <div class="vg-columns">
-      <div class="vg-escrow-list">${list}</div>
+      <div class="vg-escrow-list">${main}</div>
       <div class="vg-side">
-        ${walletCard(user, csrf, esc)}
+        ${walletCard(user, csrf, esc, { actions: help })}
         <article class="vg-card"><h2>Recent Payouts</h2>${payoutRows(extra.payouts, extra.names, esc, currency)}</article>
       </div>
     </div>
@@ -921,5 +1069,5 @@ function member(ctx, icon) {
   return publicProfile({ ...ctx, icon, view, pub: view.public, history: view.history, preview: false });
 }
 
-module.exports = { load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
+module.exports = { applyCard, escrowBoard, offerDetails, offerButton, escrowProjects, load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
   walletCard, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };
