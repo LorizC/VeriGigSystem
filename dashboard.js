@@ -226,7 +226,7 @@ ${staffChat && section === "messages" ? '<link rel="stylesheet" href="/assets/st
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
 ${topNav || (section === "member" && context.market?.member?.side === "freelancer") ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}
 ${vg ? '<script defer src="/assets/freelancer.js"></script>' : ""}
-${vg ? '<script defer src="/assets/listing-rules.js"></script>' : ""}<script defer src="/assets/attachments.js"></script>
+${vg || section === "bookings" ? '<script defer src="/assets/listing-rules.js"></script>' : ""}<script defer src="/assets/attachments.js"></script>
 ${section === "inbox" && context.dm ? '<link rel="stylesheet" href="/assets/inbox.css"><script defer src="/assets/inbox.js"></script>' : ""}
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
 <body class="${vg ? "freelancer vg-shell" + (clientWs ? " client-shell" : "") : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
@@ -659,7 +659,7 @@ function announcements({ posts, user, csrf, esc, config }) {
 function noticeRows(rows, config, esc) {
   if (!config.inApp) return "<p>In-app notifications are disabled.</p>";
   return rows?.map(n => `<article class="notice-item">
-    <strong>${roles[n.authorRole] || "VeriGig"}</strong>
+    <strong>${esc(require("./operations").noticeTitle(n))}</strong>
     <time datetime="${n.at.toISOString()}">${n.at.toLocaleString(config.language, { timeZone: config.zone })}</time>
     <p>${esc(n.message)}</p></article>`).join("") || "<p>No notifications yet.</p>";
 }

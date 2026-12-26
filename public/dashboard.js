@@ -68,6 +68,16 @@ if (bookingDialog) {
     bookingDialog.showModal();
   }
 }
+// Edit and change-request popups on Bookings.
+for (const button of document.querySelectorAll("[data-dialog]")) {
+  const dialog = document.getElementById(button.dataset.dialog);
+  if (!dialog) continue;
+  button.onclick = () => { dialog.showModal(); dialog.scrollTop = 0; };
+  for (const close of dialog.querySelectorAll("[data-dismiss]")) close.onclick = () => dialog.close();
+  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
+  const { mode, date } = dialog.querySelector("form")?.elements || {};
+  if (mode && date) mode.addEventListener("change", () => { date.disabled = mode.value !== "scheduled"; date.parentElement.hidden = date.disabled; });
+}
 const publishWork = document.getElementById("publish-work");
 if (publishWork) {
   document.getElementById("open-publish").onclick = () => publishWork.showModal();
@@ -95,17 +105,55 @@ if (home) {
     button.onclick = () => document.getElementById(button.dataset.open).showModal();
   for (const button of home.querySelectorAll("[data-close]"))
     button.onclick = () => button.closest("dialog").close();
-  function showFeed() {
-    const skills = location.hash === "#skills";
-    document.getElementById("projects").hidden = skills;
-    for (const link of home.querySelectorAll("[data-feed]"))
-      link.setAttribute("aria-current", String(link.dataset.feed === (skills ? "skills" : "projects")));
-    for (const link of document.querySelectorAll(".vg-top [data-section]"))
-      link.setAttribute("aria-current", link.dataset.section === (skills ? "skills" : "overview") ? "page" : "false");
+  // Feed toggle: the first tab is the default; a matching #hash shows the other.
+  // Only panels marked data-feed-panel are hidden, so the freelancer's skills stay listed below.
+  const feeds = [...home.querySelectorAll(".vg-tabs [data-feed]")].map(link => link.dataset.feed);
+  // One pill glides between the tabs, which differ in width, so its place is measured.
+  const tabs = home.querySelector(".vg-tabs"), pill = document.createElement("i");
+  let shownFeed;
+  function placePill() {
+    const tab = tabs.querySelector("[aria-current=true]");
+    if (!tab?.offsetWidth) return;
+    Object.assign(pill.style, { width: tab.offsetWidth + "px", height: tab.offsetHeight + "px", translate: `${tab.offsetLeft}px ${tab.offsetTop}px` });
   }
-  if (document.getElementById("projects")) {
+  function showFeed() {
+    const want = location.hash.slice(1);
+    const current = feeds.includes(want) ? want : feeds[0];
+    const moved = shownFeed && shownFeed !== current;
+    // Set before the panels change, so the one being shown enters from the side the pill moved to.
+    if (moved) home.dataset.feedFrom = feeds.indexOf(current) > feeds.indexOf(shownFeed) ? "right" : "left";
+    shownFeed = current;
+    for (const name of feeds) { const box = document.getElementById(name); if (box?.hasAttribute("data-feed-panel")) box.hidden = name !== current; }
+    for (const link of home.querySelectorAll("[data-feed]"))
+      link.setAttribute("aria-current", String(link.dataset.feed === current));
+    for (const link of home.querySelectorAll("[data-feed-link]")) link.hidden = link.dataset.feedLink !== current;
+    // Cards that belong to one tab only, such as the rating card.
+    for (const card of home.querySelectorAll("[data-feed-only]")) card.hidden = card.dataset.feedOnly !== current;
+    if (feeds.includes("skills"))
+      for (const link of document.querySelectorAll(".vg-top [data-section]"))
+        link.setAttribute("aria-current", link.dataset.section === (current === "skills" ? "skills" : "overview") ? "page" : "false");
+    if (!moved) return;
+    placePill();
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+      pill.animate([{ scale: "1 1" }, { scale: "1.06 .8", offset: .3 }, { scale: ".98 1.05", offset: .65 }, { scale: "1 1" }], { duration: 380, easing: "ease-out" });
+  }
+  if (feeds.length > 1) {
+    pill.className = "vg-tab-pill";
+    pill.setAttribute("aria-hidden", "true");
     window.addEventListener("hashchange", showFeed);
+    // Switch in place: following the anchor would scroll the page and carry the toggle out of view.
+    tabs.addEventListener("click", event => {
+      const link = event.target.closest("[data-feed]");
+      if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (link.dataset.feed === shownFeed) return;
+      history.pushState(null, "", link.hash);
+      showFeed();
+    });
     showFeed();
+    tabs.append(pill);
+    // Resizes and late fonts move the tabs: follow them at once, without the glide.
+    new ResizeObserver(() => { tabs.classList.add("is-still"); placePill(); pill.offsetWidth; tabs.classList.remove("is-still"); }).observe(tabs);
   }
 }
 function closeDrawer() {
@@ -551,3 +599,4 @@ upload?.addEventListener("submit", async event => {
     upload.querySelector("button").disabled = false;
   }
 });
+

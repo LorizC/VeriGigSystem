@@ -12,6 +12,9 @@ contract VeriGigEscrow {
     event Settled(uint256 freelancerAmount, uint256 clientAmount);
 
     uint8 public immutable feePercent;
+    // The party who opened the dispute and the stage it interrupted, so they can withdraw it.
+    address public disputedBy;
+    Stage public beforeDispute;
     event FeePaid(uint256 amount);
 
     constructor(address payable worker, address reviewer, uint8 serviceFee) payable {
@@ -44,7 +47,15 @@ contract VeriGigEscrow {
     function dispute() external {
         require(msg.sender == client || msg.sender == freelancer);
         require(stage == Stage.Funded || stage == Stage.Submitted);
+        disputedBy = msg.sender;
+        beforeDispute = stage;
         stage = Stage.Disputed;
+    }
+
+    // The party who opened it withdraws it, or the arbiter closes it with no settlement.
+    function withdrawDispute() external {
+        require((msg.sender == disputedBy || msg.sender == arbiter) && stage == Stage.Disputed);
+        stage = beforeDispute;
     }
 
     function resolve(uint8 workerPercent) external {

@@ -285,6 +285,167 @@ async function run() {
 run().finally(() => server.kill());
 
 // Run inside --client --messages, whose client account has room under the per-minute job action limit.
+async function testBookingEdits(jobs, client, freelancer, other, tag, as) {
+  // A pending booking: the freelancer asks for changes, the client edits it, and the edit clears the note.
+  const manila = days => new Date(Date.now() + days * 86400000 + 8 * 3600000).toISOString().slice(0, 10);
+  const starts = new Date(manila(3) + "T10:00:00+08:00");
+  const { insertedId } = await jobs.insertOne({ title: "Booking edit " + tag, owner: client.id, invited: freelancer.id, state: "Requested",
+    brief: "Refresh the landing page copy", budget: 5000, currency: "PHP", bookingType: "scheduled", starts, files: [], skills: "Direct booking" });
+  const job = String(insertedId);
+  as(freelancer);
+  assert.match(await request("/dashboard/bookings"), new RegExp(`id="revise-booking-${job}"`));
+  await request("/dashboard/jobs", { action: "reviseBooking", job, note: "short" }, 400);
+  await request("/dashboard/jobs", { action: "reviseBooking", job, note: "Please move it a day later <b>" }, 400);
+  await request("/dashboard/jobs", { action: "editBooking", job, title: "Mine now", note: "Trying to edit as freelancer", budget: "9000", mode: "scheduled", date: manila(4), time: "10:00" }, 403);
+  await request("/dashboard/jobs", { action: "reviseBooking", job, note: "Could we start a day later please" }, 303);
+  assert.equal((await jobs.findOne({ _id: insertedId })).changeRequest.note, "Could we start a day later please");
+  as(other);
+  await request("/dashboard/jobs", { action: "reviseBooking", job, note: "Not my booking to change" }, 409);
+  as(client);
+  assert.match(await request("/dashboard/bookings"), /The freelancer asked for changes[\s\S]*Could we start a day later please/);
+  const edit = { action: "editBooking", job, title: "Booking edit " + tag, note: "Refresh the landing page copy and images", budget: "6000", mode: "scheduled", date: manila(4), time: "11:30" };
+  await request("/dashboard/jobs", { ...edit, budget: "12.5" }, 400);
+  await request("/dashboard/jobs", { ...edit, date: manila(-1) }, 400);
+  await request("/dashboard/jobs", { ...edit, title: "Bad <title>" }, 400);
+  await request("/dashboard/jobs", edit, 303);
+  let saved = await jobs.findOne({ _id: insertedId });
+  assert.deepEqual([saved.budget, saved.brief, saved.starts.toISOString(), !!saved.changeRequest, !!saved.edited],
+    [6000, "Refresh the landing page copy and images", new Date(manila(4) + "T11:30:00+08:00").toISOString(), false, true]);
+  // Once answered, the request can't be edited or revised.
+  await jobs.updateOne({ _id: insertedId }, { $set: { state: "Declined" } });
+  await request("/dashboard/jobs", edit, 409);
+  as(freelancer);
+  await request("/dashboard/jobs", { action: "reviseBooking", job, note: "Could we start a day later please" }, 409);
+  await jobs.deleteOne({ _id: insertedId });
+}
+
+async function testDecisions(jobs, client, freelancer, other, tag, as, users) {
+  // Proposals: the client rejects one and makes an offer on another; accepting it sets the hire price.
+  const title = "Decision test " + tag;
+  const now = new Date();
+  const { insertedId } = await jobs.insertOne({ title, owner: client.id, state: "Open", budget: 10000, currency: "PHP", createdAt: now, updatedAt: now,
+    milestones: [{ title: "Design", budget: 4000 }, { title: "Build", budget: 6000 }],
+    applications: [{ applicant: freelancer.id, pitch: "I can do this well", bid: 9000, timeline: "5–7 Days" },
+      { applicant: other.id, pitch: "I can also help here", bid: 11000, timeline: "7–10 Days" }] });
+  const job = String(insertedId);
+  as(client);
+  const page = await request("/dashboard/applicants");
+  assert.match(page, new RegExp(`id="reject-${job}-${other.id}"`));
+  assert.match(page, new RegExp(`id="offer-${job}-${freelancer.id}"`));
+  await request("/dashboard/jobs", { action: "rejectProposal", job, worker: other.id, reason: "Not a reason" }, 400);
+  await request("/dashboard/jobs", { action: "rejectProposal", job, worker: other.id, reason: "Budget doesn't fit", message: "Thanks <b>" }, 400);
+  await request("/dashboard/jobs", { action: "rejectProposal", job, worker: other.id, reason: "Budget doesn't fit", message: "Thanks for applying" }, 303);
+  let saved = await jobs.findOne({ _id: insertedId });
+  assert.deepEqual([saved.applications[1].status, saved.applications[1].reason], ["Rejected", "Budget doesn't fit"]);
+  // A rejected proposal can't be rejected, offered or hired.
+  await request("/dashboard/jobs", { action: "offerProposal", job, worker: other.id, amount: "9000", timeline: "7–10 Days", note: "Would this work for you" }, 409);
+  await request("/dashboard/jobs", { action: "select", job, worker: other.id, block: "0" }, 409);
+  await request("/dashboard/jobs", { action: "offerProposal", job, worker: freelancer.id, amount: "12.5", timeline: "7–10 Days", note: "Would this work for you" }, 400);
+  await request("/dashboard/jobs", { action: "offerProposal", job, worker: freelancer.id, amount: "8000", timeline: "Someday", note: "Would this work for you" }, 400);
+  await request("/dashboard/jobs", { action: "offerProposal", job, worker: freelancer.id, amount: "8000", timeline: "7–10 Days", note: "short" }, 400);
+  await request("/dashboard/jobs", { action: "offerProposal", job, worker: freelancer.id, amount: "8000", timeline: "7–10 Days", note: "Would 8000 work, with two revisions" }, 303);
+  assert.match(await request("/dashboard/applicants"), /Offer sent · ₱8,000/);
+  as(other);
+  assert.match(await request("/dashboard/notifications"), /<strong>Proposal not selected<\/strong>/);
+  as(client);
+  // The rejected freelancer sees the reason; the other freelancer sees the offer and accepts it.
+  as(other);
+  assert.match(await request("/dashboard/applications"), /didn(&#39;|')t select this proposal[\s\S]*Budget doesn(&#39;|')t fit/);
+  await request("/dashboard/jobs", { action: "answerOffer", job, decision: "accept" }, 409);
+  as(freelancer);
+  assert.match(await request("/dashboard/applications"), /The client made an offer · ₱8,000/);
+  await request("/dashboard/jobs", { action: "answerOffer", job, decision: "maybe" }, 403);
+  await request("/dashboard/jobs", { action: "answerOffer", job, decision: "accept" }, 303);
+  await request("/dashboard/jobs", { action: "answerOffer", job, decision: "decline" }, 409);
+  saved = await jobs.findOne({ _id: insertedId });
+  assert.deepEqual([saved.applications[0].offer.state, saved.applications[0].bid], ["Accepted", 8000]);
+  // Hiring uses the accepted amount, split across the milestones in the same proportions.
+  as(client);
+  assert.match(await request("/dashboard/applicants"), /Hire at ₱8,000/);
+  await request("/dashboard/jobs", { action: "select", job, worker: freelancer.id, block: "0" }, 303);
+  saved = await jobs.findOne({ _id: insertedId });
+  assert.deepEqual([saved.state, saved.budget, saved.milestones.map(m => m.budget)], ["Assigned", 8000, [3200, 4800]]);
+  // The milestone submission form: summary rules, an https link and the acceptance checkbox.
+  const first = await jobs.findOne({ parent: job }, { sort: { _id: 1 } });
+  await request("/dashboard/jobs", { action: "fund", job: String(first._id), block: "0" }, 303);
+  as(freelancer);
+  const deliver = { action: "deliver", form: "submission", job: String(first._id), block: "1", note: "Wireframes for all three pages are ready to review", link: "https://preview.example.com/site", confirm: "on" };
+  assert.match(await request("/dashboard/contracts"), new RegExp(`id="deliver-${first._id}"`));
+  await request("/dashboard/jobs", { ...deliver, note: "Done" }, 400);
+  await request("/dashboard/jobs", { ...deliver, link: "javascript:alert(1)" }, 400);
+  await request("/dashboard/jobs", { ...deliver, link: "http://preview.example.com" }, 400);
+  await request("/dashboard/jobs", { ...deliver, confirm: "" }, 400);
+  await request("/dashboard/jobs", deliver, 303);
+  const delivered = await jobs.findOne({ _id: first._id });
+  assert.deepEqual([delivered.state, delivered.delivery, delivered.deliveryLink, !!delivered.deliveredAt],
+    ["Submitted", deliver.note, "https://preview.example.com/site", true]);
+  as(client);
+  assert.match(await request("/dashboard/contracts"), /Submitted work[\s\S]*preview\.example\.com\/site/);
+  // Disputes: a View popup, evidence with files, editing and withdrawing by the party who opened it.
+  const m = String(first._id);
+  await request("/dashboard/jobs", { action: "dispute", job: m, block: "2", note: "The pages are missing the agreed contact form" }, 303);
+  let d = await jobs.findOne({ _id: first._id });
+  assert.deepEqual([d.state, d.dispute.from, d.dispute.openedBy, !!d.dispute.openedAt], ["Disputed", "Submitted", "client", true]);
+  let disputePage = await request("/dashboard/contracts");
+  assert.match(disputePage, new RegExp(`data-dialog="dispute-view-${m}"[\\s\\S]*id="dispute-view-${m}"`));
+  assert.match(disputePage, new RegExp(`id="dispute-edit-${m}"`));
+  const edit = { action: "editDispute", form: "dispute", job: m, block: "3", version: "0" };
+  await request("/dashboard/jobs", { ...edit, note: "Too short" }, 400);
+  await request("/dashboard/jobs", { ...edit, note: "The contact form and the footer links are missing" }, 303);
+  d = await jobs.findOne({ _id: first._id });
+  assert.deepEqual([d.dispute.reason, d.dispute.version, !!d.dispute.editedAt], ["The contact form and the footer links are missing", 1, true]);
+  as(freelancer);
+  disputePage = await request("/dashboard/contracts");
+  assert.doesNotMatch(disputePage, new RegExp(`id="dispute-edit-${m}"`));
+  await request("/dashboard/jobs", { ...edit, version: "1", note: "Changing the client's dispute text" }, 403);
+  await request("/dashboard/jobs", { action: "withdrawDispute", job: m, block: "3", version: "1" }, 403);
+  const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF").toString("base64");
+  const up = await fetch(base + "/dashboard/attachments", { method: "POST", headers: { cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ csrf, file: pdf, name: "Contact form.pdf" }) });
+  assert.equal(up.status, 201);
+  const file = (await up.json()).id;
+  const evidence = { action: "evidence", form: "dispute", job: m, block: "3", version: "1", files: file };
+  await request("/dashboard/jobs", { ...evidence, note: "Short" }, 400);
+  await request("/dashboard/jobs", { ...evidence, note: "The contact form was delivered on page two, see the attached screenshot" }, 303);
+  d = await jobs.findOne({ _id: first._id });
+  assert.deepEqual([d.dispute.workerFiles, d.dispute.version], [[file], 2]);
+  // Saving again keeps the same file without claiming it twice.
+  await request("/dashboard/jobs", { ...evidence, version: "2", note: "The contact form is on page two and the footer links are in the handover file" }, 303);
+  assert.deepEqual((await jobs.findOne({ _id: first._id })).dispute.workerFiles, [file]);
+  as(client);
+  assert.match(await request("/dashboard/contracts"), /Freelancer’s evidence[\s\S]*Contact form\.pdf/);
+  assert.equal((await fetch(base + "/dashboard/attachments/" + file, { headers: { cookie }, redirect: "manual" })).status, 200);
+  as(freelancer);
+  await request("/dashboard/jobs", { action: "removeEvidence", job: m, block: "3", version: "3" }, 303);
+  d = await jobs.findOne({ _id: first._id });
+  assert.deepEqual([d.dispute.workerEvidence, d.dispute.workerFiles], ["", []]);
+  as(client);
+  await request("/dashboard/jobs", { action: "withdrawDispute", job: m, block: "3", version: "3" }, 409);
+  await request("/dashboard/jobs", { action: "withdrawDispute", job: m, block: "3", version: "4" }, 303);
+  d = await jobs.findOne({ _id: first._id });
+  assert.deepEqual([d.state, d.chain.length, d.chain.at(-1).action], ["Submitted", 4, "withdrawDispute"]);
+  // A moderator views the dispute in a popup and can close it without a settlement.
+  await request("/dashboard/jobs", { action: "dispute", job: m, block: "4", note: "Still missing the agreed contact form" }, 303);
+  const { ObjectId } = require("mongodb");
+  const before = await users.findOne({ _id: new ObjectId(other.id) });
+  await users.updateOne({ _id: before._id }, { $set: { role: "moderator", permissions: ["disputes", "evidence", "authorizeEscrow"] } });
+  try {
+    as(other);
+    const queue = await request("/dashboard/disputes");
+    assert.match(queue, new RegExp(`data-dialog="mod-dispute-${m}"[\\s\\S]*id="mod-dispute-${m}"[\\s\\S]*Resolve without settlement`));
+    await request("/dashboard/jobs", { action: "dismiss", job: m, block: "5", version: "0" }, 303);
+    d = await jobs.findOne({ _id: first._id });
+    assert.deepEqual([d.state, d.chain.length, d.chain.at(-1).action, d.dispute.closedBy], ["Submitted", 6, "dismiss", other.id]);
+    // Finished disputes stay listed under History, with how they ended.
+    const past = await request("/dashboard/disputes?status=History");
+    assert.match(past, new RegExp(`Closed without settlement[\\s\\S]*id="mod-dispute-${m}"`));
+    assert.doesNotMatch(past, /Resolve without settlement<\/button>/);
+  } finally {
+    await users.updateOne({ _id: before._id }, { $set: { role: before.role, permissions: before.permissions || [] } });
+  }
+  await jobs.deleteMany({ $or: [{ _id: insertedId }, { parent: job }] });
+}
+
 async function testCardForms(jobs, client, freelancer, other, tag, as) {
   // Apply and booking card forms: file uploads, offer terms, and who can open the files.
   const pdf = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF").toString("base64");
@@ -490,6 +651,8 @@ async function testMessages(email, password) {
     // Escrow prefunding: held while the listing is open, applied to escrow on hire, refunded on close.
     await testPrefund(db.collection("jobs"), client, freelancer, tag, as, owner);
     await testCardForms(db.collection("jobs"), client, freelancer, other, tag, as);
+    await testDecisions(db.collection("jobs"), client, freelancer, other, tag, as, users);
+    await testBookingEdits(db.collection("jobs"), client, freelancer, other, tag, as);
     as(freelancer);
     // Message buttons, and staff cannot use member messages.
     const listing = await db.collection("jobs").insertOne({ title: "Messages open " + tag, owner: client.id, state: "Open", applications: [], budget: 500 });
@@ -1014,7 +1177,7 @@ async function testJobs(email, password) {
     const clientAccount = await request("/dashboard/account");
     assert.match(clientAccount, /100\/100/);
     assert.ok(clientAccount.includes(title) && clientAccount.includes("★ 5/5"));
-    assert.match(await request("/dashboard/bookings"), /Recommended nearby/);
+    assert.doesNotMatch(await request("/dashboard/bookings"), /Find a freelancer/);
     const booking = { action: "book", title, worker: worker.id, mode: "scheduled", time: "13:00",
       date: "2099-02-03", budget: "7500", note: "Booking test for this freelancer" };
     ({ cookie, csrf } = worker);
@@ -1029,14 +1192,14 @@ async function testJobs(email, password) {
     ({ cookie, csrf } = worker);
     await request(privacyPath, { ...freelancerLinks, audience: "partners", name: "on" }, 303);
     ({ cookie, csrf } = client);
-    const listing = (await request("/dashboard/bookings")).split('id="provider-' + worker.id + '"')[1].split("</article>")[0];
-    assert.doesNotMatch(listing, /Recommended nearby|baguio|80\/100/i);
+    // Bookings no longer lists freelancers to book; clients find them on Find Verified Talent.
+    assert.doesNotMatch(await request("/dashboard/bookings"), /Find a freelancer|id="provider-/);
     const partnerProfile = await request(freelancerPage);
     const historySection = html => html.split('id="work-history">')[1].split("</section>")[0];
     assert.ok(historySection(partnerProfile).includes(title) && !partnerProfile.includes("★ 4/5"));
     assert.ok(!partnerProfile.includes("Layout complete"));
     assert.doesNotMatch(partnerProfile, /80\/100|baguio/i);
-    assert.ok(partnerProfile.includes('href="' + linkedin + '"') && !listing.includes(linkedin));
+    assert.ok(partnerProfile.includes('href="' + linkedin + '"'));
     const older = await jobs.insertMany(Array.from({ length: 5 }, (_, index) => ({
       owner: String(owner._id), worker: worker.id, state: "Completed", title: "Older <gig> " + index,
       ...(index === 4 ? { bookingType: "today" } : { parent: job }),

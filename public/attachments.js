@@ -31,6 +31,8 @@
       if (!frame) frame = requestAnimationFrame(step);
     };
     const list = box.querySelector(".vg-attach-list");
+    // Files kept from before (rendered by the server) can be removed like new ones.
+    for (const button of list.querySelectorAll("li > button")) button.onclick = () => button.closest("li").remove();
     const status = box.querySelector(".vg-attach-status");
     const max = Number(box.dataset.max) || 3, mb = Number(box.dataset.mb) || 5;
     const uploads = new Set();

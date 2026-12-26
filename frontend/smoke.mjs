@@ -131,6 +131,8 @@ try {
   await page.click('#menu')
   await page.locator('#sidebar a[href="/dashboard/account"]').waitFor()
   await page.keyboard.press('Escape')
+  // Skill tags sit on the dashboard's My Skill Offerings tab.
+  await page.click('[data-feed="skills"]')
   await page.click('[data-open="edit-skills"] >> nth=0')
   await page.fill('#edit-skills textarea', 'Illustration, Design')
   await page.click('#edit-skills button:not([data-close])')
@@ -140,8 +142,24 @@ try {
   await page.locator('#flash [data-flash-close]').click()
   await page.locator('#flash').waitFor({state:'hidden'})
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-  await page.click('[data-feed=skills]')
   assert(await page.locator('#projects').isHidden())
+  // Switching never scrolls down to the panel, and Back returns to the previous tab.
+  assert(await page.evaluate(async () => {
+    const before = scrollY
+    document.querySelector('[data-feed=projects]').click()
+    await new Promise(done => setTimeout(done, 100))
+    return scrollY <= before
+  }))
+  assert(await page.locator('#skills').isHidden())
+  await page.goBack()
+  await page.locator('#projects').waitFor({state:'hidden'})
+  await page.goForward()
+  await page.locator('#skills').waitFor({state:'hidden'})
+  // The toggle's pill settles exactly on the current tab.
+  await page.waitForFunction(() => {
+    const [pill, tab] = ['.vg-tab-pill', '.vg-tabs [aria-current=true]'].map(s => document.querySelector(s).getBoundingClientRect())
+    return ['x', 'y', 'width', 'height'].every(key => Math.abs(pill[key] - tab[key]) < 1)
+  })
   await page.locator('.credential-reminder').click()
   await page.waitForURL('**/credentials')
   // Allow the previous dashboard page's close beacon and grace period to finish.

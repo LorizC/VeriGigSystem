@@ -11,6 +11,46 @@ const Removal = mongoose.model("Removal", new mongoose.Schema({
   at: { type: Date, default: Date.now, expires: 604800 },
 }));
 
+// A notification's title, from what happened. Works for notices saved before titles existed too.
+const noticeTitles = [
+  [/^New message from/, "New message"],
+  [/^Booking request updated/, "Booking request updated"],
+  [/^Booking request for/, "New booking request"],
+  [/^Changes requested for/, "Booking changes requested"],
+  [/ · Awaiting deposit$/, "Booking accepted"],
+  [/ · Declined$/, "Booking declined"],
+  [/ · Withdrawn$/, "Booking withdrawn"],
+  [/^Deposit recorded/, "Milestone funded"],
+  [/^Submission recorded/, "Milestone submitted"],
+  [/^Revision requested recorded/, "Changes requested"],
+  [/^Release recorded/, "Payment released"],
+  [/^Dispute opened recorded/, "Dispute opened"],
+  [/^Settlement recorded/, "Dispute settled"],
+  [/^Dispute withdrawn recorded/, "Dispute withdrawn"],
+  [/^Dispute closed without settlement recorded/, "Dispute closed"],
+  [/^Dispute update recorded/, "Dispute updated"],
+  [/^Evidence (removal )?recorded/, "Dispute evidence updated"],
+  [/^Milestone review overdue/, "Milestone review overdue"],
+  [/^New proposal for/, "New proposal"],
+  [/^You were selected for/, "You were hired"],
+  [/wasn't selected$/, "Proposal not selected"],
+  [/^New offer for/, "New offer"],
+  [/^Offer accepted/, "Offer accepted"],
+  [/^Offer declined/, "Offer declined"],
+  [/^A listing you applied to was removed/, "Listing removed"],
+  [/^A listing you applied to was updated/, "Listing updated"],
+  [/^A new posting matches/, "New matching project"],
+  [/^Credential review completed/, "Credential reviewed"],
+  [/^Google sign-in was linked/, "Google sign-in linked"],
+  [/^Sign-in temporarily locked/, "Sign-in locked"],
+  [/deletion request was declined/, "Deletion request declined"],
+];
+const staffNames = { systemadmin: "System Admin", superadmin: "System Admin", moderator: "Moderator", admin: "Moderator" };
+function noticeTitle(notice) {
+  if (notice.authorRole) return (staffNames[notice.authorRole] || "Staff") + " announcement";
+  return noticeTitles.find(([pattern]) => pattern.test(notice.message || ""))?.[1] || "Account update";
+}
+
 async function notify(config, account, type, message, transport) {
   if (!config[type] || !account) return;
   try {
@@ -18,7 +58,7 @@ async function notify(config, account, type, message, transport) {
     if (config.emailUpdates && transport) {
       const recipient = await mongoose.model("User").findOne({ _id: account, emailVerified: { $ne: false }, role: { $ne: "deleted" } }).select("email");
       if (recipient) await transport.sendMail({ from: process.env.SMTP_FROM, to: recipient.email,
-        subject: "VeriGig account update", text: message });
+        subject: "VeriGig · " + noticeTitle({ message }), text: message });
     }
   } catch (err) { console.error("Notification delivery failed", err.name); }
 }
@@ -226,4 +266,4 @@ function install(app, auth, limit, confirm, Settings) {
     res.redirect(303, "/dashboard/accounts#deletions");
   });
 }
-module.exports = { Notice, Removal, install, view, deletionUpdate, cleanup, notify, removalPanel, activeEscrow, cleanDeletedAccount };
+module.exports = { Notice, Removal, noticeTitle, install, view, deletionUpdate, cleanup, notify, removalPanel, activeEscrow, cleanDeletedAccount };

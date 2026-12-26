@@ -365,10 +365,11 @@
     if (slides.length < 2) continue;
     const nav = document.createElement("div");
     nav.className = "vg-carousel-nav";
+    const item = root.dataset.item || "postings";
     nav.innerHTML = `<div class="vg-carousel-controls">
-        <button type="button" class="vg-carousel-arrow" data-step="-1" aria-label="Previous postings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
-        <div class="vg-carousel-dots">${slides.map((_, i) => `<button type="button" data-go="${i}" aria-label="Show page ${i + 1} of postings"></button>`).join("")}</div>
-        <button type="button" class="vg-carousel-arrow" data-step="1" aria-label="Next postings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
+        <button type="button" class="vg-carousel-arrow" data-step="-1" aria-label="Previous ${item}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <div class="vg-carousel-dots">${slides.map((_, i) => `<button type="button" data-go="${i}" aria-label="Show page ${i + 1} of ${item}"></button>`).join("")}</div>
+        <button type="button" class="vg-carousel-arrow" data-step="1" aria-label="Next ${item}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>
       </div>
       <span class="vg-carousel-count" aria-live="polite"></span>`;
     root.append(nav);
@@ -384,6 +385,8 @@
       prev.disabled = i === 0;
       next.disabled = i === slides.length - 1;
       slides.forEach((slide, n) => slide.inert = n !== i);
+      // data-fit: the track takes the height of the slide showing, not the tallest one.
+      if (root.hasAttribute("data-fit")) track.style.height = slides[i].offsetHeight + "px";
     };
     const go = (i, smooth = true) => {
       i = Math.max(0, Math.min(slides.length - 1, i));
@@ -569,12 +572,10 @@
     const card = document.getElementById(link.dataset.help);
     if (!card) return;
     event.preventDefault();
-    const dispute = [...card.querySelectorAll("details")].find(d => /dispute/i.test(d.querySelector("summary")?.textContent || ""));
-    if (dispute) dispute.open = true;
     card.classList.add("is-help");
     setTimeout(() => card.classList.remove("is-help"), 1600);
-    (dispute || card).scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
-    dispute?.querySelector("textarea")?.focus({ preventScroll: true });
+    card.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+    card.querySelector("[data-dispute]")?.click();
   });
 })();
 

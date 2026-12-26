@@ -49,10 +49,10 @@ function empty(section, market, client, icon) {
   const booking = section === "bookings";
   const filtered = market.search || market.mode || market.stage || market.page > 1;
   const message = filtered ? "Try a different search or filter." : booking ?
-    (client ? "Choose a freelancer below to request a time." : "Requests from clients will appear here.") :
+    (client ? "Find a verified freelancer and book them with escrow." : "Requests from clients will appear here.") :
     (client ? "Select an applicant or get a booking accepted to start." : "Your selected proposals and accepted bookings will appear here.");
   const [href, label] = filtered ? ["/dashboard/" + section, "Reset filters"] : booking ?
-    (client ? ["#freelancers","Find a freelancer"] : ["/dashboard/preferences#location","Booking preferences"]) :
+    (client ? ["/dashboard/talent","Find Verified Talent"] : ["/dashboard/preferences#location","Booking preferences"]) :
     (client ? ["/dashboard/postings","My job postings"] : ["/dashboard/board","Browse jobs"]);
   return `<article class="panel work-empty">${icon(booking ? "Calendar" : "Projects")}
     <h2>${filtered ? "No matching results" : booking ? "No bookings yet" : "No milestones yet"}</h2>

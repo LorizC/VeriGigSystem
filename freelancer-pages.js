@@ -705,7 +705,7 @@ function board(ctx, icon) {
 
 // My applications: each proposal the freelancer sent, with its status and the next step.
 function applications(ctx) {
-  const { user, esc, config, market } = ctx;
+  const { user, esc, config, market, csrf } = ctx;
   const currency = config.currency;
   const link = (page, label) => `<a class="vg-btn light small" href="/dashboard/applications?page=${page}">${label}</a>`;
   const card = job => {
@@ -713,7 +713,20 @@ function applications(ctx) {
     const view = market.profiles.get(job.owner);
     const steps = job.milestones?.length || 1;
     const selected = job.worker === user.id;
-    const status = selected ? pill("Selected", "mint") : job.state === "Open" ? pill("Awaiting selection", "gold") : pill("Closed");
+    const rejected = own?.status === "Rejected";
+    const status = selected ? pill("Selected", "mint") : rejected ? pill("Not selected", "red") : job.state === "Open" ? pill("Awaiting selection", "gold") : pill("Closed");
+    const offer = own?.offer, cur = job.currency || currency;
+    const answer = decision => `<form method="post" action="/dashboard/jobs"><input type="hidden" name="csrf" value="${csrf}">
+      <input type="hidden" name="action" value="answerOffer"><input type="hidden" name="job" value="${job._id}"><input type="hidden" name="decision" value="${decision}">
+      <input type="hidden" name="return" value="/dashboard/applications">
+      <button class="vg-btn ${decision === "accept" ? "" : "light"} small">${decision === "accept" ? "Accept offer" : "Decline"}</button></form>`;
+    const notice = rejected ? `<div class="vg-offer-state red"><b>The client didn't select this proposal${own.reason ? " · " + esc(own.reason) : ""}</b>
+        ${own.message ? `<small>“${esc(own.message)}”</small>` : "<small>Keep going: new projects that match your skills appear in Find Projects.</small>"}</div>`
+      : offer?.state === "Pending" && job.state === "Open" ? `<div class="vg-offer-state gold is-offer"><div><b>The client made an offer · ${money(offer.amount, cur)} · ${esc(offer.timeline)}</b>
+        <small>${esc(offer.note || "")}</small><small>If you accept and they hire you, escrow uses this amount.</small></div>
+        <div class="vg-rowline">${answer("decline")}${answer("accept")}</div></div>`
+      : offer?.state === "Accepted" ? `<div class="vg-offer-state mint"><b>✓ You accepted the client's offer · ${money(offer.amount, cur)} · ${esc(offer.timeline)}</b><small>Waiting for the client to hire.</small></div>`
+      : offer?.state === "Declined" ? `<div class="vg-offer-state"><b>You declined the client's offer of ${money(offer.amount, cur)}</b><small>Your original proposal still stands.</small></div>` : "";
     return `<article class="vg-card vg-project vg-application">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
@@ -721,6 +734,7 @@ function applications(ctx) {
       <div class="vg-proposal"><small>Your proposal</small><p>${esc(own?.pitch || "")}</p>
         ${own?.bid || own?.timeline ? `<div class="vg-offer-terms">${own.bid ? `<span>Your offer <b>${money(own.bid, job.currency || currency)}</b></span>` : ""}${own.timeline ? `<span>Delivery <b>${esc(own.timeline)}</b></span>` : ""}</div>` : ""}
         ${attachments.links((own?.files || []).map(id => ctx.extra?.files?.get(id)).filter(Boolean), esc, { from: "You", about: job.title })}</div>
+      ${notice}
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}
         <small>· ${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
@@ -904,12 +918,37 @@ function escrowBoard(ctx, controls, role = "freelancer") {
   const tail = hash => hash ? esc(hash.slice(0, 6) + "…" + hash.slice(-4)) : "";
   const day = date => date ? new Date(date).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric" }) : "";
   const done = m => ["Completed", "Resolved"].includes(m.state);
-  const names = { fund: "Deposit locked", accept: client ? "Released to freelancer" : "Released to you", resolve: "Settled by moderator", dispute: "Dispute opened" };
+  const names = { fund: "Deposit locked", accept: client ? "Released to freelancer" : "Released to you", resolve: "Settled by moderator", dispute: "Dispute opened",
+    withdrawDispute: "Dispute withdrawn", dismiss: "Dispute closed by moderator", migrateClose: "Older escrow contract closed",
+    migrateFund: "Re-locked in current contract", migrateDeliver: "Submission carried over" };
   const pay = m => money(m.budget, m.currency || currency);
-  const receipt = m => m.chain?.length ? `<details class="vg-receipt"><summary class="vg-btn light small">View receipt</summary>
-    ${m.chain.map(tx => `<div class="vg-line"><div><b>${esc(names[tx.action] || tx.action)}</b><small>Block ${tx.block} · ${day(tx.at)} · ${esc(tx.role)}</small></div>
-      <code title="${esc(tx.hash)}">${tail(tx.hash)}</code></div>`).join("")}
-    <p class="vg-hint">Escrow contract ${esc(m.chain.at(-1).address || "")} · simulated chain, test credits.</p></details>` : "";
+  // An Etherscan-style transaction receipt for each escrow step of a milestone, in a popup.
+  const roleName = { client: "Client", freelancer: "Freelancer", moderator: "Moderator" };
+  const stamp = d => d ? new Date(d).toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "medium" }) + " (Manila)" : "";
+  const receipt = m => {
+    if (!m.chain?.length) return "";
+    const id = `receipt-${m._id}`;
+    const value = tx => ["fund", "migrateFund"].includes(tx.action) ? credits(tx.locked, currency) : tx.released != null ? credits(tx.released, currency) : credits(0, currency);
+    const rows = m.chain.map(tx => `<section class="vg-txr-tx">
+        <div class="vg-txr-title"><b>${esc(names[tx.action] || tx.action)}</b><span class="vg-txr-ok">✓ Success</span></div>
+        <dl>
+          <dt>Transaction hash</dt><dd><code>${esc(tx.hash || "")}</code></dd>
+          <dt>Block</dt><dd>${esc(String(tx.block ?? ""))}</dd>
+          <dt>Timestamp</dt><dd>${esc(stamp(tx.at))}</dd>
+          <dt>From</dt><dd>${esc(roleName[tx.role] || tx.role || "")} account</dd>
+          <dt>To</dt><dd><code>${esc(tx.address || "")}</code> <small>Escrow contract</small></dd>
+          <dt>Value</dt><dd><b>${value(tx)}</b>${["fund", "migrateFund"].includes(tx.action) ? " <small>locked</small>" : tx.released != null ? " <small>released</small>" : ""}</dd>
+        </dl></section>`).join("");
+    return `<button type="button" class="vg-btn light small" data-dialog="${id}">View Etherscan Receipt</button>
+    <dialog class="vg-modal vg-card-form vg-txr" id="${id}" aria-labelledby="${id}-title">
+      <div class="vg-form-head"><div><small>Transaction receipt</small><h2 id="${id}-title">${esc(m.name || m.title || "Milestone")}</h2>
+        <p>${m.chain.length} ${m.chain.length === 1 ? "transaction" : "transactions"} on this milestone's escrow contract.</p></div>
+        <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+      ${rows}
+      <p class="vg-hint">Recorded on VeriGig's local test chain (a simulated Ethereum network) with test credits. It isn't published to Sepolia, so these hashes won't be found on etherscan.io.</p>
+      <div class="vg-form-actions"><button type="button" class="vg-btn" data-dismiss>Close</button></div>
+    </dialog>`;
+  };
   const waits = (m, previous) => m.state === "Awaiting deposit" && previous && !done(previous);
   const status = (m, previous) => {
     if (m.state === "Completed") return pill(client ? "✓ Released" : "✓ Paid", "mint");
@@ -930,7 +969,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
     }[m.state] || `The freelancer is working on this milestone. ${pay(m)} stays locked until you approve the delivery.`;
     return { Submitted: "Your work is with the client for review. Approval releases the payout.",
       Disputed: "This milestone is frozen while a moderator reviews the dispute." }[m.state]
-      || `Submit your deliverable so the client can review and release your ${pay(m)} payout.`;
+      || `Upload your deliverable link or files so the client can review and release your ${pay(m)} payout.`;
   };
   const milestone = (m, i, all) => {
     const previous = all[i - 1], last = m.chain?.at(-1);
@@ -943,7 +982,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
         ? `Starts after Milestone ${i}. ${client ? "You deposit it into escrow once that milestone is done." : "The client deposits it into escrow before you begin."}`
         : "The client deposits this milestone into escrow before you begin."}</p>
       <div class="vg-rowline vg-between">${amount}<span class="vg-btn light small" aria-disabled="true">${waits(m, previous) ? `Starts after Milestone ${i}` : "Waiting for deposit"}</span></div>`;
-    else body = `<div class="vg-rowline vg-between"><p>${words(m)}</p>${amount}</div>
+    else body = `<div class="vg-rowline vg-between vg-ms-summary"><p>${words(m)}</p>${amount}</div>
       <div class="vg-ms-controls">${controls.get(String(m._id)) || ""}</div>`;
     return `<article class="vg-card vg-milestone ${done(m) ? "is-done" : m.state === "Awaiting deposit" && !(client && !waits(m, previous)) ? "is-upcoming" : "is-active"}" id="ms-${m._id}">
       <div class="vg-rowline vg-between"><h2>${label}</h2>${status(m, previous)}</div>${body}</article>`;

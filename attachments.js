@@ -47,13 +47,13 @@ const links = (files, esc, { from = "", about = "" } = {}) => files?.length ? `<
 
 // The file picker for a card form: files upload as they are chosen, and each upload adds a hidden
 // `files` input. Handled by public/attachments.js.
-const picker = (esc, label = "Attachments (optional)", hint = "") => `<div class="vg-attach" data-attach data-max="${maxFiles}" data-mb="${maxMB}">
+const picker = (esc, label = "Attachments (optional)", hint = "", kept = []) => `<div class="vg-attach" data-attach data-max="${maxFiles}" data-mb="${maxMB}">
     <span class="vg-attach-label">${esc(label)}</span>
     <label class="vg-attach-drop"><input type="file" accept="application/pdf,image/png,image/jpeg" multiple>
       <span class="vg-attach-fill" aria-hidden="true"></span><span class="vg-attach-percent" aria-hidden="true"></span>
       <b>Add files</b><small>PDF, PNG or JPEG · up to ${maxFiles} files, ${maxMB} MB each${hint ? " · " + esc(hint) : ""}</small></label>
     <button type="button" class="vg-attach-cancel" hidden>Cancel upload</button>
-    <ul class="vg-attach-list"></ul><p class="vg-attach-status" role="status"></p>
+    <ul class="vg-attach-list">${kept.map(f => `<li><span class="vg-attach-type">${esc(f.format)}</span><span class="vg-attach-name">${esc(f.name)}</span><small>${size(f.size)}</small><button type="button" aria-label="Remove file">×</button><input type="hidden" name="files" value="${esc(f.id)}"></li>`).join("")}</ul><p class="vg-attach-status" role="status"></p>
   </div>`;
 
 function install(app, authenticated, limit) {
@@ -79,11 +79,14 @@ function install(app, authenticated, limit) {
     if (!doc) return res.sendStatus(404);
     let allowed = doc.owner === req.user.id;
     if (!allowed && doc.job) {
-      const job = await mongoose.model("Job").findById(doc.job).select("owner worker invited applications.applicant applications.files").lean();
+      const job = await mongoose.model("Job").findById(doc.job).select("owner worker invited state dispute.clientFiles dispute.workerFiles").lean();
       const id = req.user.id;
       // The client sees files on proposals to their listing; the freelancer sees files on a booking
       // request sent to them, and both sides of an awarded job keep access.
       allowed = !!job && (job.owner === id || job.worker === id || job.invited === id);
+      // Moderators who review dispute evidence can open the evidence files on that dispute.
+      const evidence = [...(job?.dispute?.clientFiles || []), ...(job?.dispute?.workerFiles || [])].includes(String(doc._id));
+      if (!allowed && evidence && req.user.role === "moderator" && req.user.permissions?.includes("evidence")) allowed = true;
     }
     if (!allowed) return res.sendStatus(403);
     res.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",

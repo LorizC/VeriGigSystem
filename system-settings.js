@@ -93,8 +93,10 @@ const list = value => value.split(",").map(entry => entry.trim()).filter(Boolean
 const day = 86400000;
 
 const presets = ["VeriGig", "Orbit", "Check", "Briefcase"];
+// The old built-in marks (Orbit, Check, Briefcase) can no longer be picked; a site that still has
+// one saved shows the blue V. An uploaded logo is used as it is.
 function logoUrl(value) {
-  return presets.includes(value) ? `/assets/${value}.svg` : value;
+  return presets.includes(value) || !value ? "/assets/VeriGig.svg" : value;
 }
 
 function validLogo(value) {

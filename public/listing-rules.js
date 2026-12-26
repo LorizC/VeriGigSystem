@@ -48,7 +48,7 @@
       const length = field.value.trim().length;
       count.textContent = `${length} / ${rules.max}`;
       count.classList.toggle("over", length > rules.max || (show && length < rules.min));
-      const message = (rules.kind === "title" ? titleProblem : descriptionProblem)(field.value, rules);
+      const message = field.hasAttribute("data-optional") && !length ? "" : (rules.kind === "title" ? titleProblem : descriptionProblem)(field.value, rules);
       field.setCustomValidity(message);
       const visible = show && message;
       error.textContent = visible ? message : "";

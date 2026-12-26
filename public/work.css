@@ -2,7 +2,7 @@
 .freelancer .work-page { --primary:#087467; --link:#076b60; --wash:#e2f6f0 }
 .dark .work-page { --link:#bcc8ff; --wash:#283655 }
 .dark.freelancer .work-page { --link:#7be0cc; --wash:#193e3e }
-#booking-request label[hidden] { display:none }
+#booking-request label[hidden], .booking-edit label[hidden] { display:none }
 .work-page a { color:var(--link) }
 .work-page svg { width:17px; height:17px; flex:none }
 .work-top, .work-tools, .work-heading, .work-actions, .work-pages, .work-meta, .work-person, .work-time {
@@ -102,3 +102,69 @@
   .work-actions form { flex:1 1 auto }
   .work-actions form button { width:100% }
 }
+
+/* Edit request and Request changes popups on Bookings: the same card as Request booking. */
+dialog.booking-edit { color:var(--ink); background:var(--panel); width:min(94vw,520px); max-height:92dvh; overflow:auto; border:1px solid var(--line); border-radius:18px; padding:clamp(16px,3vw,26px); box-shadow:0 20px 80px #10193044; animation:booking-in .22s cubic-bezier(.2,.8,.3,1) both }
+dialog.booking-edit::backdrop { background:#10193088; backdrop-filter:blur(3px) }
+dialog.booking-edit .work-heading { align-items:center; margin:0 }
+dialog.booking-edit .grant { margin:0 }
+dialog.booking-edit .work-actions { margin-top:4px }
+dialog.booking-edit .grant input:is([type=time],[type=date]), dialog.booking-edit select { width:100% }
+@keyframes booking-in { from { opacity:0; transform:translateY(14px) scale(.98) } }
+@media (prefers-reduced-motion:reduce) { dialog.booking-edit { animation:none } }
+.work-page .work-revision { margin:12px 0 4px; padding:12px 14px; border-radius:12px; background:#fffaeb; border:1px solid #fedf89 }
+.work-page .work-revision b { color:#93370d; font-size:14px }
+.work-page .work-revision p { margin:4px 0; overflow-wrap:anywhere }
+.work-page .work-revision small { color:var(--muted); text-transform:none; letter-spacing:normal; font-size:12.5px }
+.work-page .work-edited { margin:8px 0 0; font-size:13px; color:var(--muted) }
+.work-page .work-revision { display:block }
+dialog.booking-edit .work-actions [data-dismiss] { background:transparent; color:var(--ink); border:1px solid var(--line); box-shadow:none }
+dialog.booking-edit .work-actions [data-dismiss]:hover { background:var(--soft, #f2f4f7) }
+.work-page .work-actions button.work-secondary[data-dialog] { cursor:pointer }
+.work-page .work-revision b, .work-page .work-revision p { display:block; float:none; position:static; text-align:left; margin-left:0 }
+
+/* Weekly booking timetable. */
+.work-page .tt { margin:0 0 18px; padding:18px 20px }
+.tt-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:14px }
+.tt-head h2 { margin:0; font-size:18px }
+.tt-head p { margin:2px 0 0; font-size:13px }
+.tt-nav { display:flex; gap:6px }
+.tt-nav a { display:inline-grid; place-items:center; min-width:34px; height:34px; padding:0 12px; border:1px solid var(--line); border-radius:10px; color:var(--ink); text-decoration:none; font-weight:600; font-size:14px }
+.tt-nav a:hover { background:var(--bg) }
+.tt-nav a[aria-current] { background:var(--ink); color:var(--panel); border-color:var(--ink) }
+.tt-grid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:8px }
+.tt-day { min-height:150px; border:1px solid var(--line); border-radius:12px; padding:8px; display:flex; flex-direction:column; gap:6px; background:var(--panel); min-width:0 }
+.tt-day.is-past { opacity:.62 }
+.tt-day.is-today { border-color:#4f46e5; box-shadow:0 0 0 1px #4f46e5 inset }
+.tt-date { display:flex; align-items:baseline; justify-content:space-between; padding:0 2px 4px; border-bottom:1px solid var(--line) }
+.tt-date span { font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em }
+.tt-date b { font-size:16px }
+.tt-day.is-today .tt-date b { color:#4f46e5 }
+.tt-item { display:grid; gap:1px; padding:7px 8px; border-radius:9px; border-left:3px solid; font-size:12px; min-width:0; background:#f2f4f7; border-color:#98a2b3 }
+.tt-item time { font-weight:700; font-size:12px }
+.tt-item b, .tt-item small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+.tt-item b { font-size:12.5px }
+.tt-item small { color:var(--muted); font-size:11.5px; text-transform:none; letter-spacing:normal }
+.tt-item span { font-size:11px; font-weight:600 }
+.tt-free { margin:auto 0; text-align:center; font-size:12px; color:var(--muted) }
+.tt-gold { background:#fffaeb; border-color:#f79009 } .tt-item.tt-gold span { color:#b54708 }
+.tt-blue { background:#eff8ff; border-color:#2e90fa } .tt-item.tt-blue span { color:#175cd3 }
+.tt-green { background:#ecfdf3; border-color:#12b76a } .tt-item.tt-green span { color:#067647 }
+.tt-violet { background:#f4f3ff; border-color:#7a5af8 } .tt-item.tt-violet span { color:#5925dc }
+.tt-red { background:#fef3f2; border-color:#f04438 } .tt-item.tt-red span { color:#b42318 }
+.tt-grey { background:#f2f4f7; border-color:#98a2b3 } .tt-item.tt-grey span { color:#475467 }
+.tt-legend { display:flex; flex-wrap:wrap; gap:6px 14px; margin-top:12px; font-size:12px; color:var(--muted) }
+.tt-legend span { display:inline-flex; align-items:center; gap:6px; background:none }
+.tt-legend span::before { content:""; width:10px; height:10px; border-radius:3px; border:2px solid; border-color:inherit; background:inherit }
+.tt-legend .tt-gold::before { background:#fffaeb; border-color:#f79009 } .tt-legend .tt-blue::before { background:#eff8ff; border-color:#2e90fa }
+.tt-legend .tt-green::before { background:#ecfdf3; border-color:#12b76a } .tt-legend .tt-violet::before { background:#f4f3ff; border-color:#7a5af8 }
+.tt-legend .tt-grey::before { background:#f2f4f7; border-color:#98a2b3 }
+@media (max-width:900px) {
+  .tt-grid { grid-template-columns:1fr; gap:6px }
+  .tt-day { min-height:0; flex-direction:row; flex-wrap:wrap; align-items:flex-start }
+  .tt-date { flex:0 0 64px; flex-direction:column; border-bottom:0; border-right:1px solid var(--line); padding:0 8px 0 2px; align-self:stretch }
+  .tt-day > .tt-item { flex:1 1 180px }
+  .tt-free { margin:auto 0 auto 4px; text-align:left }
+}
+.tt-item > * { margin:0; padding:0 }
+@media (max-width:900px) { .tt-date { justify-content:flex-start; gap:2px } }

@@ -113,7 +113,7 @@ async function escrowSums(Job, owner) {
 // Every top-level project the client owns, with its milestones and a derived status.
 async function projects(Job, user) {
   const rows = await Job.find({ owner: user.id, parent: null })
-    .select("title state skills currency budget category city brief milestones applications worker invited bookingType starts rating chain prefund createdAt updatedAt")
+    .select("title state skills currency budget category city brief milestones applications worker invited bookingType starts rating chain prefund createdAt updatedAt hiredAt offering")
     .sort({ updatedAt: -1, _id: -1 }).limit(300).lean();
   const parents = rows.filter(row => row.state === "Assigned").map(row => String(row._id));
   const children = parents.length ? await Job.find({ parent: { $in: parents } })
@@ -150,8 +150,28 @@ async function load({ Job, user, section, query, config, market }) {
     const talent = (await talentList(Job, user, { projects: open })).slice(0, 4);
     const names = await privacy.profiles(Job, user, submitted.map(job => job.worker));
     const months = await monthly(Job, user.id, 2);
-    return { ...base, sums, open, proposals, submitted, names, talent, months,
-      activeProjects: items.filter(item => item.group === "progress").slice(0, 3),
+    const activeProjects = items.filter(item => item.group === "progress").slice(0, 10);
+    // Estimated delivery from the hired freelancer's estimate; a booking's comes from its offering.
+    const offerIds = activeProjects.filter(job => job.offering).map(job => job.offering);
+    const offers = offerIds.length ? new Map((await offerings.Offering.find({ _id: { $in: offerIds } }).select("delivery").lean()).map(o => [String(o._id), o])) : new Map();
+    for (const job of activeProjects) {
+      const plan = require("./estimate").project(job, job.steps, offers);
+      job.estimate = plan;
+      const index = job.steps.findIndex(step => !["Completed", "Resolved"].includes(step.state));
+      if (plan && index >= 0) job.current = { name: "M" + (index + 1) + (job.milestones?.[index]?.title ? " · " + job.milestones[index].title : ""), due: plan.milestone(index), state: job.steps[index].state };
+    }
+    // My Projects feed: live work first, then open listings, then the rest.
+    const current = items.filter(item => ["progress", "open"].includes(item.group));
+    const mine = [...current].sort((a, b) => (a.group === "progress" ? 0 : 1) - (b.group === "progress" ? 0 : 1)).slice(0, 6);
+    for (const job of mine) if (!job.estimate && job.group === "progress") {
+      const plan = require("./estimate").project(job, job.steps, offers);
+      if (plan) job.estimate = plan;
+    }
+    const workerNames = await privacy.profiles(Job, user, [...mine, ...activeProjects].map(job => job.worker || job.invited).filter(Boolean));
+    const toRate = await require("./rate-card").pending(user);
+    const rateNames = await privacy.profiles(Job, user, toRate.map(job => job.worker));
+    return { ...base, sums, open, proposals, submitted, names, talent, months, toRate, rateNames,
+      activeProjects, mine, workerNames, total: current.length,
       counts: countGroups(items) };
   }
   if (section === "talent") {
@@ -453,10 +473,10 @@ const unhired = job => !job.worker && !job.invited && !job.chain?.length;
 // A carousel that shows `size` cards per slide. public/freelancer.js adds the arrows, the count
 // and the dots. Without scripts, the slides still scroll sideways and snap one at a time.
 // start is the index of the card to open on.
-function carousel(cards, start = 0, size = 2) {
+function carousel(cards, start = 0, size = 2, label = "Your job postings", item = "postings") {
   const slides = [];
   for (let i = 0; i < cards.length; i += size) slides.push(cards.slice(i, i + size));
-  return `<div class="vg-carousel" data-carousel data-start="${Math.floor(start / size)}" role="region" aria-roledescription="carousel" aria-label="Your job postings">
+  return `<div class="vg-carousel" data-carousel data-start="${Math.floor(start / size)}" role="region" aria-roledescription="carousel" aria-label="${label}" data-item="${item}">
     <div class="vg-carousel-track" tabindex="0">${slides.map((group, i) =>
       `<div class="vg-carousel-slide" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${slides.length}">${group.join("")}</div>`).join("")}</div>
   </div>`;
@@ -524,6 +544,53 @@ function rateDialog(job, esc, csrf) {
 }
 const rated = job => job.rating != null ? `<small class="vg-rated">Your rating · ★ ${job.rating}/5</small>` : "";
 
+// One active project on the dashboard: its milestones listed like the freelancer's Active Milestones.
+function activeSlide(job, esc, currency, names) {
+  const est = require("./estimate");
+  const e = job.estimate;
+  const cur = job.currency || currency;
+  const who = names.get(job.worker || job.invited)?.name || "Private freelancer";
+  const done = ["Completed", "Resolved"];
+  const rows = job.steps.length ? job.steps.map((step, i) => {
+      const name = "M" + (i + 1) + " · " + (job.milestones?.[i]?.title || step.title.split(" · ").slice(1).join(" · ") || step.title);
+      const due = e?.milestone ? e.milestone(i) : null;
+      return { name, state: step.state, budget: step.budget, due, locked: step.chain?.at(-1)?.locked };
+    }) : [{ name: job.bookingType ? "Booking" : "Full project payment", state: job.state, budget: job.budget, due: e?.due, locked: job.chain?.at(-1)?.locked }];
+  const review = rows.some(row => row.state === "Submitted");
+  const unfunded = rows.some(row => row.state === "Awaiting deposit");
+  return `<article class="vg-card vg-dark vg-slide">
+    <span class="vg-pill mint">${rows.some(row => row.locked) ? "Escrow Locked · Simulated" : "Escrow Protected"}</span>
+    <h2 title="${esc(job.title)}">${esc(job.title)}</h2>
+    <p>Freelancer: ${esc(who)} · ${money(job.budget, cur)} Total</p>
+    ${e ? `<p class="vg-due">${e.starts && !e.due ? "Starts " + est.format(e.starts) : "Estimated delivery · <b>" + est.format(e.due) + "</b>" + (e.text ? " · " + esc(e.text) : "")}</p>` : ""}
+    ${rows.map(row => `<div><span>${esc(row.name)}${row.due ? `<small>${esc(est.label(row.due, [...done, "Submitted"].includes(row.state)))}</small>` : ""}</span>
+      <b data-state="${esc(row.state)}">${esc(row.state)} · ${money(row.budget, cur)}</b></div>`).join("")}
+    <a class="vg-btn" href="/dashboard/contracts?project=${esc(String(job._id))}">${review ? "Review Submitted Work" : unfunded ? "Fund Next Milestone" : "Manage milestones"} →</a>
+  </article>`;
+}
+
+// A compact project card for the dashboard's My Projects feed.
+function myProject(job, esc, currency, names) {
+  const est = require("./estimate");
+  const tone = { open: "violet", progress: "blue", completed: "mint", closed: "" }[job.group];
+  const who = names.get(job.worker || job.invited)?.name;
+  const count = job.milestones?.length || 1;
+  const apps = job.applications || [];
+  const link = job.state === "Open" ? (apps.length ? ["/dashboard/applicants", `Review ${apps.length} ${apps.length === 1 ? "proposal" : "proposals"}`] : ["/dashboard/postings?status=open", "View listing"])
+    : job.group === "progress" ? ["/dashboard/contracts", "View in Escrow"]
+    : ["/dashboard/postings" + (job.group ? "?status=" + job.group : ""), "View project"];
+  const due = job.estimate ? `<p class="vg-due">${job.estimate.starts && !job.estimate.due ? "Starts " + est.format(job.estimate.starts) : "Est. delivery " + est.format(job.estimate.due)}${job.estimate.text ? " · " + esc(job.estimate.text) : ""}</p>` : "";
+  return `<article class="vg-card vg-project vg-my-project">
+    <div class="vg-rowline"><div><h2 title="${esc(job.title)}">${esc(job.title)}</h2>
+      <p>${who ? "Freelancer: " + esc(who) : job.state === "Open" ? "Open for proposals · posted " + ago(job.createdAt) : esc(job.category || "Project")}${job.category && who ? " · " + esc(job.category) : ""}</p></div>
+      ${pill(esc(job.label), tone)}</div>
+    ${due}
+    <div class="vg-rowline"><div class="vg-tags">${String(job.skills || "").split(",").map(x => x.trim()).filter(Boolean).slice(0, 4).map(s => `<span class="vg-pill">${esc(s)}</span>`).join("")}</div>
+      <b>${money(job.budget, job.currency || currency)} · ${count} Milestone${count === 1 ? "" : "s"}</b>
+      <a class="vg-btn${job.group === "progress" || apps.length ? "" : " light"}" href="${link[0]}">${link[1]}</a></div>
+  </article>`;
+}
+
 // ---------- Pages ----------
 
 function home(ctx) {
@@ -547,22 +614,30 @@ function home(ctx) {
     </div>
     <div class="vg-columns">
       <div>
+        <div class="vg-rowline vg-between vg-section-head"><div class="vg-tabs">
+            <a href="#talent" data-feed="talent">Recommended Freelancers (${talent.length})</a>
+            <a href="#projects" data-feed="projects">My Projects (${extra.total})</a></div>
+          <a class="vg-pill violet" href="/dashboard/talent" data-feed-link="talent">Matched to your project skills →</a>
+          <a class="vg-pill violet" href="/dashboard/postings" data-feed-link="projects" hidden>All projects →</a></div>
+        <div class="vg-feed" id="talent" data-feed-panel>${talent.map(row => talentCard(row, esc, currency, true)).join("") ||
+          `<article class="vg-card"><h2>No bookable freelancers yet</h2><p class="vg-empty">Post a project and verified freelancers can send proposals. <a href="/dashboard/talent">Browse talent</a></p></article>`}</div>
+        <div class="vg-feed" id="projects" data-feed-panel hidden>${extra.mine.map(job => myProject(job, esc, currency, extra.workerNames)).join("") ||
+          `<article class="vg-card"><h2>No open or in-progress projects</h2><p class="vg-empty">Post a project and verified freelancers can send proposals. <a href="/dashboard/job-posting">Post a Project</a></p></article>`}</div>
         ${submitted.length ? `<article class="vg-card vg-attention"><div class="vg-rowline vg-between"><h2>Waiting for your approval</h2>${pill(sums.submitted + " submitted", "gold")}</div>
           ${submitted.map(job => `<div class="vg-line"><div><b>${esc(job.title)}</b>
             <small>${esc(names.get(job.worker)?.name || "Private freelancer")} · submitted ${ago(job.updatedAt)} · ${money(job.budget, job.currency || currency)}</small></div>
             <a class="vg-btn small" href="/dashboard/contracts">Review</a></div>`).join("")}</article>` : ""}
-        <div class="vg-rowline vg-between vg-section-head"><h2>Recommended Talent</h2>
-          <a class="vg-pill violet" href="/dashboard/talent">Matched to your project skills →</a></div>
-        <div class="vg-feed">${talent.map(row => talentCard(row, esc, currency, true)).join("") ||
-          `<article class="vg-card"><h2>No bookable freelancers yet</h2><p class="vg-empty">Post a project and verified freelancers can send proposals. <a href="/dashboard/talent">Browse talent</a></p></article>`}</div>
-        <article class="vg-card vg-review-card"><div class="vg-rowline vg-between"><h2>Proposals to Review</h2>${pill(proposals + " waiting", proposals ? "violet" : "")}</div>
+        <article class="vg-card vg-review-card" data-feed-only="talent"><div class="vg-rowline vg-between"><h2>Proposals to Review</h2>${pill(proposals + " waiting", proposals ? "violet" : "")}</div>
           ${reviewRows || `<p class="vg-empty">${open.length ? "No proposals on your open projects yet." : "You have no open projects."} <a href="/dashboard/postings">My Projects</a></p>`}</article>
+        ${require("./rate-card").card(extra.toRate, { esc, csrf: ctx.csrf, client: true, names: extra.rateNames, money: (v, c) => money(v, c || currency), tab: "talent" })}
       </div>
       <div class="vg-side">
-        <article class="vg-card vg-dark"><span class="vg-pill mint">Escrow Protected</span><h2>Active Projects</h2>
-          ${activeProjects.map(job => `<div><span>${esc(job.title)}<small>${esc(job.label)}</small></span>
-            <b>${money(job.budget, job.currency || currency)}</b></div>`).join("") || '<p class="vg-hint">Projects appear here once you select a freelancer or a booking is accepted.</p>'}
-          <a class="vg-btn wide" href="/dashboard/contracts">Open Escrow</a></article>
+        <h2>Active Projects</h2>
+        ${activeProjects.length > 1 ? carousel(activeProjects.map(job => activeSlide(job, esc, currency, extra.workerNames)), 0, 1, "Active projects", "projects").replace("data-carousel ", "data-carousel data-fit ")
+          : activeProjects.map(job => activeSlide(job, esc, currency, extra.workerNames)).join("") ||
+          `<article class="vg-card vg-dark"><span class="vg-pill mint">Escrow Protected</span><h2>No active projects</h2>
+            <p>Projects appear here once you select a freelancer or a booking is accepted.</p>
+            <a class="vg-btn" href="/dashboard/postings">My Projects →</a></article>`}
         ${walletCard(user, ctx.csrf, esc, { title: "MetaMask Funding Wallet", client: true })}
       </div>
     </div>
@@ -673,6 +748,61 @@ function postings(ctx) {
   </section>`;
 }
 
+// Where a counter-offer stands, shown on the proposal.
+function offerStatus(a, job, esc, currency) {
+  const o = a.offer;
+  if (!o?.state) return "";
+  const amount = money(o.amount, job.currency || currency);
+  const text = { Pending: ["gold", `Offer sent · ${amount} · ${esc(o.timeline)}`, "Waiting for the freelancer to accept or decline."],
+    Accepted: ["mint", `✓ Offer accepted · ${amount} · ${esc(o.timeline)}`, "Hire to open escrow at the agreed amount."],
+    Declined: ["red", `Offer declined · ${amount}`, "Their original proposal still stands. You can send another offer."] }[o.state];
+  return text ? `<div class="vg-offer-state ${text[0]}"><b>${text[1]}</b><small>${text[2]}</small></div>` : "";
+}
+
+// The Reject and Make an offer popups for one proposal.
+function proposalDialogs(job, a, view, { esc, csrf, config }) {
+  const currency = job.currency || config.currency;
+  const name = esc(view?.name || "this freelancer");
+  const steps = Math.max(1, job.milestones?.length || 0);
+  const floor = Math.max(1, config.minBudget, (config.minimumDeposit || 0) * steps);
+  const base = `${hidden(esc, "csrf", csrf)}${hidden(esc, "job", job._id)}${hidden(esc, "worker", a.applicant)}${hidden(esc, "return", "/dashboard/applicants")}`;
+  const terms = `<div class="vg-deal">
+      <div><small>Posted budget</small><b>${money(job.budget, currency)}</b></div>
+      <div><small>Their offer</small><b>${money(a.bid || job.budget, currency)}</b></div>
+      <div><small>Their delivery</small><b>${esc(a.timeline || "Not given")}</b></div>
+    </div>`;
+  const id = `${job._id}-${a.applicant}`;
+  const pick = [a.offer?.timeline, a.timeline, "7–10 Days"].find(d => offerings.deliveries.includes(d));
+  const deliveries = offerings.deliveries.map(d => `<option${d === pick ? " selected" : ""}>${d}</option>`).join("");
+  return `<dialog class="vg-modal vg-card-form" id="reject-${id}" aria-labelledby="reject-${id}-title">
+    <div class="vg-form-head"><div><small>Reject proposal</small><h2 id="reject-${id}-title">${name}</h2><p>${esc(job.title)}</p></div>
+      <button type="button" class="vg-x" data-close aria-label="Close">×</button></div>
+    ${terms}
+    <form method="post" action="/dashboard/jobs" class="vg-form">${base}${hidden(esc, "action", "rejectProposal")}
+      <label>Reason<select name="reason" required><option value="" disabled selected>Choose a reason</option>
+        ${require("./marketplace").rejectReasons.map(r => `<option>${esc(r)}</option>`).join("")}</select></label>
+      <label>Message to the freelancer (optional)<textarea name="message" rows="3" maxlength="300" data-listing-rules data-optional data-max="300"
+        placeholder="Thank them and, if you like, say what would have made the difference."></textarea></label>
+      <p class="vg-hint">${name} is told the proposal wasn't selected, with your reason and message. Rejected proposals can't be hired later.</p>
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button type="submit" class="vg-btn danger">Reject proposal</button></div>
+    </form></dialog>
+  <dialog class="vg-modal vg-card-form" id="offer-${id}" aria-labelledby="offer-${id}-title">
+    <div class="vg-form-head"><div><small>Make an offer</small><h2 id="offer-${id}-title">${name}</h2><p>${esc(job.title)}</p></div>
+      <button type="button" class="vg-x" data-close aria-label="Close">×</button></div>
+    ${terms}
+    ${a.offer?.state ? offerStatus(a, job, esc, config.currency) : ""}
+    <form method="post" action="/dashboard/jobs" class="vg-form">${base}${hidden(esc, "action", "offerProposal")}
+      <div class="vg-grid">
+        <label>Your offer (${esc(currency)})<input type="number" name="amount" required step="1" min="${floor}" max="${config.maxBudget}" value="${a.offer?.amount || a.bid || job.budget}"></label>
+        <label>Delivery<select name="timeline">${deliveries}</select></label>
+      </div>
+      <label>Message<textarea name="note" rows="4" required maxlength="600" data-listing-rules data-min="10" data-max="600"
+        placeholder="Explain the offer, for example what's included at this price."></textarea></label>
+      <p class="vg-hint">${name} can accept or decline. If they accept, hiring opens escrow at this amount${steps > 1 ? `, split across the ${steps} milestones in the same proportions` : ""}.</p>
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button type="submit" class="vg-btn">Send offer →</button></div>
+    </form></dialog>`;
+}
+
 function applicants(ctx) {
   const { esc, csrf, config, market, extra } = ctx;
   const currency = config.currency;
@@ -681,11 +811,12 @@ function applicants(ctx) {
       .map(item => ({ ...item, match: skillScore(job.skills, item.view?.jobSkills || "") }))
       .sort((x, y) => (y.stat?.verified ? 1 : 0) - (x.stat?.verified ? 1 : 0) || y.match - x.match ||
         (y.stat?.stars || 0) - (x.stat?.stars || 0) || (y.stat?.completed || 0) - (x.stat?.completed || 0));
+    const open = ranked.filter(item => item.a.status !== "Rejected"), rejected = ranked.filter(item => item.a.status === "Rejected");
     return `<article class="vg-card vg-project vg-compare">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${job.category ? esc(job.category) + " · " : ""}${money(job.budget, job.currency || currency)} · ${job.milestones?.length || 1} ${job.milestones?.length > 1 ? "milestones" : "milestone"} · Posted ${ago(job.createdAt)}</p></div>
-        ${pill(job.applications.length + (job.applications.length === 1 ? " proposal" : " proposals"), "violet")}</div>
-      <div class="vg-proposals">${ranked.map(({ a, view, stat, match }, index) => `<div class="vg-proposal-card">
+        ${pill(open.length + (open.length === 1 ? " proposal" : " proposals") + (rejected.length ? ` · ${rejected.length} rejected` : ""), "violet")}</div>
+      <div class="vg-proposals">${open.map(({ a, view, stat, match }, index) => `<div class="vg-proposal-card">
         <div class="vg-rowline">${avatar("", view?.name || "F", esc)}
           <div class="vg-grow"><b>${view ? privacy.link(view, esc) : "Private freelancer"}</b>
             <small>${stat ? starLine(stat) : "New on VeriGig"}${view?.city ? " · " + esc(view.city) : ""}</small></div>
@@ -694,12 +825,20 @@ function applicants(ctx) {
         ${a.bid || a.timeline ? `<div class="vg-offer-terms">${a.bid ? `<span>Offer <b>${money(a.bid, job.currency || currency)}</b>${a.bid !== job.budget ? ` <small>(posted ${money(job.budget, job.currency || currency)})</small>` : ""}</span>` : ""}${a.timeline ? `<span>Delivery <b>${esc(a.timeline)}</b></span>` : ""}</div>` : ""}
         <p class="vg-pitch">${esc(a.pitch)}</p>
         ${require("./attachments").links((a.files || []).map(id => extra.files?.get(id)).filter(Boolean), esc, { from: view?.name || "Private freelancer", about: job.title })}
+        ${offerStatus(a, job, esc, currency)}
         <div class="vg-rowline vg-card-foot">
           ${view ? `<a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a><a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>` : ""}
+          <button type="button" class="vg-btn light danger" data-open="reject-${job._id}-${a.applicant}">Reject</button>
+          <button type="button" class="vg-btn light" data-open="offer-${job._id}-${a.applicant}">${a.offer?.state === "Pending" ? "Change offer" : "Make an offer"}</button>
           <form method="post" action="/dashboard/jobs">
             ${hidden(esc, "csrf", csrf)}${hidden(esc, "action", "select")}${hidden(esc, "job", job._id)}${hidden(esc, "block", 0)}${hidden(esc, "worker", a.applicant)}
-            <button class="vg-btn" data-confirm="Hire ${esc(view?.name || "this freelancer")} for “${esc(job.title)}”? This closes the listing to other proposals and opens its milestones in escrow.">Hire${index === 0 && ranked.length > 1 ? " · Top match" : ""}</button></form>
-        </div></div>`).join("")}</div>
+            <button class="vg-btn" data-confirm="Hire ${esc(view?.name || "this freelancer")} for “${esc(job.title)}”${a.offer?.state === "Accepted" ? ` at the agreed ${money(a.offer.amount, job.currency || currency)}` : ""}? This closes the listing to other proposals and opens its milestones in escrow.">${a.offer?.state === "Accepted" ? "Hire at " + money(a.offer.amount, job.currency || currency) : "Hire"}${index === 0 && open.length > 1 ? " · Top match" : ""}</button></form>
+        </div>
+        ${proposalDialogs(job, a, view, { esc, csrf, config })}</div>`).join("")}</div>
+      ${rejected.length ? `<details class="vg-rejected"><summary>Rejected proposals (${rejected.length})</summary>
+        ${rejected.map(({ a, view }) => `<div class="vg-line"><div><b>${view ? esc(view.name) : "Private freelancer"}</b>
+          <small>${esc(a.reason || "Rejected")}${a.decidedAt ? " · " + ago(a.decidedAt) : ""}${a.message ? " · “" + esc(a.message) + "”" : ""}</small></div>
+          ${a.bid ? `<strong>${money(a.bid, job.currency || currency)}</strong>` : ""}</div>`).join("")}</details>` : ""}
     </article>`;
   };
   return `<section class="vg-home vg-page">
@@ -993,4 +1132,4 @@ function publicProfile(ctx, icon, { view = ctx.market.member, preview = false } 
   </section>`;
 }
 
-module.exports = { jobPosting, load, exportCsv, header, home, talent, postings, applicants, contracts, spending, account, editProfile, groups, publicData, publicProfile };
+module.exports = { jobPosting, load, exportCsv, header, home, talent, postings, applicants, contracts, spending, account, editProfile, groups, publicData, publicProfile, carousel };

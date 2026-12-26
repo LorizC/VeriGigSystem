@@ -17,7 +17,7 @@ function compile() {
 
 // Replay the committed signed blocks, then return one candidate block. Only a successful
 // compare-and-set on the job persists it, so racing requests cannot settle twice.
-async function execute(job, action, role, percent) {
+async function execute(job, action, role, percent, { redeploy = false } = {}) {
   // Use EthereumJS's ESM entry points so its ESM dependencies load on Vercel.
   const { createVM, buildBlock } = await import("@ethereumjs/vm");
   const { createBlock } = await import("@ethereumjs/block");
@@ -53,12 +53,13 @@ async function execute(job, action, role, percent) {
       throw Error("Escrow history mismatch");
   }
   const deposit = action === "fund";
-  if (deposit === !!address) throw Error("Invalid escrow deployment state");
+  // redeploy: lock the same deposit in a new contract after the old one was closed (see escrow.js).
+  if (deposit === !!address && !(deposit && redeploy)) throw Error("Invalid escrow deployment state");
   const data = deposit ? bytecode + api.encodeDeploy([addresses.freelancer.toString(), addresses.moderator.toString(), job.fee || 0]).slice(2)
     : api.encodeFunctionData(action, action === "resolve" ? [percent] : []);
   const sender = await vm.stateManager.getAccount(addresses[role]);
   const tx = createLegacyTx({ nonce: sender.nonce, gasPrice: 10n, gasLimit: 3000000n,
-    to: address, value: deposit ? BigInt(job.budget) * 100n : 0n, data }, { common }).sign(keys[role]);
+    to: deposit ? undefined : address, value: deposit ? BigInt(job.budget) * 100n : 0n, data }, { common }).sign(keys[role]);
   const result = await mine(tx);
   const record = { action, role, at: new Date(), hash: hexlify(tx.hash()), raw: hexlify(tx.serialize()),
     blockHash: hexlify(parent.hash()), block: Number(parent.header.number), address: address.toString(),

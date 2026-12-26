@@ -157,29 +157,6 @@
 .vg-form .vg-skill-list { max-height:260px }
 .vg-form .vg-skill-foot { padding:8px 2px 0 }
 
-/* Carousel: one card at a time (carousel() in client-pages.js, public/freelancer.js) */
-.vg-carousel { display:grid; gap:10px; min-width:0 }
-.vg-carousel-track { display:grid; grid-auto-flow:column; grid-auto-columns:100%; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; border-radius:16px; position:relative }
-.vg-carousel-track::-webkit-scrollbar { display:none }
-.vg-carousel-track:focus-visible { outline:2px solid var(--vg); outline-offset:2px }
-.vg-carousel-slide { scroll-snap-align:start; min-width:0; display:grid; align-content:start; gap:12px }
-.vg-carousel-slide > .vg-card { margin:0 }
-.vg-carousel-nav { display:grid; justify-items:center; gap:6px }
-.vg-carousel-controls { display:flex; align-items:center; justify-content:center; gap:12px; max-width:100% }
-/* Reset the dashboard's global button styles (padding, gap, hover background). */
-.vg-carousel-nav button { margin:0; padding:0; gap:0; flex:none; justify-content:center; font:inherit; cursor:pointer }
-.vg-carousel-arrow { width:32px; height:32px; display:grid; place-items:center; border:1px solid var(--line); border-radius:50%; background:var(--panel); color:var(--ink) }
-.vg-carousel-arrow svg { width:16px; height:16px; display:block; stroke-width:2.2 }
-.vg-carousel-arrow:hover:not(:disabled) { background:var(--bg) }
-.vg-carousel-arrow:disabled,.vg-carousel-arrow:disabled:hover { opacity:.4; background:var(--panel); cursor:default }
-.vg-carousel-arrow:focus-visible,.vg-carousel-dots button:focus-visible { outline:2px solid var(--vg); outline-offset:2px }
-.vg-carousel-dots { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; min-width:0 }
-.vg-carousel-dots button,.vg-carousel-dots button:hover { width:8px; height:8px; border:0; border-radius:4px; background:var(--line); transition:width .2s, background .2s }
-.vg-carousel-dots button:hover:not([aria-current=true]) { background:var(--muted) }
-.vg-carousel-dots button[aria-current=true] { width:20px; background:var(--vg) }
-.vg-carousel-count { color:var(--muted); font-size:11px; line-height:1 }
-@media (prefers-reduced-motion:reduce) { .vg-carousel-track { scroll-behavior:auto } .vg-carousel-dots button { transition:none } }
-
 /* Find Talent: which open project each freelancer matches best */
 .vg-match-skills ul { margin:2px 0 0; padding-left:16px; display:grid; gap:3px; font-size:12px }
 .vg-match-for { margin:2px 0 0; font-size:11.5px; color:var(--muted) }

@@ -12,6 +12,8 @@ const schema = new mongoose.Schema({
   city: String, invited: String, starts: Date, bookingType: String, clientRating: Number,
   currency: String, category: String, fee: Number, expires: Date, rating: Number, parent: String,
   offering: String, review: String,
+  // A booking request the freelancer asked to change, and when the client last edited it.
+  changeRequest: { _id: false, note: String, at: Date }, edited: Date,
   milestones: [{ title: String, budget: Number }], materialized: Boolean,
   // Escrow prefunding: the first milestone's deposit, committed when the listing is posted.
   // Held while open, Applied when hiring funds the first milestone, Refunded if it ends unfilled.
@@ -20,13 +22,22 @@ const schema = new mongoose.Schema({
   reviewDue: Date, disputeDue: Date, resolutionDue: Date, reminded: Boolean, claimedBy: String,
   state: { type: String, default: "Open" },
   // A proposal: cover letter, the freelancer's offered amount and delivery time, and attachment ids.
-  applications: [{ _id: false, applicant: String, pitch: String, bid: Number, timeline: String, files: [String] }],
+  // A client may reject a proposal (status "Rejected", with a reason) or send a counter-offer that the
+  // freelancer accepts or declines; hiring after an accepted offer uses its amount in escrow.
+  applications: [{ _id: false, applicant: String, pitch: String, bid: Number, timeline: String, files: [String],
+    status: String, reason: String, message: String, decidedAt: Date,
+    offer: { amount: Number, timeline: String, note: String, at: Date, state: String, answeredAt: Date } }],
   // Files the client attached to a booking request.
   files: [String],
   worker: String, delivery: String, revision: String,
+  // A milestone submission's work link, files and time, beside the summary in `delivery`.
+  deliveryLink: String, deliveryFiles: [String], deliveredAt: Date,
+  hiredAt: Date,
   chain: [{ _id: false, action: String, role: String, at: Date, hash: String, raw: String,
     blockHash: String, block: Number, address: String, locked: Number, released: Number, refunded: Number, feePaid: Number, feePercent: Number }],
-  dispute: { reason: String, openedBy: String, clientEvidence: String, workerEvidence: String,
+  dispute: { reason: String, openedBy: String, openedAt: Date, editedAt: Date, from: String, closedBy: String, closedNote: String, closedAt: Date,
+    clientEvidence: String, workerEvidence: String, clientFiles: [String], workerFiles: [String],
+    clientEvidenceAt: Date, workerEvidenceAt: Date,
     recommendation: String, percent: Number, recommendedBy: String, authorizedBy: String, version: Number },
   reports: [{ reporter: String, reason: String, outcome: String, reviewer: String, reviewedAt: Date }],
 }, { timestamps: true });
@@ -134,12 +145,12 @@ async function submit(req, res) {
     req.session.notice = message;
     return res.redirect(303, "/dashboard/" + page);
   }
-  if (["preferences","book","acceptBooking","declineBooking","withdrawBooking"].includes(action))
+  if (["preferences","book","editBooking","reviseBooking","acceptBooking","declineBooking","withdrawBooking"].includes(action))
     return bookings.submit(Job, req, res, done);
   if (action === "skills" && freelancer) {
     if (typeof req.body.skills !== "string" || req.body.skills.length > 250) return res.sendStatus(400);
     await mongoose.model("User").updateOne({ _id: id }, { $set: { jobSkills: req.body.skills.trim() }, $unset: { matchCache: 1 } });
-    return done(req.body.source === "overview" ? "overview" : "board", "Matching skills saved.");
+    return done(req.body.source === "overview" ? "overview#skills" : "board", "Matching skills saved.");
   }
   // Fields shared by publishing and editing a listing. Returns null when the request is malformed.
   function listing() {
@@ -240,6 +251,39 @@ async function submit(req, res) {
     return done("postings", wantsPrefund ? "Published and prefunded. Freelancers see it as Escrow Prefunded." : "Published on the freelancer job board.");
   }
   if (!validId(job)) return res.sendStatus(400);
+  if (action === "deliver" && role === "freelancer" && req.body.form === "submission") {
+    // The submission popup: a summary under the listing rules, an optional https link and files.
+    const problem = require("./public/listing-rules").descriptionProblem(req.body.note || "", { min: 20, max: 1000 });
+    if (problem) return res.status(400).send("Work summary: " + problem);
+    const link = typeof req.body.link === "string" ? req.body.link.trim() : "";
+    let url = null;
+    try { url = link ? new URL(link) : null; } catch { return res.status(400).send("Work link: enter a full address starting with https://"); }
+    if (url && (url.protocol !== "https:" || link.length > 300)) return res.status(400).send("Work link: enter a full address starting with https://");
+    if (req.body.confirm !== "on") return res.status(400).send("Confirm the delivery meets the milestone's acceptance criteria.");
+    const attachments = require("./attachments");
+    const files = attachments.ids(req.body.files);
+    if (!files || !await attachments.unclaimed(id, files)) return res.status(400).send("Attach the files again: one of them is no longer available.");
+    if (!validId(job) || !await Job.exists({ _id: job, worker: id, state: { $in: ["In progress", "Revision requested"] } })) return res.status(409).send("This milestone can't be submitted right now. Refresh the page.");
+    await attachments.claim(id, files, job);
+    req.delivery = { link: url ? url.href : "", files };
+  }
+  if (["evidence", "editDispute"].includes(action) && req.body.form === "dispute") {
+    // The evidence and edit-dispute popups: text under the listing rules, evidence files optional.
+    const problem = require("./public/listing-rules").descriptionProblem(req.body.note || "", { min: 20, max: 1000 });
+    if (problem) return res.status(400).send((action === "evidence" ? "Evidence: " : "What went wrong: ") + problem);
+    if (action === "evidence") {
+      const attachments = require("./attachments");
+      const side = role === "client" ? "clientFiles" : "workerFiles";
+      const current = validId(job) ? (await Job.findOne({ _id: job, [role === "client" ? "owner" : "worker"]: id }).select("dispute").lean())?.dispute?.[side] || [] : [];
+      const files = attachments.ids(req.body.files);
+      // Files kept from the previous evidence are already claimed; only new ones need claiming.
+      const fresh = (files || []).filter(f => !current.includes(f));
+      if (!files || !await attachments.unclaimed(id, fresh)) return res.status(400).send("Attach the files again: one of them is no longer available.");
+      if (!validId(job) || !await Job.exists({ _id: job, [role === "client" ? "owner" : "worker"]: id, state: "Disputed" })) return res.status(409).send("This dispute changed. Refresh the page.");
+      await attachments.claim(id, fresh, job);
+      req.evidenceFiles = files;
+    }
+  }
   if (escrow.actions.includes(action)) return escrow.transition(Job, req, res, note, done);
   // Match role, ownership and current stage in the write to prevent competing transitions.
   const filter = { _id: job };
@@ -281,12 +325,60 @@ async function submit(req, res) {
     if (!validId(worker) || worker === id) return res.sendStatus(400);
     if (!await mongoose.model("User").exists({ _id: worker, role: { $in: ["client","freelancer"] }, suspended: { $ne: true } }))
       return res.sendStatus(409);
-    Object.assign(filter, { owner: id, state: "Open", "applications.applicant": worker,
+    Object.assign(filter, { owner: id, state: "Open", applications: { $elemMatch: { applicant: worker, status: { $ne: "Rejected" } } },
       $or: [{ expires: null }, { expires: { $gt: new Date() } }] });
-    const posting = await Job.findOne(filter).select("milestones");
+    const posting = await Job.findOne(filter).select("milestones budget applications");
     if (!posting) return res.sendStatus(409);
-    update = { $set: { worker, state: posting.milestones.length ? "Assigned" : "Awaiting deposit" } };
+    update = { $set: { worker, hiredAt: new Date(), state: posting.milestones.length ? "Assigned" : "Awaiting deposit" } };
+    // An accepted counter-offer sets the escrow amount, split across the milestones in the same proportions.
+    const agreed = posting.applications.find(a => a.applicant === worker)?.offer;
+    if (agreed?.state === "Accepted" && agreed.amount && agreed.amount !== posting.budget) {
+      update.$set.budget = agreed.amount;
+      if (posting.milestones.length) {
+        let left = agreed.amount;
+        update.$set.milestones = posting.milestones.map((step, index, all) => {
+          const share = index === all.length - 1 ? left : Math.round(agreed.amount * step.budget / posting.budget);
+          left -= share;
+          return { _id: step._id, title: step.title, budget: share };
+        });
+      }
+    }
     message = "Freelancer selected. Fund the milestone with test credits to begin.";
+  } else if (client && ["rejectProposal", "offerProposal"].includes(action)) {
+    const worker = req.body.worker;
+    if (!validId(worker)) return res.sendStatus(400);
+    Object.assign(filter, { owner: id, state: "Open", applications: { $elemMatch: { applicant: worker, status: { $ne: "Rejected" } } } });
+    page = "applicants";
+    if (action === "rejectProposal") {
+      if (!rejectReasons.includes(req.body.reason)) return res.status(400).send("Choose a reason for rejecting this proposal.");
+      const text = clean(req.body.message, 300);
+      if (text && /[^\p{L}\p{M}0-9\s.!@^~,'’&/]/u.test(text)) return res.status(400).send("Message: use letters, numbers, spaces and . ! @ ^ ~ , ' & / only.");
+      update = { $set: { "applications.$.status": "Rejected", "applications.$.reason": req.body.reason, "applications.$.message": text || "",
+        "applications.$.decidedAt": new Date() } };
+      message = "Proposal rejected. The freelancer has been told.";
+    } else {
+      const posting = await Job.findOne(filter).select("milestones").lean();
+      if (!posting) return res.status(409).send("This proposal is no longer open.");
+      const steps = Math.max(1, posting.milestones?.length || 0);
+      const floor = Math.max(1, config.minBudget, (config.minimumDeposit || 0) * steps);
+      const amount = Number(req.body.amount);
+      if (!Number.isInteger(amount) || amount < floor || amount > config.maxBudget)
+        return res.status(400).send(`Offer a whole amount from ${floor.toLocaleString("en-PH")} to ${config.maxBudget.toLocaleString("en-PH")}.`);
+      if (!require("./offerings").deliveries.includes(req.body.timeline)) return res.status(400).send("Choose a delivery time.");
+      const problem = descriptionProblem(typeof req.body.note === "string" ? req.body.note.trim() : "", { min: 10, max: 600 });
+      if (problem) return res.status(400).send("Message: " + problem);
+      update = { $set: { "applications.$.offer": { amount, timeline: req.body.timeline, note: req.body.note.trim(), at: new Date(), state: "Pending" } } };
+      message = "Offer sent. You can hire once the freelancer accepts it.";
+    }
+  } else if (freelancer && action === "answerOffer" && ["accept", "decline"].includes(req.body.decision)) {
+    Object.assign(filter, { state: "Open", applications: { $elemMatch: { applicant: id, status: { $ne: "Rejected" }, "offer.state": "Pending" } } });
+    const accept = req.body.decision === "accept";
+    const posting = accept ? await Job.findOne(filter).select("applications").lean() : null;
+    const offer = posting?.applications.find(a => a.applicant === id)?.offer;
+    update = { $set: { "applications.$.offer.state": accept ? "Accepted" : "Declined", "applications.$.offer.answeredAt": new Date(),
+      ...(accept && offer && { "applications.$.bid": offer.amount, "applications.$.timeline": offer.timeline }) } };
+    page = "applications";
+    message = accept ? "Offer accepted. If the client hires you, escrow uses the agreed amount." : "Offer declined. Your original proposal still stands.";
   } else if ((client || freelancer) && action === "rate" && /^[1-5]$/.test(req.body.rating) && typeof req.body.rating === "string") {
     const field = client ? "rating" : "clientRating";
     // Check the sender's slot in the same write so simultaneous submissions cannot overwrite it.
@@ -296,6 +388,7 @@ async function submit(req, res) {
     if (review) update.$set.review = review;
     message = "Rating submitted and locked. Your work is complete.";
     page = workspaceOn() ? (client ? "postings?status=completed#rating-" : "projects?status=completed#rating-") + job : "contracts?stage=finished#rating-" + job;
+    if (req.body.from === "dashboard") page = "";
   } else if (role === "moderator" && permissions.includes("reportedProjects") && action === "review") {
     if (!validId(report) || !reviewOptions.includes(outcome)) return res.sendStatus(400);
     Object.assign(filter, { owner: { $ne: id }, reports: { $elemMatch: {
@@ -314,10 +407,14 @@ async function submit(req, res) {
       : "Freelancer selected. The prefunded deposit couldn't be applied and was refunded. Fund the first milestone with test credits to begin.";
   if (action === "select") await req.notify(result.worker, "jobAlerts", "You were selected for " + result.title);
   if (action === "apply") await attachments.claim(id, files, result._id);
+  if (action === "rejectProposal") await req.notify(req.body.worker, "jobAlerts", "Your proposal for " + result.title + " wasn't selected");
+  if (action === "offerProposal") await req.notify(req.body.worker, "jobAlerts", "New offer for " + result.title + ": " + Number(req.body.amount).toLocaleString("en-PH"));
+  if (action === "answerOffer") await req.notify(result.owner, "jobAlerts", (req.body.decision === "accept" ? "Offer accepted for " : "Offer declined for ") + result.title);
   if (action === "apply") await req.notify(result.owner, "jobAlerts", "New proposal for " + result.title);
   return done(page, message);
 }
 
+const rejectReasons = ["Budget doesn't fit", "Timeline doesn't fit", "Skills don't match the project", "Chose another freelancer", "Project changed or paused", "Other"];
 const activeStates = ["Awaiting deposit", "In progress", "Revision requested", "Submitted", "Disputed"];
 const workspaceOn = () => !!require("./dashboard-pages").userWorkspace();
 
@@ -392,7 +489,8 @@ async function load(user, section, query, config, session) {
   const people = section === "project-reports" ?
     await mongoose.model("User").find({ _id: { $in: ids }, role: { $ne: "deleted" } }).select("name").lean() : [];
   const suggestions = section === "board" && config.recommendations ? await matches(user, config) : [];
-  return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending, stage, board, escrowOnly };
+  const files = section === "contracts" ? new Map((await require("./attachments").describe(rows.flatMap(r => [...(r.deliveryFiles || []), ...(r.dispute?.clientFiles || []), ...(r.dispute?.workerFiles || [])]))).map(f => [f.id, f])) : null;
+  return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending, stage, board, escrowOnly, files };
 }
 
 // Find Projects filters: category, AI match score, budget ranges and saved projects.
@@ -450,6 +548,116 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
   const form = (job, action, label, fields = "") => `<form class="grant" method="post" action="/dashboard/jobs">
     ${hidden("csrf", csrf)}${job ? hidden("job", job._id) + hidden("block", job.chain?.length || 0) : ""}${hidden("action", action)}${fields}<button>${label}</button></form>`;
   const expand = (label, content) => `<details><summary>${label}</summary>${content}</details>`;
+  // What the freelancer handed in: summary, work link and files, with when it was sent.
+  const submission = job => {
+    const sent = job.deliveredAt || job.chain?.filter(tx => tx.action === "deliver").at(-1)?.at;
+    const when = sent ? new Date(sent).toLocaleString(config.language, { timeZone: config.zone, dateStyle: "medium", timeStyle: "short" }) : "";
+    const files = require("./attachments").links((job.deliveryFiles || []).map(id => market.files?.get(String(id))).filter(Boolean), esc, { from: client ? "Freelancer" : "You", about: job.title });
+    const title = job.state === "Submitted" ? "Submitted work" : "Last submission";
+    return `<div class="vg-submission"><b>${title}</b>
+      <div class="vg-submission-row"><small>${when ? "Sent " + when : "Sent earlier"}</small>
+        <button type="button" class="vg-btn light small" data-dialog="work-${job._id}">View</button></div></div>
+    <dialog class="vg-modal vg-card-form vg-deliver" id="work-${job._id}" aria-labelledby="work-${job._id}-title">
+      <div class="vg-form-head"><div><small>${title}</small><h2 id="work-${job._id}-title">${esc(job.title)}</h2>${when ? `<p>Sent ${when}</p>` : ""}</div>
+        <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+      <div class="vg-work">
+        <h3>Work summary</h3><p>${esc(job.delivery)}</p>
+        ${job.deliveryLink ? `<h3>Work link</h3><a class="vg-submission-link" href="${esc(job.deliveryLink)}" target="_blank" rel="noopener noreferrer nofollow">↗ ${esc(job.deliveryLink.replace(/^https:\/\//, "").slice(0, 90))}</a>` : ""}
+        ${files ? `<h3>Files</h3>${files}` : ""}
+      </div>
+      <div class="vg-form-actions"><button type="button" class="vg-btn" data-dismiss>Close</button></div>
+    </dialog>`;
+  };
+  // The dispute on a milestone card: a compact box with View; the parties' evidence opens in a popup
+  // form with files, and the party who opened the dispute can edit or withdraw it.
+  function disputeBox(job) {
+    const d = job.dispute || {};
+    const mine = client ? "client" : "worker";
+    const other = client ? "worker" : "client";
+    const opener = d.openedBy === "client" ? (client ? "You" : "The client") : (client ? "The freelancer" : "You");
+    const stamp = date => date ? new Date(date).toLocaleString(config.language, { timeZone: config.zone, dateStyle: "medium", timeStyle: "short" }) : "";
+    const filesOf = list => (list || []).map(f => market.files?.get(String(f))).filter(Boolean);
+    const links = (list, from) => require("./attachments").links(filesOf(list), esc, { from, about: job.title });
+    const open = job.state === "Disputed";
+    const ownsDispute = d.openedBy === (client ? "client" : "freelancer");
+    const fields = hidden("csrf", csrf) + hidden("job", job._id) + hidden("block", job.chain?.length || 0) + hidden("version", d.version ?? 0);
+    const evidence = (side, label, from) => d[side + "Evidence"] ? `<div class="vg-work-block"><b>${label}${d[side + "EvidenceAt"] ? `<small>Saved ${stamp(d[side + "EvidenceAt"])}</small>` : ""}</b>
+        <p>${esc(d[side + "Evidence"])}</p>${links(d[side + "Files"], from)}</div>` : `<div class="vg-work-block"><b>${label}</b><p class="vg-hint">None yet.</p></div>`;
+    const id = job._id;
+    const view = `<dialog class="vg-modal vg-card-form vg-dispute-view" id="dispute-view-${id}" aria-labelledby="dispute-view-${id}-title">
+      <div class="vg-form-head"><div><small>${job.state === "Resolved" ? "Settled dispute" : "Open dispute"}</small><h2 id="dispute-view-${id}-title">${esc(job.title)}</h2>
+        <p>Opened by ${opener.toLowerCase() === "you" ? "you" : opener.replace("The ", "the ")}${d.openedAt ? " · " + stamp(d.openedAt) : ""}${d.editedAt ? " · edited " + stamp(d.editedAt) : ""}</p></div>
+        <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+      <div class="vg-work-block"><b>What went wrong</b><p>${esc(d.reason || "")}</p></div>
+      ${evidence(mine, "Your evidence", "You")}
+      ${evidence(other, client ? "Freelancer’s evidence" : "Client’s evidence", client ? "Freelancer" : "Client")}
+      ${d.recommendation ? `<div class="vg-work-block"><b>${job.state === "Resolved" ? "Authorized settlement" : "Moderator recommendation"}</b><p>${esc(d.recommendation)}</p></div>` : ""}
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Close</button></div></dialog>`;
+    const hasEvidence = !!d[mine + "Evidence"];
+    const evidenceForm = open ? `<dialog class="vg-modal vg-card-form vg-deliver" id="evidence-${id}" aria-labelledby="evidence-${id}-title">
+      <div class="vg-form-head"><div><small>Dispute evidence</small><h2 id="evidence-${id}-title">${hasEvidence ? "Edit your evidence" : "Upload evidence"}</h2>
+        <p>Shared with the other party and the moderators reviewing this dispute. Saving replaces your previous evidence and clears any recommendation.</p></div>
+        <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+      <form class="vg-form" method="post" action="/dashboard/jobs" data-attach-form>${fields}${hidden("action", "evidence")}${hidden("form", "dispute")}
+        <label>Your side of the dispute<textarea name="note" rows="5" maxlength="1000" required data-listing-rules data-min="20" data-max="1000"
+          placeholder="What happened, what was agreed, and what you're asking for.">${esc(d[mine + "Evidence"] || "")}</textarea></label>
+        ${require("./attachments").picker(esc, "Evidence files (optional)", "screenshots, messages or documents", filesOf(d[mine + "Files"]))}
+        <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button class="vg-btn">Save evidence →</button></div>
+      </form></dialog>` : "";
+    const editForm = open && ownsDispute ? `<dialog class="vg-modal vg-card-form" id="dispute-edit-${id}" aria-labelledby="dispute-edit-${id}-title">
+      <div class="vg-form-head"><div><small>Your dispute</small><h2 id="dispute-edit-${id}-title">Edit dispute</h2>
+        <p>Update what went wrong. The other party is notified and any recommendation is cleared.</p></div>
+        <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+      <form class="vg-form" method="post" action="/dashboard/jobs">${fields}${hidden("action", "editDispute")}${hidden("form", "dispute")}
+        <label>What went wrong<textarea name="note" rows="5" maxlength="1000" required data-listing-rules data-min="20" data-max="1000">${esc(d.reason || "")}</textarea></label>
+        <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button class="vg-btn">Save changes</button></div>
+      </form></dialog>` : "";
+    const post = (action, label, cls, confirm) => `<form method="post" action="/dashboard/jobs">${fields}${hidden("action", action)}
+      <button class="vg-btn ${cls}" data-confirm="${esc(confirm)}">${label}</button></form>`;
+    const buttons = open ? [
+      ownsDispute ? post("withdrawDispute", "Withdraw dispute", "light danger", "Withdraw this dispute? The milestone goes back to where it was and the payment stays locked in escrow.") : "",
+      ownsDispute ? `<button type="button" class="vg-btn light" data-dialog="dispute-edit-${id}">Edit dispute</button>` : "",
+      hasEvidence ? post("removeEvidence", "Remove evidence", "light", "Remove your evidence and its files from this dispute?") : "",
+      `<button type="button" class="vg-btn" data-dialog="evidence-${id}">${hasEvidence ? "Edit evidence" : "Upload evidence"} →</button>`].filter(Boolean) : [];
+    return `<div class="vg-submission vg-dispute-box"><div class="vg-submission-row"><div><b>${job.state === "Resolved" ? "Dispute settled" : "Dispute opened"}</b>
+        <small>${opener} · ${d.openedAt ? stamp(d.openedAt) : "earlier"}${hasEvidence ? " · your evidence saved" : open ? " · no evidence from you yet" : ""}</small></div>
+        <button type="button" class="vg-btn light small" data-dialog="dispute-view-${id}">View</button></div></div>
+      ${buttons.length ? `<div class="vg-ms-actions">${buttons.join("")}</div>` : ""}${view}${evidenceForm}${editForm}`;
+  }
+
+  // A short popup form for Request changes and Open a dispute.
+  const actionDialog = (job, action, title, text, label, placeholder, submit, danger = false) => `<dialog class="vg-modal vg-card-form vg-deliver" id="${action}-${job._id}" aria-labelledby="${action}-${job._id}-title">
+    <div class="vg-form-head"><div><small>${esc(title)}</small><h2 id="${action}-${job._id}-title">${esc(job.title)}</h2><p>${text}</p></div>
+      <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+    <form method="post" action="/dashboard/jobs" class="vg-form">
+      ${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain?.length || 0)}${hidden("action", action)}${hidden("return", "/dashboard/contracts")}
+      <label>${esc(label)}<textarea name="note" rows="5" required maxlength="1000" placeholder="${esc(placeholder)}"></textarea></label>
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button type="submit" class="vg-btn${danger ? " danger" : ""}">${esc(submit)}</button></div>
+    </form></dialog>`;
+  // The submission popup for a milestone in progress.
+  const deliverDialog = job => {
+    const amount = new Intl.NumberFormat("en-PH", { style: "currency", currency: job.currency || config.currency || "PHP", maximumFractionDigits: 0 }).format(job.budget || 0);
+    return `<dialog class="vg-modal vg-card-form vg-deliver" id="deliver-${job._id}" aria-labelledby="deliver-${job._id}-title">
+    <div class="vg-form-head"><div><small>${job.state === "Revision requested" ? "Upload revised work" : "Upload deliverable"} &amp; request payout</small><h2 id="deliver-${job._id}-title">${esc(job.title)}</h2>
+      <p>The client reviews it, then approves to release the payment or asks for changes.</p></div>
+      <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+    <div class="vg-deal">
+      <div><small>Locked in escrow</small><b>${esc(amount)}</b></div>
+      <div><small>Client review</small><b>${config.reviewDays} ${config.reviewDays === 1 ? "day" : "days"}</b></div>
+      <div><small>Dispute window</small><b>${config.disputeDays} ${config.disputeDays === 1 ? "day" : "days"}</b></div>
+    </div>
+    ${job.brief ? `<p class="vg-deal-brief">${esc(job.brief)}</p>` : ""}
+    ${job.revision ? `<div class="vg-offer-state gold"><b>Changes the client asked for</b><small>${esc(job.revision)}</small></div>` : ""}
+    <form method="post" action="/dashboard/jobs" class="vg-form">
+      ${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain?.length || 0)}${hidden("action", "deliver")}${hidden("form", "submission")}${hidden("return", "/dashboard/contracts")}
+      <label>Work summary<textarea name="note" rows="5" required maxlength="1000" data-listing-rules data-min="20" data-max="1000"
+        placeholder="What you delivered, how it meets the milestone, and anything the client should check."></textarea></label>
+      <label>Work link (optional)<input type="url" name="link" maxlength="300" pattern="https://.+" placeholder="https://drive.google.com/… or a live preview link"></label>
+      ${require("./attachments").picker(esc, "Deliverable files (optional)", "screenshots, exports or documents")}
+      <label class="vg-check"><input type="checkbox" name="confirm" required> This delivery meets the milestone's acceptance criteria.</label>
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button type="submit" class="vg-btn">Request payout →</button></div>
+    </form></dialog>`;
+  };
   const intro = {
     postings: ["Published jobs", "Manage your listings and review proposals. Only open jobs appear on the job board."],
     applicants: ["Compare proposals", "Selecting a freelancer closes applications and opens the listed milestones."],
@@ -526,20 +734,29 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
         job.state === "Submitted" ? "<p>Funding this earlier job requires another submission.</p>" : "") :
         "<p>Waiting for the client to fund the milestone.</p>");
     }
-    if (["Disputed", "Resolved"].includes(job.state)) {
-      body += escrow.details(job, esc, true);
-      if (job.state === "Disputed") body += form(job, "evidence", "Save evidence",
-        hidden("version", job.dispute.version) + note("Evidence shared with both parties and authorized reviewers. Replaces your previous evidence and resets the recommendation."));
-      return body;
+    if (["Disputed", "Resolved"].includes(job.state)) return body + disputeBox(job);
+    if (job.delivery) body += submission(job);
+    if (job.revision) body += `<div class="vg-offer-state gold"><b>${client ? "You asked for changes" : "Changes the client asked for"}</b><small>${esc(job.revision)}</small></div>`;
+    // One row of actions; the longer ones open a popup form.
+    const buttons = [], dialogs = [];
+    const amount = new Intl.NumberFormat("en-PH", { style: "currency", currency: job.currency || config.currency || "PHP", maximumFractionDigits: 0 }).format(job.budget || 0);
+    if (!config.pauseEscrow && client && job.state === "Submitted") {
+      buttons.push(`<button type="button" class="vg-btn light" data-dialog="revise-${job._id}">Request changes</button>`);
+      buttons.push(`<form method="post" action="/dashboard/jobs">${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain?.length || 0)}${hidden("action", "accept")}
+        <button class="vg-btn" data-confirm="Approve this milestone and release ${esc(amount)} to the freelancer? This can't be undone.">✓ Approve &amp; release ${esc(amount)}</button></form>`);
+      dialogs.push(actionDialog(job, "revise", "Request changes", "Tell the freelancer what to change. The milestone goes back to them, and the payment stays locked.",
+        "What should change", "List the changes needed so the delivery meets the milestone.", "Send to freelancer"));
     }
-    if (job.delivery) body += `<h3>Submission</h3><p>${esc(job.delivery)}</p>`;
-    if (job.revision) body += `<h3>Requested changes</h3><p>${esc(job.revision)}</p>`;
-    if (!config.pauseEscrow && client && job.state === "Submitted") body += form(job, "accept", "Accept work and release test credits") +
-      expand("Request changes", form(job, "revise", "Send request", note("Changes needed")));
-    if (!config.pauseEscrow && !client && ["In progress", "Revision requested"].includes(job.state))
-      body += form(job, "deliver", "Submit milestone", note("Delivery notes and work reference"));
-    if (job.state !== "Completed") body += expand("Open a dispute", form(job, "dispute", "Freeze test credits and open dispute",
-      note("Explain the issue for the other party and moderators")));
+    if (!config.pauseEscrow && !client && ["In progress", "Revision requested"].includes(job.state)) {
+      buttons.push(`<button type="button" class="vg-btn" data-dialog="deliver-${job._id}">${job.state === "Revision requested" ? "Upload Revised Work &amp; Request Payout" : "Upload Deliverable &amp; Request Payout"} →</button>`);
+      dialogs.push(deliverDialog(job));
+    }
+    if (job.state !== "Completed") {
+      buttons.unshift(`<button type="button" class="vg-btn light danger" data-dialog="dispute-${job._id}" data-dispute>Open a dispute</button>`);
+      dialogs.push(actionDialog(job, "dispute", "Open a dispute", `This freezes the ${esc(amount)} in escrow until a moderator settles it. Try messaging the other party first.`,
+        "What went wrong", "Explain the issue for the other party and moderators.", "Freeze payment and open dispute", true));
+    }
+    if (buttons.length) body += `<div class="vg-ms-actions">${buttons.join("")}</div>${dialogs.join("")}`;
     return body;
   }
   if (section === "contracts") {
@@ -594,4 +811,4 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
     <div class="results">${page > 1 ? link(page - 1, "Previous") : ""}${more ? link(page + 1, "Next") : ""}</div></section>`;
 }
 
-module.exports = { submit, load, render, matches, scoreList, budgets, activeStates };
+module.exports = { rejectReasons, submit, load, render, matches, scoreList, budgets, activeStates };
