@@ -560,3 +560,50 @@ dialog.vg-offer-dialog.is-closing::backdrop { animation:vg-offer-fade .17s ease-
 @keyframes vg-offer-fade { from { opacity:0 } }
 @media (max-width: 520px) { .vg-offer-facts { grid-template-columns:1fr } }
 @media (prefers-reduced-motion: reduce) { dialog.vg-offer-dialog, dialog.vg-offer-dialog::backdrop { animation:none !important } }
+
+/* ---------- Long text: keep layouts intact ----------
+   One-line labels (titles, names, chips) end in "…" with the full text as a tooltip (public/freelancer.js);
+   descriptions in list cards stop after a few lines with "…" and a Show more link. */
+.vg-project .vg-rowline > :first-child, .vg-talent .vg-grow, .vg-proposal-card .vg-grow, .vg-offer > div:first-child,
+.vg-offer-mini > div, .vg-line > div, .vg-escrow-head > div:first-child { min-width:0 }
+.vg-milestone .vg-rowline > h2, .vg-escrow-head > div:first-child { flex:1 1 0; min-width:0 }
+.vg-escrow-total, .vg-milestone .vg-rowline > .vg-pill { flex:none }
+.vg-project h2, .vg-talent h2, .vg-milestone h2, .vg-escrow-head h2, .vg-escrow-head p,
+.vg-proj-nav .vg-chip, .vg-tags .vg-pill, .vg-offer-mini b, .vg-offer > div > b, .vg-line b, .vg-match-for,
+.vg-proposal-card .vg-grow b, .vg-proposal-card .vg-grow small, .vg-file, .vg-recent b,
+.vg-profile-head h1, .vg-identity b, .ib-person b, .ib-person strong, .ib-head h2 {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100% }
+.vg-tags .vg-pill, .vg-proj-nav .vg-chip { max-width:min(280px, 100%) }
+.vg-file { display:inline-block }
+.vg-offer-open { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom }
+.vg-talent .vg-grow p, .vg-project .vg-rowline > :first-child > p {
+  display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.vg-pitch, .vg-offer > div > p, .vg-proposal > p, .vg-ms-controls h3 + p, .vg-deal-brief, .ib-person small {
+  display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.vg-ms-controls h3 + p { -webkit-line-clamp:5 }
+.vg-deal-brief { -webkit-line-clamp:4 }
+.ib-person small { -webkit-line-clamp:1 }
+.is-expanded { display:block !important; -webkit-line-clamp:unset !important; overflow:visible !important }
+.vg-more { display:inline-block; justify-self:start; align-self:start; text-align:left; margin:2px 0 6px; padding:0; border:0; background:none; color:var(--accent, #4f46e5); font-size:12px; font-weight:600; cursor:pointer }
+.vg-more:hover { text-decoration:underline }
+main, dialog { overflow-wrap:anywhere }
+input, select { text-overflow:ellipsis }
+/* Grid and flex children may shrink below their content, so one-line titles can end in "…". */
+.vg-card, .vg-columns > *, .vg-feed > *, .vg-escrow-list > *, .vg-side > *, .vg-grid > *, .vg-proposals > * { min-width:0 }
+.vg-card a.member-link { overflow-wrap:anywhere }
+.vg-card > * { min-width:0 }
+.vg-pitch, .vg-deal-brief { padding-bottom:0 !important; border-bottom:10px solid transparent !important }
+/* Profile header: long names, headlines and bios stay in proportion. */
+.vg-rowline > h1 { min-width:0; max-width:100%; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.vg-sub { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.vg-bio { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.vg-offer > div > b, .vg-offer-mini b { display:block } .vg-offer > div > b > .vg-offer-open, .vg-offer-mini b > .vg-offer-open { display:block; width:100% }
+dialog.vg-card-form .vg-form-head h2 { font-size:21px !important; white-space:normal; overflow:visible }
+/* Verified credential behind an offering, in its details card. */
+.vg-offer-card .vg-offer-cred { display:flex; align-items:center; gap:12px; padding:12px 14px; border:1px solid #c9f0dc; border-radius:14px; background:#f0fbf5 }
+.vg-offer-cred-mark { flex:none; display:grid; place-items:center; width:34px; height:34px; border-radius:10px; background:#12b76a; color:white; font-weight:800 }
+.vg-offer-cred > div { flex:1; min-width:0; display:grid; gap:1px }
+.vg-offer-cred small { color:#027a48; font-size:11px; font-weight:600; text-transform:none; letter-spacing:normal }
+.vg-offer-cred b { font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-offer-cred span:not(.vg-offer-cred-mark) { color:var(--muted, #6b6b76); font-size:12px }
+.vg-offer-cred .vg-btn { flex:none }

@@ -166,14 +166,17 @@
     if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
     if (!dialog) build();
-    const { name = "", format = "", size = "", from = "", about = "" } = link.dataset;
+    const { name = "", format = "", size = "", from = "", about = "", kind = "" } = link.dataset;
+    const credential = kind === "credential";
     dialog.querySelector(".vg-file-format").textContent = format;
     dialog.querySelector("h2").textContent = name;
     dialog.querySelector(".vg-file-head small").textContent = [format, size].filter(Boolean).join(" · ");
     const info = dialog.querySelector(".vg-file-info");
     info.replaceChildren();
-    for (const [term, value] of [["File name", name], ["Type", format === "PDF" ? "PDF document" : format ? format + " image" : ""],
-      ["Size", size], ["Sent by", from], ["Project", about]]) {
+    const type = format === "PDF" ? "PDF document" : format === "VC" ? "Verifiable Credential" : format ? format + " image" : "";
+    for (const [term, value] of credential
+      ? [["Credential", name], ["Type", type], ["Status", "✓ Verified by a VeriGig moderator"], ["Freelancer", from], ["Linked to", about]]
+      : [["File name", name], ["Type", type], ["Size", size], ["Sent by", from], ["Project", about]]) {
       if (!value) continue;
       const dt = document.createElement("dt"), dd = document.createElement("dd");
       dt.textContent = term; dd.textContent = value;
@@ -182,9 +185,9 @@
     const preview = dialog.querySelector(".vg-file-preview");
     const url = link.getAttribute("href");
     let media;
-    if (format === "PDF") {
+    if (format === "PDF" || format === "VC") {
       media = document.createElement("iframe");
-      media.title = name; media.src = url + "#toolbar=0&navpanes=0";
+      media.title = name; media.src = url + (format === "PDF" ? "#toolbar=0&navpanes=0" : "");
     } else {
       media = document.createElement("img");
       media.alt = name; media.src = url;

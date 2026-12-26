@@ -749,3 +749,7 @@ dialog.vg-file-dialog.is-closing::backdrop { animation:vg-file-fade .16s ease-in
   .vg-file-preview iframe { height:55vh }
 }
 @media (prefers-reduced-motion: reduce) { dialog.vg-file-dialog, dialog.vg-file-dialog::backdrop { animation:none !important } }
+
+/* Long text: inputs end in "…" and unbroken words wrap instead of widening the page. */
+input, select { text-overflow:ellipsis }
+main, dialog { overflow-wrap:anywhere }

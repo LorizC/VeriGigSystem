@@ -1,6 +1,7 @@
 (() => {
   const dialog = document.querySelector("#profile-dialog");
   const form = document.querySelector("#profile-editor");
+  if (!form) return; // pages without the profile editor popup
   const picker = form.querySelector('input[type="file"]');
   const preview = form.querySelector("img");
   const previous = document.querySelector(".profile-portrait img")?.src;

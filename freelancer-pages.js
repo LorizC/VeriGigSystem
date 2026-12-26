@@ -322,7 +322,9 @@ function reviewRows(rows, names, esc, anonymous) {
 
 // A skill offering's full details, opened in a popup card by a [data-offer-view] button
 // (public/freelancer.js). `book` is the card's Book with Escrow action; `by` the freelancer line.
-function offerDetails(item, { esc, currency, by = "", book = "", profile = "" }) {
+// With `credentials` (the freelancer shows credentials publicly), a verified linked credential can be
+// opened from the card in the file viewer.
+function offerDetails(item, { esc, currency, by = "", book = "", profile = "", credentials = false, owner = "" }) {
   const id = String(item.id || item._id);
   const plan = offerings.plans[item.milestones] || `${item.milestones || 1} Escrow Milestones`;
   const facts = [["Starting price", money(item.price, currency)], ["Delivery", esc(item.delivery || "")], ["Escrow milestones", esc(plan)],
@@ -334,7 +336,13 @@ function offerDetails(item, { esc, currency, by = "", book = "", profile = "" })
       <div class="vg-offer-price"><small>From</small><strong>${money(item.price, currency)}</strong><span>${esc(item.delivery || "")}</span></div>
       <p class="vg-offer-text">${esc(item.description || "")}</p>
       <dl class="vg-offer-facts">${facts.map(([term, value]) => `<div><dt>${term}</dt><dd>${value}</dd></div>`).join("")}</dl>
-      ${item.linked ? `<p class="vg-offer-cred">${pill("✓ Verified credential", "mint")} ${esc(item.linked.title)}</p>` : ""}
+      ${item.linked?.status === "Verified" ? `<div class="vg-offer-cred">
+        <span class="vg-offer-cred-mark" aria-hidden="true">✓</span>
+        <div><small>Verified credential behind this service</small><b>${esc(item.linked.title)}</b>
+          <span>${esc(item.linked.format === "VC" ? "Verifiable Credential" : item.linked.format || "")} · Checked by a VeriGig moderator</span></div>
+        ${credentials ? `<a class="vg-btn light small" href="/dashboard/documents/${item.linked.id}?view=1" data-file-view data-kind="credential"
+          data-name="${esc(item.linked.title)}" data-format="${esc(item.linked.format || "")}" data-from="${esc(owner)}" data-about="${esc(item.title)}">View credential</a>` : ""}
+      </div>` : ""}
       <p class="vg-hint">Booking opens a card to describe your project. Payment is held in escrow and released milestone by milestone as you approve the work.</p>
     </div>
     <div class="vg-offer-foot"><button type="button" class="vg-btn light" data-offer-close>Close</button>${profile}${book}</div>
@@ -515,6 +523,7 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
             <div class="vg-offer-side"><strong class="vg-price">From ${money(item.price, currency)}</strong>
               <div class="vg-rowline">${offerButton(item, esc, '<span class="vg-btn light small">View details</span>')}${book(item)}</div></div></div>
             ${offerDetails(item, { esc, currency, by: `by ${esc(view.name)}${pub.verified ? " · ✓ Verified freelancer" : ""}`,
+              credentials: view.showCredentials && !preview, owner: view.name,
               book: !view.bookable ? "" : preview ? '<span class="vg-btn" aria-disabled="true">Book with Escrow</span>'
                 : `<button type="button" class="vg-btn" data-offer-book="book-${view.id}" data-offering-pick="${item.id}">Book with Escrow</button>` })}`).join("") ||
             `<p class="vg-empty">${preview ? 'No live skill offerings. <a href="/dashboard/skills">Publish one →</a>' : "No skill offerings listed yet."}</p>`}
@@ -833,7 +842,7 @@ function applyCard(job, ctx, client, back = "/dashboard/board") {
 // Book with Escrow: pick one of the freelancer's live offerings (or a custom request), describe the
 // work, set the budget (at least the offering's price), choose when it starts, and attach files.
 function bookingCard(view, items, ctx) {
-  const { csrf, esc, config, verified } = ctx;
+  const { csrf, esc, config, verified, back = `/dashboard/member?role=freelancer&id=${view.id}` } = ctx;
   const currency = config.currency;
   const min = Math.max(1, config.minBudget, config.minimumDeposit);
   const tomorrow = manilaDay(Date.now() + 86400000);
@@ -853,7 +862,7 @@ function bookingCard(view, items, ctx) {
     <p class="vg-deal-brief" data-deal-brief hidden></p>
     <form method="post" action="/dashboard/jobs" class="vg-form">
       <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="book">
-      <input type="hidden" name="worker" value="${view.id}"><input type="hidden" name="return" value="/dashboard/member?role=freelancer&amp;id=${view.id}">
+      <input type="hidden" name="worker" value="${view.id}"><input type="hidden" name="return" value="${esc(back)}">
       <label>Service<select name="offering" data-offering>
         <option value="" data-min="${min}" data-milestones="1">Custom request</option>
         ${items.map(item => `<option value="${item.id}" data-min="${Math.max(min, item.price)}" data-title="${esc(item.title)}" data-delivery="${esc(item.delivery)}" data-milestones="${item.milestones}" data-description="${esc(item.description || "")}">${esc(item.title)} · from ${money(item.price, currency)}</option>`).join("")}
@@ -1069,5 +1078,5 @@ function member(ctx, icon) {
   return publicProfile({ ...ctx, icon, view, pub: view.public, history: view.history, preview: false });
 }
 
-module.exports = { applyCard, escrowBoard, offerDetails, offerButton, escrowProjects, load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
+module.exports = { applyCard, bookingCard, escrowBoard, offerDetails, offerButton, escrowProjects, load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
   walletCard, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };

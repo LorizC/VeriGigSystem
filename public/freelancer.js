@@ -614,3 +614,35 @@
     dialog.querySelector("[data-offer-close]")?.focus();
   });
 })();
+
+// Long text. A label cut short with "…" shows its full text as a tooltip; a description stopped after a
+// few lines gets a Show more / Show less link (only when something is actually hidden).
+(() => {
+  const clamped = ".vg-pitch, .vg-offer > div > p, .vg-proposal > p, .vg-ms-controls h3 + p, .vg-deal-brief, .vg-project .vg-brief, .vg-bio";
+  function addMore(root = document) {
+    for (const el of root.querySelectorAll(clamped)) {
+      if (el.dataset.more || el.scrollHeight <= el.clientHeight + 2) continue;
+      el.dataset.more = "1";
+      const button = document.createElement("button");
+      button.type = "button"; button.className = "vg-more"; button.textContent = "Show more";
+      button.setAttribute("aria-expanded", "false");
+      button.addEventListener("click", event => {
+        event.preventDefault(); event.stopPropagation();
+        const open = el.classList.toggle("is-expanded");
+        button.textContent = open ? "Show less" : "Show more";
+        button.setAttribute("aria-expanded", String(open));
+      });
+      el.after(button);
+    }
+  }
+  addMore();
+  // Cards inside popups only get their size once shown.
+  for (const dialog of document.querySelectorAll("dialog")) new MutationObserver(() => dialog.open && addMore(dialog)).observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  document.addEventListener("mouseover", event => {
+    const el = event.target instanceof Element ? event.target.closest("h1, h2, h3, b, strong, small, p, a, span, button") : null;
+    if (!el || el.title || el.scrollWidth <= el.clientWidth + 1) return;
+    const style = getComputedStyle(el);
+    if (style.textOverflow === "ellipsis" || style.webkitLineClamp !== "none") el.title = el.textContent.trim().replace(/\s+/g, " ");
+  });
+})();
+

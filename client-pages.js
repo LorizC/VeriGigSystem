@@ -258,8 +258,18 @@ async function talentList(Job, user, { projects = [], q = "", category = "", ver
   const ids = views.map(view => view.id);
   const [stats, items] = await Promise.all([freelancerStats(Job, ids),
     ids.length ? offerings.Offering.find({ owner: { $in: ids }, state: "Live" }).sort({ price: 1 }).lean() : []]);
+  // The verified credential each offering links to, for its details card.
+  const linkedIds = [...new Set(items.map(item => item.credential).filter(id => /^[a-f0-9]{24}$/.test(id || "")))];
+  const linked = linkedIds.length ? await require("./credentials").Credential.find({ _id: { $in: linkedIds }, status: "Verified",
+    $or: [{ expires: null }, { expires: { $gt: new Date() } }] }).select("owner title kind badge format status").lean() : [];
+  const docs = new Map(linked.map(doc => [String(doc._id), { id: String(doc._id), owner: doc.owner, format: doc.format, status: doc.status,
+    title: doc.badge || doc.title || doc.kind || "Credential" }]));
   const byOwner = new Map();
-  for (const item of items) (byOwner.get(item.owner) || byOwner.set(item.owner, []).get(item.owner)).push(item);
+  for (const item of items) {
+    const doc = docs.get(item.credential);
+    if (doc && doc.owner === item.owner) item.linked = doc;
+    (byOwner.get(item.owner) || byOwner.set(item.owner, []).get(item.owner)).push(item);
+  }
   const ranges = { low: [0, 10000], mid: [10000, 30000], high: [30000, Infinity] };
   const needle = q.toLowerCase();
   const city = (user.city || "").trim().toLowerCase();
@@ -328,7 +338,8 @@ function trustLine(stat) {
 
 // Book with Escrow opens the freelancer's profile with the booking card already showing this offering.
 const bookHref = (view, item) => `/dashboard/member?role=freelancer&amp;id=${view.id}&amp;book=${item._id}`;
-function talentCard(row, esc, currency, compact = false) {
+// `booking` ({ csrf, config }) adds the freelancer's Book with Escrow card, so booking happens on this page.
+function talentCard(row, esc, currency, compact = false, booking = null) {
   const { view, stat, offerings: own } = row;
   const top = own[0];
   return `<article class="vg-card vg-talent">
@@ -343,17 +354,20 @@ function talentCard(row, esc, currency, compact = false) {
       <div><b>${fp.offerButton(o, esc)}</b><small>${esc(o.category || "")} · ${esc(o.delivery || "")} · ${o.milestones || 1} ${o.milestones === 1 ? "milestone" : "milestones"}</small></div>
       <strong>From ${money(o.price, currency)}</strong>
       ${fp.offerButton(o, esc, '<span class="vg-btn light small">View</span>')}
-      <a class="vg-btn small" href="${bookHref(view, o)}">Book with Escrow</a></div>
+      <button type="button" class="vg-btn small" data-open="book-${view.id}" data-offering-pick="${o._id}">Book with Escrow</button></div>
       ${fp.offerDetails(o, { esc, currency, by: `by ${esc(view.name)}${stat.verified ? " · ✓ Verified freelancer" : ""}`,
+        credentials: view.showCredentials, owner: view.name,
         profile: `<a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a>`,
-        book: view.bookable ? `<a class="vg-btn" href="${bookHref(view, o)}">Book with Escrow</a>` : "" })}`).join("")}</div>` : ""}
+        book: `<button type="button" class="vg-btn" data-offer-book="book-${view.id}" data-offering-pick="${o._id}">Book with Escrow</button>` })}`).join("")}</div>` : ""}
     <div class="vg-rowline vg-card-foot">
       <b>${row.from ? "From " + money(row.from, currency) : "Rate on request"}</b>
       <a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a>
       ${compact ? "" : `<a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>`}
-      ${compact && top ? `<a class="vg-btn" href="/dashboard/bookings?offering=${top._id}">Book</a>` :
-        !own.length ? `<a class="vg-btn" href="/dashboard/bookings#provider-${view.id}">Request booking</a>` : ""}
+      ${compact && top ? `<a class="vg-btn" href="${bookHref(view, top)}">Book</a>` :
+        !own.length && !compact ? `<button type="button" class="vg-btn" data-open="book-${view.id}" data-offering-pick="">Request booking</button>` : ""}
     </div>
+    ${compact || !booking ? "" : fp.bookingCard(view, own.map(o => ({ ...o, id: String(o._id) })),
+      { ...booking, esc, verified: stat.verified, back: "/dashboard/talent" })}
   </article>`;
 }
 
@@ -584,7 +598,7 @@ function talent(ctx) {
         <button class="vg-btn light wide" form="talent-filters" data-filter-submit>Apply filters</button>
       </div>
       <div class="vg-feed">
-        ${extra.rows.map(row => talentCard(row, esc, config.currency)).join("") || `<article class="vg-card"><h2>No freelancers found</h2>
+        ${extra.rows.map(row => talentCard(row, esc, config.currency, false, { csrf: ctx.csrf, config })).join("") || `<article class="vg-card"><h2>No freelancers found</h2>
           <p class="vg-empty">${query.size ? 'Try removing a filter. <a href="/dashboard/talent">Reset filters</a>' : "No freelancers accept direct bookings yet. Post a project to receive proposals."}</p></article>`}
         ${extra.page > 1 || extra.more ? `<div class="vg-rowline vg-between">${extra.page > 1 ? link(extra.page - 1, "← Previous") : "<span></span>"}${extra.more ? link(extra.page + 1, "Next →") : ""}</div>` : ""}
       </div>
