@@ -126,6 +126,74 @@
     apply();
   }
 
+  // ---------- Connect your wallet: step-by-step (shown until a wallet is linked) ----------
+  const guide = page.querySelector("[data-connect-steps]");
+  if (guide) {
+    const ethereum = window.ethereum;
+    const wanted = guide.dataset.chain;
+    const steps = [...guide.querySelectorAll("[data-step]")];
+    const mark = (key, done) => guide.querySelector(`[data-step="${key}"]`)?.classList.toggle("is-done", done);
+    async function check() {
+      const found = !!ethereum?.request;
+      let unlocked = false, onChain = !wanted;
+      if (found) {
+        // eth_accounts only lists accounts already connected to this site; MetaMask's own check covers the rest.
+        try { unlocked = (await ethereum.request({ method: "eth_accounts" })).length > 0 || !!(await ethereum._metamask?.isUnlocked?.()); } catch {}
+        try { onChain = !wanted || (await ethereum.request({ method: "eth_chainId" })).toLowerCase() === wanted.toLowerCase(); } catch {}
+      }
+      mark("install", found);
+      mark("account", unlocked);
+      mark("network", found && onChain);
+      const install = guide.querySelector("[data-cs-install]");
+      if (install && found) install.hidden = true;
+      if (install && !found && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        install.textContent = "Open in the MetaMask app ↗";
+        install.href = "https://metamask.app.link/dapp/" + location.host + location.pathname;
+      }
+      const net = guide.querySelector("[data-cs-network]");
+      if (net) net.hidden = !found || onChain;
+      // The first unfinished step is highlighted as the one to do now.
+      const next = steps.find(li => !li.classList.contains("is-done"));
+      for (const li of steps) li.classList.toggle("is-current", li === next);
+      const left = steps.filter(li => !li.classList.contains("is-done")).length;
+      const count = guide.querySelector("[data-cs-count]");
+      if (count) count.textContent = left === 1 ? "1 step left" : left + " steps left";
+    }
+    guide.querySelector("[data-cs-network]")?.addEventListener("click", async event => {
+      const button = event.currentTarget;
+      const status = guide.querySelector("[data-wallet-status]");
+      button.disabled = true;
+      try {
+        try { await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: wanted }] }); }
+        catch (error) {
+          if (error?.code !== 4902 || wanted !== "0xaa36a7") throw error;
+          await ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: wanted, chainName: "Sepolia",
+            nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"], blockExplorerUrls: ["https://sepolia.etherscan.io"] }] });
+        }
+        status.textContent = "MetaMask is on Sepolia.";
+      } catch (error) {
+        status.textContent = error?.code === 4001 ? "You cancelled the network switch in MetaMask." : "Couldn't switch networks. Open MetaMask and choose Sepolia under networks.";
+      } finally { button.disabled = false; check(); }
+    });
+    // While connecting, the Connect and Sign steps light up in turn, following the status text.
+    const status = guide.querySelector("[data-wallet-status]");
+    new MutationObserver(() => {
+      const text = status.textContent;
+      const recount = () => {
+        const left = steps.filter(li => !li.classList.contains("is-done")).length;
+        const count = guide.querySelector("[data-cs-count]");
+        if (count) count.textContent = left ? (left === 1 ? "1 step left" : left + " steps left") : "Done ✓";
+      };
+      if (/Sign the message/.test(text)) { mark("connect", true); for (const li of steps) li.classList.toggle("is-current", li.dataset.step === "sign"); recount(); }
+      else if (/Wallet linked/.test(text)) { mark("connect", true); mark("sign", true); recount(); }
+      else if (text && !/Approve the connection/.test(text)) { mark("connect", false); mark("sign", false); check(); }
+    }).observe(status, { childList: true, characterData: true, subtree: true });
+    ethereum?.on?.("accountsChanged", check);
+    ethereum?.on?.("chainChanged", check);
+    check();
+  }
+
   // ---------- Live Sepolia balances and transfers ----------
   const hero = page.querySelector("[data-live]");
   const feed = page.querySelector("[data-live-transfers]");

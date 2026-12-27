@@ -906,7 +906,7 @@ app.post("/login", loginBurst, async (req, res) => {
 const returnPath = url => typeof url === "string" && url.length <= 2000 && /^\/dashboard(\/[a-z-]+)?(\?[^#\\]*)?$/.test(url) ? url : "";
 
 async function finishLogin(req, res, u, { verified = true, viaGoogle = false, newAccount = false,
-  remember = !newAccount && req.body.remember === "true" } = {}) {
+  remember = !newAccount && req.body.remember === "true", detail = "" } = {}) {
   if (req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress.");
   if (u.lockedUntil > new Date()) return loginTimeout(req, res, u.lockedUntil);
   if (req.config.singleSession) {
@@ -927,7 +927,7 @@ async function finishLogin(req, res, u, { verified = true, viaGoogle = false, ne
   await sessionAction(req, "save");
   await sessions.start(req.sessionID, u, req.idleMs);
   const method = viaGoogle ? "Google" : "Password";
-  await recordAuth(u, "login", method + (verified ? " and email code verified" : " verified"));
+  await recordAuth(u, "login", detail || method + (verified ? " and email code verified" : " verified"));
   await User.updateOne({ _id: u._id, sessionVersion: u.sessionVersion },
     { $set: { lastLoginAt: new Date(), emailVerified: true } }, { timestamps: false });
   res.redirect(onboarding ? "/credentials" : back || "/dashboard");
@@ -1000,6 +1000,38 @@ const credentials = require("./credentials");
 credentials.install(app, authenticated, rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => req.user.id }));
 require("./attachments").install(app, authenticated, rateLimit({ windowMs: 60000, limit: 15, keyGenerator: req => req.user.id }));
 require("./wallet").install(app, authenticated, User, rateLimit({ windowMs: 60000, limit: 20, keyGenerator: req => req.user.id }));
+// Phone sign-in links (phone-handoff.js): a signed-in client or freelancer opens VeriGig in the MetaMask
+// app without typing a password there. The phone confirms first; the POST uses the code up.
+const handoff = require("./phone-handoff");
+handoff.install(app, authenticated, rateLimit({ windowMs: 60000, limit: 10, keyGenerator: req => req.user.id }),
+  { base: BASE_URL, returnPath });
+const handoffExpired = req => page(req, req.res, "Link expired",
+  '<p>This sign-in link has expired or was already used. On your computer, open the wallet card and choose <b>Continue on your phone</b> to get a new one, or log in here.</p><p><a class="vg-link" href="/login">Log in</a></p>');
+// Codes are 256-bit random, so this only stops floods; the password limiter (authLimit) is too tight here.
+const handoffLimit = rateLimit({ windowMs: 600000, limit: 30, standardHeaders: true, legacyHeaders: false });
+async function handoffAccount(record) {
+  const user = record && await User.findOne({ _id: record.user, role: { $ne: "deleted" } });
+  return user && publicRole(user.role) && !user.suspended && user.sessionVersion === record.sessionVersion &&
+    !(user.accessUntil && user.accessUntil <= new Date()) ? user : null;
+}
+app.get("/auth/handoff", handoffLimit, async (req, res) => {
+  const code = req.query.code;
+  const user = await handoffAccount(await handoff.find(code));
+  if (!user) return handoffExpired(req);
+  page(req, res, "Continue on this phone",
+    `<p>Sign in to VeriGig on this device as <b>${esc(user.name)}</b> (${esc(masked(user.email))})?</p>` +
+    form(req, "/auth/handoff", `<input type="hidden" name="code" value="${esc(code)}">`, "Continue") +
+    "<p><small>Didn't ask for this on your computer? Close this page. The link stops working within two minutes.</small></p>");
+});
+app.post("/auth/handoff", handoffLimit, async (req, res) => {
+  const record = await handoff.consume(req.body.code);
+  const user = await handoffAccount(record);
+  if (!user) return handoffExpired(req);
+  await req.notify(user.id, "securityAlerts",
+    "VeriGig was opened on a phone with a sign-in link from your computer. If this wasn't you, change your password.");
+  req.session.returnTo = record.next;
+  return finishLogin(req, res, user, { verified: false, remember: false, detail: "Phone sign-in link from a signed-in session" });
+});
 app.post("/dashboard/skills", authenticated, require("./offerings").submit);
 app.get("/dashboard/earnings/export", authenticated, async (req, res) => {
   if (req.user.role !== "freelancer") return res.sendStatus(403);

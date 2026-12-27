@@ -314,6 +314,7 @@ function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = ""
     <div class="vg-rowline">
       <button type="button" class="vg-btn ${address ? "light" : ""}" data-wallet="connect">${address ? "Switch Wallet" : "Connect MetaMask"}</button>
       ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}${actions}
+      <button type="button" class="vg-btn light" data-handoff-qr hidden>Continue on your phone</button>
     </div>
     <p class="vg-hint" role="status" data-wallet-status></p>
   </article>`;

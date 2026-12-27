@@ -1066,3 +1066,55 @@ strong[data-dir=out] { color:#b42318 }
 .vg-recent-tx > strong { font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap }
 @media (max-width:720px) { .vg-tx-pager > .vg-btn { flex:1 } .vg-tx-pages { order:-1; width:100%; justify-content:center } }
 .vg-home .vg-rate-card + .vg-recent-card, .vg-home .vg-requests + .vg-recent-card, .vg-home .vg-feed + .vg-recent-card { margin-top:13px }
+
+/* Wallet page: Connect / Switch / Disconnect on the wallet card */
+.vg-wp-connect { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px }
+.vg-home .vg-wp-cta { display:inline-flex; align-items:center; gap:8px; font:inherit; font-size:13px; font-weight:650; cursor:pointer;
+  padding:10px 16px; border-radius:11px; border:0; background:#fff; color:#2a2380; box-shadow:0 6px 18px rgba(0,0,0,.18);
+  transition:transform .15s ease, box-shadow .2s ease, background .2s ease }
+.vg-home .vg-wp-cta svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round }
+.vg-home .vg-wp-cta:hover { transform:translateY(-1px); box-shadow:0 10px 24px rgba(0,0,0,.24) }
+.vg-home .vg-wp-cta:active { transform:scale(.97) }
+.vg-home .vg-wp-cta:disabled { opacity:.6; cursor:progress; transform:none }
+.vg-home .vg-wp-cta.light { background:rgba(255,255,255,.14); color:#fff; box-shadow:none; border:1px solid rgba(255,255,255,.22) }
+.vg-home .vg-wp-cta.light:hover { background:rgba(255,255,255,.24) }
+.vg-home .vg-wp-cta.ghost { background:transparent; color:#fda29b; box-shadow:none; border:1px solid rgba(253,162,155,.4) }
+.vg-home .vg-wp-cta.ghost:hover { background:rgba(240,68,56,.16) }
+.vg-home .vg-wp-hero p.vg-wp-wstatus { margin-top:8px; font-size:12px; color:#e0deff }
+.vg-home .vg-wp-hero p.vg-wp-wstatus:empty { display:none }
+.vg-home .vg-wp-hero p.vg-wp-wstatus a { color:#fff; text-decoration:underline }
+@media (max-width:720px) { .vg-home .vg-wp-cta { flex:1; justify-content:center } }
+
+/* Phone sign-in QR popup (public/handoff.js) */
+.vg-handoff { max-width: 360px; border: 0; border-radius: 16px; padding: 24px; text-align: center; }
+.vg-handoff::backdrop { background: rgb(15 23 42 / .45); }
+.vg-handoff h2 { margin: 0 0 8px; }
+.vg-handoff img { display: block; margin: 12px auto; background: #fff; border-radius: 8px; }
+.vg-handoff .vg-rowline { justify-content: center; }
+
+/* Wallet page: Connect your wallet, step by step */
+.vg-connect-steps > .vg-hint { margin-top:4px }
+.vg-cs-list { list-style:none; margin:14px 0 0; padding:0; counter-reset:cs; display:grid; gap:2px }
+.vg-cs-list li { counter-increment:cs; display:grid; grid-template-columns:28px minmax(0,1fr); gap:10px; position:relative; padding:8px 8px 12px; border-radius:12px;
+  transition:background .25s ease }
+.vg-cs-list li:not(:last-child)::after { content:""; position:absolute; left:21px; top:38px; bottom:-4px; width:2px; background:var(--line); border-radius:2px; transition:background .3s ease }
+.vg-cs-list li.is-done:not(:last-child)::after { background:#12b76a }
+.vg-cs-mark { width:28px; height:28px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:700; color:var(--muted);
+  background:var(--panel); border:2px solid var(--line); position:relative; z-index:1; transition:background .25s, border-color .25s, color .25s, transform .25s }
+.vg-cs-mark::before { content:counter(cs) }
+.vg-cs-list li.is-current { background:#f4f3ff }
+.vg-cs-list li.is-current .vg-cs-mark { border-color:#463be6; color:#463be6; box-shadow:0 0 0 4px rgba(70,59,230,.12) }
+.vg-cs-list li.is-done .vg-cs-mark { background:#12b76a; border-color:#12b76a; color:#fff; animation:vg-cs-pop .35s ease }
+.vg-cs-list li.is-done .vg-cs-mark::before { content:"✓" }
+@keyframes vg-cs-pop { 50% { transform:scale(1.18) } }
+.vg-cs-list li > div { display:grid; gap:4px; justify-items:start; min-width:0; padding-top:3px }
+.vg-cs-list b { font-size:13px; font-weight:650 }
+.vg-cs-list li.is-done b { color:var(--muted) }
+.vg-cs-list p { margin:0; font-size:12px; line-height:1.45; color:var(--muted) }
+.vg-cs-list li.is-done p { display:none }
+.vg-cs-list .vg-btn { margin-top:4px }
+.vg-cs-list [hidden] { display:none }
+.vg-connect-steps .vg-cs-status:empty { display:none }
+.vg-connect-steps .vg-cs-status { margin-top:8px; color:var(--ink, #17171c) }
+.vg-connect-steps .vg-cs-after { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
+@media (prefers-reduced-motion: reduce) { .vg-cs-list li.is-done .vg-cs-mark { animation:none } }

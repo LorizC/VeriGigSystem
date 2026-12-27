@@ -146,7 +146,14 @@ function render(ctx) {
       ${addressUrl(address) ? `<a class="vg-link" href="${addressUrl(address)}" target="_blank" rel="noopener noreferrer">All on Etherscan ↗</a>` : ""}</div>
     <div data-live-list>${liveReady ? skeleton(4) : '<p class="vg-empty">Live blockchain data isn\'t set up on this server.</p>'}</div>
   </article>` : "";
-  const hero = `<article class="vg-card vg-wp-hero vg-wp-rise" style="--i:0" ${liveReady ? "data-live" : ""}>
+  // Connect / Switch / Disconnect here reuse the wallet-linking script in public/freelancer.js ([data-wallet] inside [data-csrf]).
+  const connect = `<div class="vg-wp-connect">
+      <button type="button" class="vg-wp-cta${address ? " light" : ""}" data-wallet="connect">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8V5H5a2 2 0 0 0 0 4h16v12H5a2 2 0 0 1-2-2V7 M21 13h-6v4h6"/></svg>${address ? "Switch wallet" : "Connect MetaMask"}</button>
+      ${address ? '<button type="button" class="vg-wp-cta ghost" data-wallet="unlink">Disconnect</button>' : ""}
+    </div>
+    <p class="vg-wp-wstatus" role="status" data-wallet-status></p>`;
+  const hero = `<article class="vg-card vg-wp-hero vg-wp-rise" style="--i:0" data-csrf="${csrf}" ${liveReady ? "data-live" : ""}>
     <div class="vg-wp-hero-top">
       <span class="vg-wp-fox" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 8V5H5a2 2 0 0 0 0 4h16v12H5a2 2 0 0 1-2-2V7 M21 13h-6v4h6"/></svg></span>
       <div><small>${client ? "Funding wallet" : "Payout wallet"} · ${onchain ? "Ethereum Sepolia" : "Simulated escrow"}</small>
@@ -159,7 +166,8 @@ function render(ctx) {
         ${addressUrl(address) ? `<a class="vg-wp-copy" href="${addressUrl(address)}" target="_blank" rel="noopener noreferrer">Etherscan ↗</a>` : ""}
       </div>
       <p class="vg-wp-linked">Linked ${day(user.wallet.linkedAt) || "earlier"} · ${esc(short(address))}</p>` :
-      `<p class="vg-wp-linked">${client ? "Link MetaMask to fund milestones" : "Link MetaMask to receive payouts"}${onchain ? " on the Sepolia escrow" : " recorded against your address"}. Use the Connect MetaMask button on this page.</p>`}
+      `<p class="vg-wp-linked">${client ? "Link MetaMask to fund milestones" : "Link MetaMask to receive payouts"}${onchain ? " on the Sepolia escrow" : " recorded against your address"}. Connecting only signs a message: it never sends a transaction or costs gas.</p>`}
+    ${connect}
     <div class="vg-wp-balances">
       <div><small>Sepolia ETH (gas)</small><b data-live-eth>${liveReady ? '<i class="vg-skel"></i>' : "—"}</b></div>
       <div><small>Test credits</small><b data-live-token>${liveReady ? '<i class="vg-skel"></i>' : "—"}</b></div>
@@ -178,6 +186,26 @@ function render(ctx) {
     counter(sums.deposited, "Deposited for your work", `${sums.deposits} ${sums.deposits === 1 ? "deposit" : "deposits"}`, "blue", 3),
     counter(sums.refunded, "Refunded to clients", `${sums.refunds} ${sums.refunds === 1 ? "refund" : "refunds"}`, "gold", 4),
   ];
+  // Not linked yet: a numbered how-to. public/wallet-page.js ticks steps off as MetaMask is found,
+  // unlocked and on the right network; the last step's button links the wallet (public/freelancer.js).
+  const step = (key, title, text, action = "") => `<li data-step="${key}"><span class="vg-cs-mark" aria-hidden="true"></span>
+      <div><b>${title}</b><p>${text}</p>${action}</div></li>`;
+  const connectSteps = `<article class="vg-card vg-connect-steps" data-csrf="${csrf}" data-connect-steps data-chain="${onchain ? "0x" + chain.CHAIN_ID.toString(16) : ""}">
+    <div class="vg-rowline vg-between"><h2>Connect your wallet</h2><span class="vg-pill gold" data-cs-count>${onchain ? 5 : 4} steps</span></div>
+    <p class="vg-hint">${client ? "Link MetaMask once so your escrow deposits can come from it." : "Link MetaMask once so clients' escrow payouts can be sent to it."} It takes about two minutes.</p>
+    <ol class="vg-cs-list">
+      ${step("install", "Install MetaMask", "Add the MetaMask extension to Chrome, Edge, Firefox or Brave. On a phone, use the MetaMask app and open VeriGig in its built-in browser.",
+        '<a class="vg-btn light small" data-cs-install href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Get MetaMask ↗</a>')}
+      ${step("account", "Create or unlock your account", "Open MetaMask, create a wallet (or import yours) and unlock it with your password. Write your Secret Recovery Phrase down offline: never share it, not even with VeriGig.")}
+      ${onchain ? step("network", "Switch to the Sepolia test network", "VeriGig's escrow runs on Sepolia, a free Ethereum test network. Test ETH and credits have no cash value.",
+        '<button type="button" class="vg-btn light small" data-cs-network>Switch to Sepolia</button>') : ""}
+      ${step("connect", "Connect MetaMask to VeriGig", "Press the button and choose the account to use. MetaMask asks you to approve the connection.",
+        '<button type="button" class="vg-btn small" data-wallet="connect">Connect MetaMask</button>')}
+      ${step("sign", "Sign the link message", "MetaMask shows a message naming your VeriGig account. Signing it proves the wallet is yours. It never sends a transaction or costs gas.")}
+    </ol>
+    <p class="vg-hint vg-cs-status" role="status" data-wallet-status></p>
+    ${onchain ? `<p class="vg-hint vg-cs-after">${client ? "After linking, the checklist here helps you get free Sepolia ETH for gas and test credits to fund milestones." : "After linking, the checklist here helps you get a little free Sepolia ETH for gas."}</p>` : ""}
+  </article>`;
   const contract = pattern.test(process.env.ESCROW_ADDRESS || "") ? process.env.ESCROW_ADDRESS : "";
   const token = pattern.test(process.env.TOKEN_ADDRESS || "") ? process.env.TOKEN_ADDRESS : "";
   const network = `<article class="vg-card vg-wp-rise" style="--i:8"><h2>Network &amp; contracts</h2>
@@ -209,7 +237,7 @@ function render(ctx) {
         ${live}
       </div>
       <div class="vg-side">
-        <div class="vg-wp-rise" style="--i:7">${walletCard(user, csrf, esc, { title: address ? "Manage wallet" : "Connect your wallet", client, activity: false })}</div>
+        <div class="vg-wp-rise" style="--i:7">${address ? walletCard(user, csrf, esc, { title: "Manage wallet", client, activity: false }) : connectSteps}</div>
         ${network}${how}${safety}
       </div>
     </div>

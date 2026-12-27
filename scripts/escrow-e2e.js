@@ -258,6 +258,34 @@ async function run() {
   assert.match(rich.body.message, /already has enough/);
   ok("Gas drip: 0.01 ETH sent once to a dry wallet; refused the second time and for funded wallets");
 
+  // Phone sign-in link (phone-handoff.js): QR and deep link, confirm page, one use, latest code only.
+  const handoffLink = async next => {
+    const made = await client.request("/dashboard/wallet/handoff", { next }, { json: true, expected: 200 });
+    assert.match(made.body.deepLink, /^https:\/\/metamask\.app\.link\/dapp\/127\.0\.0\.1:\d+\/auth\/handoff\?code=[\w-]{43}$/);
+    assert.match(made.body.qr, /^data:image\/svg\+xml;base64,/);
+    assert.equal(made.body.local, true);
+    return "/auth/handoff?code=" + made.body.deepLink.split("code=")[1];
+  };
+  const phone = session();
+  const first = await handoffLink("/dashboard/wallet");
+  const confirmPage = (await phone.request(first)).body;
+  assert.match(confirmPage, /Continue on this phone/);
+  assert.match(confirmPage, /Test Client/);
+  assert.match((await phone.request(first)).body, /Continue on this phone/, "viewing the page doesn't use the code up");
+  const code = first.split("code=")[1];
+  assert.equal((await phone.request("/auth/handoff", { code })).location, "/dashboard/wallet");
+  assert.match((await phone.request("/dashboard/wallet", undefined, { expected: 200 })).body, /data-csrf=/);
+  assert.match((await session().request(first)).body, /expired or was already used/, "a used code is refused");
+  const older = await handoffLink("/dashboard/wallet");
+  const newer = await handoffLink("https://evil.example/");
+  assert.match((await session().request(older)).body, /expired or was already used/, "a new code cancels the last");
+  const other = session();
+  await other.request(newer);
+  assert.equal((await other.request("/auth/handoff", { code: newer.split("code=")[1] })).location, "/dashboard/account",
+    "a non-VeriGig return address falls back to the account page");
+  assert.match((await session().request("/auth/handoff?code=" + "x".repeat(43))).body, /expired or was already used/);
+  ok("Phone sign-in link: QR and deep link, confirm page, single use, latest code only, safe return path");
+
   // Pages show the on-chain wiring.
   const page = (await client.request("/dashboard/contracts")).body;
   assert.match(page, /escrow-wallet\.js/);
