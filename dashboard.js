@@ -59,8 +59,8 @@ const workspaceHidden = { freelancer: ["account", "preferences", "credentials", 
 function personalExtras(section, mode) {
   const item = (href, glyph, label, current) => `<a href="${href}" ${current ? 'aria-current="page"' : ""}>${icon(glyph)}${label}</a>`;
   return item("/dashboard/account", "profile", "My Profile", ["account", "edit-profile", "preview"].includes(section)) +
-    (mode === "client" ? item("/dashboard/account#wallet", "wallet", "MetaMask Wallet Settings", false) :
-      item("/dashboard/edit-profile#wallet", "wallet", "MetaMask Wallet Settings", false) +
+    (mode === "client" ? item("/dashboard/wallet", "wallet", "MetaMask Funding Wallet", section === "wallet") :
+      item("/dashboard/wallet", "wallet", "MetaMask Payout Wallet", section === "wallet") +
       item("/credentials", "shield", "Verified Documents", false));
 }
 
@@ -229,6 +229,7 @@ ${staffChat && section === "messages" ? '<link rel="stylesheet" href="/assets/st
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
 ${topNav || (section === "member" && context.market?.member?.side === "freelancer") ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}
 ${vg ? '<script defer src="/assets/freelancer.js"></script>' : ""}
+${vg && require("./chain-escrow").enabled() ? '<script defer src="/assets/escrow-wallet.js"></script>' : ""}
 ${vg || section === "bookings" ? '<script defer src="/assets/listing-rules.js"></script>' : ""}<script defer src="/assets/attachments.js"></script>
 ${section === "inbox" && context.dm ? '<link rel="stylesheet" href="/assets/inbox.css"><script defer src="/assets/inbox.js"></script>' : ""}
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}
@@ -278,8 +279,8 @@ ${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
 </section>`}
 <main>
   ${staffChat ? staffHeading(section, title, heading, user.role === "systemadmin") :
-    (freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects", "inbox", "bookings"].includes(section) ||
-      clientWs && !["overview", "account", "job-posting", "postings", "applicants", "talent", "contracts", "bookings", "spending", "inbox", "preview", "edit-profile"].includes(section)) &&
+    (freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects", "inbox", "bookings", "wallet"].includes(section) ||
+      clientWs && !["overview", "account", "job-posting", "postings", "applicants", "talent", "contracts", "bookings", "spending", "inbox", "preview", "edit-profile", "wallet"].includes(section)) &&
       !(section === "member" && (context.market?.member?.side === "freelancer" || context.market?.member?.public)) ? `<h1 class="vg-page-title">${title}</h1>` : ""}
   ${config.maintenance ? '<p class="notice">Maintenance mode is active.</p>' : ""}
   ${config.announcement ? `<p class="notice">${esc(config.announcement)}</p>` : ""}
@@ -475,7 +476,7 @@ function accountMenu(pages, current, badges = {}) {
   for (const [title, keys] of categories) {
     const items = keys.filter(key => permitted.has(key)).map(key => item(url(key), permitted.get(key)[0], permitted.get(key)[1], badges[key] ? { badge: badges[key] } : {}));
     if (title === "Personal") items.unshift(item("/dashboard/account", "My Profile", "profile"),
-      item("/dashboard/edit-profile#wallet", "MetaMask Wallet Settings", "wallet"), item("/credentials", "Verified Documents", "shield"));
+      item("/dashboard/wallet", "MetaMask Payout Wallet", "wallet"), item("/credentials", "Verified Documents", "shield"));
     if (items.length) groups.push({ title, items });
   }
   return { groups, settings: icon("settings"), logout: icon("logout"), chat: icon("chat"), bell: icon("bell") };
@@ -696,6 +697,7 @@ function pageContent(ctx) {
     if (ctx.section === "job-posting" && ctx.extra.listings) return cp.jobPosting(ctx);
     if (ctx.section === "applicants" && ctx.extra.stats && ctx.market) return cp.applicants(ctx);
     if (ctx.section === "spending" && ctx.extra.series) return cp.spending(ctx);
+    if (ctx.section === "wallet" && ctx.extra.wallet) return require("./wallet-page").render(ctx);
     if (ctx.section === "edit-profile") return cp.editProfile(ctx);
     if (ctx.section === "preview" && ctx.extra.view) return cp.publicProfile(ctx, icon, { view: ctx.extra.view, preview: true });
     if (ctx.section === "contracts" && ctx.extra.sums && ctx.market) return cp.contracts(ctx, require("./marketplace").render({ ...ctx, escrowParts: true }, cards, icon));

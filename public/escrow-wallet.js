@@ -1,0 +1,274 @@
+// Sepolia escrow in the browser (server side: chain-escrow.js, escrow.js, drop.js).
+// Forms of jobs marked with [data-chain-job] go through MetaMask instead of a plain post:
+//   1. prepare: the same form is posted with prepare=1; the server runs its usual checks and answers
+//      with the transaction to sign (or, if no transaction is needed, finishes and redirects);
+//   2. MetaMask switches to Sepolia, the transaction is dry-run (escrow-preview.js), then signed and mined;
+//   3. confirm: the form is posted again with tx=<hash>; the server verifies it on-chain and saves it.
+// ethers (public/ethers.umd.min.js, ~0.5 MB) loads only when a wallet step actually starts.
+(() => {
+  const ACTIONS = new Set(["create", "fund", "deliver", "revise", "accept", "dispute", "withdrawDispute",
+    "claimAfterReview", "refundByFreelancer", "requestDrop", "agreeDrop", "cancelDrop"]);
+  const NAMES = { 11155111: "Sepolia", 31337: "your local test chain" };
+  const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
+  const chainJobs = () => new Set([...document.querySelectorAll("[data-chain-job]")].map(e => e.dataset.chainJob));
+
+  let library;
+  const loadEthers = () => library ||= new Promise((resolve, reject) => {
+    if (window.ethers) return resolve(window.ethers);
+    const script = document.createElement("script");
+    script.src = "/assets/ethers.umd.min.js";
+    script.onload = () => window.ethers ? resolve(window.ethers) : reject(Error("The wallet library didn't start. Reload the page."));
+    script.onerror = () => { library = null; reject(Error("Couldn't load the wallet library. Check your connection and reload the page.")); };
+    document.head.append(script);
+  });
+
+  // A small progress popup: each step says what MetaMask is about to ask for.
+  let box;
+  function status(text, { error = false, link = null } = {}) {
+    if (!box) {
+      box = document.createElement("dialog");
+      box.className = "vg-modal vg-card-form";
+      box.setAttribute("aria-live", "polite");
+      box.innerHTML = '<div class="vg-form-head"><div><small>Sepolia escrow</small><h2 data-chain-title></h2></div></div>' +
+        '<p data-chain-text></p><p data-chain-link></p><div class="vg-form-actions"><button type="button" class="vg-btn" data-chain-close hidden>Close</button></div>';
+      box.querySelector("[data-chain-close]").onclick = () => box.close();
+      box.addEventListener("cancel", event => { if (box.dataset.busy) event.preventDefault(); });
+      document.body.append(box);
+    }
+    box.querySelector("[data-chain-title]").textContent = error ? "That didn't go through" : "Working with MetaMask";
+    box.querySelector("[data-chain-text]").textContent = text;
+    const slot = box.querySelector("[data-chain-link]");
+    slot.replaceChildren();
+    if (link) {
+      const { href, text = "View the transaction on Etherscan ↗" } = typeof link === "string" ? { href: link } : link;
+      slot.append(Object.assign(document.createElement("a"), { href, textContent: text, ...(href.startsWith("https://metamask.app.link/") ? {} : { target: "_blank", rel: "noopener noreferrer" }) }));
+    }
+    box.querySelector("[data-chain-close]").hidden = !error;
+    if (error) delete box.dataset.busy; else box.dataset.busy = "1";
+    if (!box.open) box.showModal();
+  }
+
+  function explain(error) {
+    if (error?.code === 4001 || error?.code === "ACTION_REJECTED" || error?.info?.error?.code === 4001) return "You cancelled the request in MetaMask. Nothing was changed.";
+    if (error?.code === -32002) return "MetaMask already has a request waiting. Open MetaMask to finish or cancel it, then try again.";
+    return error?.reason || error?.shortMessage || error?.message || "Something went wrong. Refresh the page and try again.";
+  }
+
+  async function useChain(chainId) {
+    const ethereum = window.ethereum;
+    if (!ethereum?.request) throw Error("MetaMask wasn't found in this browser. Install MetaMask, then reload the page.");
+    const hex = "0x" + Number(chainId).toString(16);
+    try {
+      await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
+    } catch (error) {
+      // Sepolia missing from MetaMask: add it, then MetaMask switches to it.
+      if (error?.code !== 4902 || Number(chainId) !== 11155111) throw error;
+      await ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: hex, chainName: "Sepolia",
+        nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 },
+        rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"], blockExplorerUrls: ["https://sepolia.etherscan.io"] }] });
+    }
+    await ethereum.request({ method: "eth_requestAccounts" });
+    const ethers = await loadEthers();
+    return { ethers, signer: await new ethers.BrowserProvider(ethereum).getSigner() };
+  }
+
+  async function run(form, data) {
+    const buttons = form.querySelectorAll("button");
+    for (const b of buttons) b.disabled = true;
+    let hash = null;
+    const explorer = chainId => Number(chainId) === 11155111 && hash ? "https://sepolia.etherscan.io/tx/" + hash : null;
+    let prep = null;
+    try {
+      status("Checking this step…");
+      const first = new URLSearchParams(data);
+      first.set("prepare", "1");
+      const response = await fetch("/dashboard/jobs", { method: "POST", body: first, headers: { Accept: "application/json" } });
+      if (!response.ok) throw Error((await response.text()).trim() || "This step isn't available right now. Refresh the page.");
+      // No transaction needed (e.g. a drop with nothing locked): the server already finished the step.
+      if (!(response.headers.get("content-type") || "").includes("application/json")) return location.assign(response.url);
+      prep = await response.json();
+      status(`Switching MetaMask to ${NAMES[prep.chainId] || "the escrow network"}…`);
+      const { ethers, signer } = await useChain(prep.chainId);
+      if (signer.address.toLowerCase() !== prep.wallet.toLowerCase())
+        throw Error(`MetaMask is on ${short(signer.address)}, but this project's escrow uses your wallet ${short(prep.wallet)}. Switch accounts in MetaMask, then try again.`);
+      if (prep.fn === "fund") {
+        const token = new ethers.Contract(prep.token, ["function allowance(address,address) view returns (uint256)",
+          "function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)"], signer);
+        if (await token.balanceOf(prep.wallet) < BigInt(prep.amount))
+          throw Error("Your wallet doesn't hold enough vCRD test credits for this deposit. Use Get test credits on your wallet card, then try again.");
+        if (await token.allowance(prep.wallet, prep.escrow) < BigInt(prep.amount)) {
+          status("Step 1 of 2: allow the escrow contract to take this milestone's credits. Confirm in MetaMask.");
+          await (await token.approve(prep.escrow, prep.amount)).wait();
+        }
+      }
+      const call = { to: prep.escrow, data: new ethers.Interface(prep.abi).encodeFunctionData(prep.fn, prep.args) };
+      status("Checking the transaction on " + (NAMES[prep.chainId] || "the network") + "…");
+      const check = await window.vgPreviewTransaction?.(data.get("csrf"), call);
+      if (check && !check.ok) throw Error(check.reason || "The escrow contract would reject this transaction.");
+      status((prep.fn === "fund" ? "Step 2 of 2: deposit the credits. " : "") + "Confirm the transaction in MetaMask." +
+        (check?.costEth ? ` Estimated gas: about ${Number(check.costEth).toPrecision(2)} ETH.` : ""));
+      const sentAt = Date.now();
+      const tx = await signer.sendTransaction(call);
+      hash = tx.hash;
+      status("Waiting for the network to confirm the transaction. On Sepolia this usually takes 10 to 30 seconds.", { link: explorer(prep.chainId) });
+      const receipt = await tx.wait();
+      if (receipt?.status !== 1) throw Error("The transaction failed on-chain. Nothing was saved.");
+      status("Saving to VeriGig…", { link: explorer(prep.chainId) });
+      const second = new URLSearchParams(data);
+      second.set("tx", tx.hash);
+      second.set("sentAt", String(sentAt));
+      const saved = await fetch("/dashboard/jobs", { method: "POST", body: second });
+      if (!saved.ok) throw Error(((await saved.text()).trim() || "VeriGig couldn't save this step.") +
+        " Your transaction is on the blockchain, and VeriGig's sync will record it shortly.");
+      location.assign(saved.url);
+    } catch (error) {
+      // No wallet in a phone browser: offer to reopen this page inside the MetaMask app.
+      const reopen = !window.ethereum && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+        ? { href: "https://metamask.app.link/dapp/" + location.host + location.pathname + location.search, text: "Open in MetaMask app" } : null;
+      status(explain(error), { error: true, link: reopen || explorer(prep?.chainId) });
+      for (const b of buttons) b.disabled = false;
+    }
+  }
+
+  document.addEventListener("submit", event => {
+    const form = event.target;
+    if (event.defaultPrevented || !(form instanceof HTMLFormElement) || form.getAttribute("action") !== "/dashboard/jobs") return;
+    const data = new FormData(form, event.submitter);
+    if (!ACTIONS.has(data.get("action")) || !chainJobs().has(data.get("job"))) return;
+    event.preventDefault();
+    form.closest("dialog")?.close();
+    if (!box?.dataset.busy) run(form, data);
+  });
+
+  // ---------- Wallet setup checklist (wallet card, [data-wallet-setup]) ----------
+  // Each step says what's missing and offers the one button that fixes it. Built with textContent only.
+  const mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  // Opens this same page inside the MetaMask app's browser, where MetaMask works as on desktop.
+  const inMetaMaskApp = () => "https://metamask.app.link/dapp/" + location.host + location.pathname + location.search;
+  const FAUCET = "https://cloud.google.com/application/web3/faucet/ethereum/sepolia";
+  const etherscan = (chainId, hash) => Number(chainId) === 11155111 && hash ? "https://sepolia.etherscan.io/tx/" + hash : null;
+
+  // Test credits: TestCredit.faucet() mints 10,000 vCRD to the caller while it holds under 1,000.
+  async function testCredits(panel) {
+    let hash = null;
+    try {
+      status("Switching MetaMask to Sepolia…");
+      const { ethers, signer } = await useChain(panel.dataset.chainId);
+      if (signer.address.toLowerCase() !== panel.dataset.linked.toLowerCase())
+        throw Error(`MetaMask is on ${short(signer.address)}, but your linked wallet is ${short(panel.dataset.linked)}. Switch accounts in MetaMask, then try again.`);
+      const token = new ethers.Contract(panel.dataset.token, ["function faucet()", "function balanceOf(address) view returns (uint256)"], signer);
+      if (await token.balanceOf(signer.address) >= 1000n * 10n ** 6n)
+        throw Error("You already hold at least 1,000 vCRD. The faucet tops up wallets that are running low.");
+      status("Confirm in MetaMask to receive 10,000 vCRD test credits. They have no cash value.");
+      const tx = await token.faucet();
+      hash = tx.hash;
+      status("Waiting for the network to confirm…", { link: etherscan(panel.dataset.chainId, hash) });
+      await tx.wait();
+      location.reload();
+    } catch (error) {
+      status(explain(error), { error: true, link: etherscan(panel.dataset.chainId, hash) });
+    }
+  }
+
+  // Free gas from VeriGig's gas wallet (gas-drip.js): sent by the server, so MetaMask isn't involved.
+  async function freeGas(panel) {
+    status("Asking VeriGig to send Sepolia ETH to your wallet…");
+    try {
+      const response = await fetch("/dashboard/wallet/gas", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ csrf: panel.closest("[data-csrf]").dataset.csrf }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw Error(data.message || "Couldn't send gas right now. Try again in a minute.");
+      status(`Sent ${data.amount} Sepolia ETH. It usually arrives within 30 seconds; this page refreshes then.`, { link: data.url });
+      setTimeout(() => location.reload(), 30000);
+    } catch (error) {
+      status(explain(error), { error: true });
+    }
+  }
+
+  async function steps(panel) {
+    const ethereum = window.ethereum;
+    const linked = panel.dataset.linked;
+    const wanted = "0x" + Number(panel.dataset.chainId).toString(16);
+    const name = NAMES[panel.dataset.chainId] || "the escrow network";
+    const list = [];
+    if (!ethereum?.request) {
+      list.push(mobile
+        ? { label: "Open VeriGig in the MetaMask app", detail: "Phone browsers can't reach MetaMask. Open this page in the MetaMask app's own browser and sign in to VeriGig there.", link: { href: inMetaMaskApp(), text: "Open in MetaMask app" } }
+        : { label: "Install MetaMask", detail: "Add the MetaMask extension to this browser, create an account, then reload this page.", link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } });
+    } else list.push({ label: "MetaMask is installed", done: true });
+    list.push(linked ? { label: "Wallet linked: " + short(linked), done: true }
+      : { label: "Link your wallet", detail: "Use Connect MetaMask below and sign the message. It costs nothing." });
+    if (ethereum?.request) {
+      const chainId = await ethereum.request({ method: "eth_chainId" }).catch(() => null);
+      list.push(String(chainId).toLowerCase() === wanted ? { label: `MetaMask is on ${name}`, done: true }
+        : { label: `Switch MetaMask to ${name}`, detail: "Escrow steps are signed on the test network, never with real ETH.",
+            action: { text: `Switch to ${name}`, run: async () => { await useChain(panel.dataset.chainId); } } });
+      if (linked) {
+        const [current] = await ethereum.request({ method: "eth_accounts" }).catch(() => []);
+        list.push(!current ? { label: "Let VeriGig see your MetaMask account", action: { text: "Connect", run: () => ethereum.request({ method: "eth_requestAccounts" }) } }
+          : current.toLowerCase() === linked.toLowerCase() ? { label: "MetaMask is on your linked account", done: true }
+          : { label: "Switch to your linked account", detail: `MetaMask is on ${short(current)}, but VeriGig expects ${short(linked)}. Pick that account in MetaMask.` });
+      }
+    }
+    if (!linked) return list;
+    const activity = await fetch("/dashboard/wallet/activity", { headers: { Accept: "application/json" } })
+      .then(r => r.ok ? r.json() : null).catch(() => null);
+    if (!activity) return [...list, { label: "Balances", detail: "Couldn't read your Sepolia balances right now. Refresh to try again." }];
+    const eth = Number(activity.eth);
+    list.push(!activity.lowGas ? { label: `Gas ready: ${eth.toFixed(4)} Sepolia ETH`, done: true }
+      : activity.drip ? { label: "Get Sepolia ETH for gas", detail: `Each escrow step costs a little Sepolia ETH. VeriGig can send you ${activity.drip.amount} Sepolia ETH once, enough for many steps.`,
+          action: { text: "Get free gas", run: () => freeGas(panel), keep: true } }
+      : { label: "Get Sepolia ETH for gas", detail: `You have ${eth.toFixed(4)} Sepolia ETH; each escrow step costs a little. Get more free from a faucet.`,
+          link: { href: FAUCET, text: "Open a Sepolia faucet ↗", external: true } });
+    if (panel.dataset.role === "client" && panel.dataset.token && activity.token) {
+      const balance = Number(activity.token.balance);
+      list.push(balance >= 1000 ? { label: `Test credits ready: ${balance.toLocaleString()} ${activity.token.symbol}`, done: true }
+        : { label: "Get test credits for deposits", detail: "10,000 free vCRD to fund milestones. They have no cash value.",
+            action: { text: "Get test credits", run: () => testCredits(panel), keep: true } });
+    }
+    return list;
+  }
+
+  async function showSetup(panel) {
+    const list = await steps(panel);
+    const ol = panel.querySelector("[data-setup-steps]");
+    ol.replaceChildren(...list.map(step => {
+      const li = document.createElement("li");
+      li.className = step.done ? "is-done" : "is-todo";
+      const mark = document.createElement("i");
+      mark.textContent = step.done ? "✓" : "○";
+      mark.setAttribute("aria-label", step.done ? "Done" : "To do");
+      const body = document.createElement("div");
+      const label = document.createElement("b");
+      label.textContent = step.label;
+      body.append(label);
+      if (step.detail) body.append(Object.assign(document.createElement("small"), { textContent: step.detail }));
+      if (step.link) body.append(Object.assign(document.createElement("a"), { className: "vg-btn small light", href: step.link.href,
+        textContent: step.link.text, ...(step.link.external && { target: "_blank", rel: "noopener noreferrer" }) }));
+      if (step.action) {
+        const button = Object.assign(document.createElement("button"), { type: "button", className: "vg-btn small", textContent: step.action.text });
+        button.addEventListener("click", async () => {
+          button.disabled = true;
+          try {
+            await step.action.run();
+            if (!step.action.keep) await showSetup(panel);
+          } catch (error) {
+            status(explain(error), { error: true });
+          } finally { button.disabled = false; }
+        });
+        body.append(button);
+      }
+      li.append(mark, body);
+      return li;
+    }));
+    const open = list.filter(step => !step.done).length;
+    panel.querySelector("h3").textContent = open ? `Ready for escrow? ${open} ${open === 1 ? "step" : "steps"} left` : "Ready for escrow ✓";
+    panel.hidden = false;
+  }
+
+  for (const panel of document.querySelectorAll("[data-wallet-setup]")) {
+    showSetup(panel);
+    window.ethereum?.on?.("chainChanged", () => showSetup(panel));
+    window.ethereum?.on?.("accountsChanged", () => showSetup(panel));
+  }
+})();

@@ -44,6 +44,17 @@ async function refund(part) {
 
 const locked = part => part.chain?.length && part.chain.at(-1).locked > 0;
 
+// Sepolia projects (chain-escrow.js) drop through the contract instead: the requester signs agreeToCancel
+// for every locked milestone when asking, and the other party's matching signature refunds the client.
+// Each step is a prepare pass (returns the transaction to sign) then a confirming pass with the hash.
+const chain = require("./chain-escrow");
+const chainLocked = parts => parts.filter(p => p.network && locked(p));
+function chainFailure(res, err) {
+  const known = err instanceof chain.ChainError;
+  if (!known) console.error("Sepolia escrow error:", err.message);
+  return res.status(known ? 409 : 503).send((known ? err.message : "Sepolia request failed") + ". Nothing was changed.");
+}
+
 async function submit(Job, req, res, done) {
   const { id, role } = req.user;
   const { action, job } = req.body;
@@ -64,9 +75,18 @@ async function submit(Job, req, res, done) {
     if (drop) return conflict("A drop request is already waiting for an answer.");
     const reasonProblem = descriptionProblem(req.body.note || "", { min: 10, max: 500 });
     if (reasonProblem) return res.status(400).send("Reason: " + reasonProblem);
+    let consentTx;
+    const onchain = chainLocked(parts);
+    if (onchain.length) {
+      try {
+        if (req.body.prepare) return res.json(chain.dropParams(onchain, "requestDrop", role));
+        for (const part of onchain) await chain.verify(part, "requestDrop", role, req.body.tx, chain.walletOf(part, role));
+        consentTx = req.body.tx.toLowerCase();
+      } catch (err) { return chainFailure(res, err); }
+    }
     const changed = await Job.updateOne({ _id: head._id, [side]: id, "drop.agreedAt": null,
       $or: [{ "drop.requestedBy": null }, { drop: null }] },
-      { $set: { drop: { requestedBy: role, reason: req.body.note.trim(), at: new Date() } } });
+      { $set: { drop: { requestedBy: role, reason: req.body.note.trim(), at: new Date(), ...(consentTx && { consentTx }) } } });
     if (!changed.modifiedCount) return conflict();
     await req.notify(other, "paymentAlerts", "Drop requested for " + head.title);
     return done(back, `Drop request sent. The project stops only if the ${otherName} agrees.`);
@@ -75,6 +95,15 @@ async function submit(Job, req, res, done) {
   if (action === "cancelDrop" || action === "declineDrop") {
     const mine = drop.requestedBy === role;
     if (mine !== (action === "cancelDrop")) return res.sendStatus(403);
+    // Withdrawing a request takes back the requester's on-chain consent too. A decline needs no
+    // transaction: the decliner simply never signs.
+    const onchain = chainLocked(parts);
+    if (action === "cancelDrop" && drop.consentTx && onchain.length) {
+      try {
+        if (req.body.prepare) return res.json(chain.dropParams(onchain, "cancelDrop", role));
+        for (const part of onchain) await chain.verify(part, "cancelDrop", role, req.body.tx, chain.walletOf(part, role));
+      } catch (err) { return chainFailure(res, err); }
+    }
     const changed = await Job.updateOne({ _id: head._id, "drop.at": drop.at, "drop.agreedAt": null }, { $unset: { drop: 1 } });
     if (!changed.modifiedCount) return conflict();
     await req.notify(other, "paymentAlerts", (mine ? "Drop request withdrawn for " : "Drop request declined for ") + head.title);
@@ -89,8 +118,24 @@ async function submit(Job, req, res, done) {
   if (req.config.pauseEscrow && open.some(locked)) return conflict("Escrow is temporarily paused, so locked deposits can't be refunded right now.");
   // Run every refund first, so a failed transaction saves nothing.
   const refunds = new Map();
+  const onchain = chainLocked(open);
+  if (onchain.length) {
+    try {
+      if (req.body.prepare) {
+        // The requester's consent must cover every milestone locked now, or the refund would stop halfway.
+        if (!drop.consentTx || !await chain.consentCovers(onchain, drop.consentTx, chain.walletOf(onchain[0], drop.requestedBy)))
+          return conflict("This drop request doesn't cover every milestone locked in escrow now (one may have been funded since). Decline it and ask for a new one.");
+        return res.json(chain.dropParams(onchain, "agreeDrop", role));
+      }
+      for (const part of onchain) {
+        const entry = await chain.verify(part, "agreeDrop", role, req.body.tx, chain.walletOf(part, role));
+        entry.action = "dropRefund";
+        refunds.set(String(part._id), [entry]);
+      }
+    } catch (err) { return chainFailure(res, err); }
+  }
   try {
-    for (const part of open) if (locked(part)) refunds.set(String(part._id), await refund(part));
+    for (const part of open) if (locked(part) && !part.network) refunds.set(String(part._id), await refund(part));
   } catch {
     return res.status(503).send("Test transaction failed. Nothing was dropped.");
   }
@@ -120,7 +165,8 @@ function panel(group, role, esc, csrf) {
   const drop = head.drop?.requestedBy && !head.drop.agreedAt ? head.drop : null;
   const otherName = role === "client" ? "freelancer" : "client";
   const hidden = (name, value) => `<input type="hidden" name="${name}" value="${esc(String(value))}">`;
-  const fields = hidden("csrf", csrf) + hidden("job", head._id);
+  // Sepolia projects: public/escrow-wallet.js finds the marker and sends drop steps through MetaMask.
+  const fields = hidden("csrf", csrf) + hidden("job", head._id) + (head.network ? `<i hidden data-chain-job="${esc(String(head._id))}"></i>` : "");
   const form = (action, label, cls, confirm, extra = "") => `<form method="post" action="/dashboard/jobs">${fields}${hidden("action", action)}${extra}
     <button class="vg-btn small ${cls}"${confirm ? ` data-confirm="${esc(confirm)}"` : ""}>${label}</button></form>`;
   const when = d => new Date(d).toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" });

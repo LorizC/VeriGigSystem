@@ -1,18 +1,23 @@
 const mongoose = require("mongoose");
 const { execute } = require("./escrow-chain");
+const chain = require("./chain-escrow");
 const Failure = mongoose.model("EscrowFailure", new mongoose.Schema({
   job: String, at: Date, action: String, reason: String,
 }));
-const actions = ["fund", "deliver", "revise", "accept", "dispute", "evidence", "removeEvidence", "editDispute", "withdrawDispute", "dismiss", "recommend", "resolve", "claim", "unclaim"];
+// create, claimAfterReview and refundByFreelancer exist only on the Sepolia contract (jobs with `network`).
+const actions = ["create", "fund", "deliver", "revise", "accept", "dispute", "evidence", "removeEvidence", "editDispute", "withdrawDispute", "dismiss", "recommend", "resolve", "claim", "unclaim",
+  "claimAfterReview", "refundByFreelancer"];
 const active = ["In progress", "Submitted", "Revision requested"];
-const outcomes = { fund: "In progress", deliver: "Submitted", revise: "Revision requested",
-  accept: "Completed", dispute: "Disputed", resolve: "Resolved" };
-const labels = { fund: "Deposit", deliver: "Submission", revise: "Revision requested",
+const outcomes = { create: "Awaiting deposit", fund: "In progress", deliver: "Submitted", revise: "Revision requested",
+  accept: "Completed", dispute: "Disputed", resolve: "Resolved", claimAfterReview: "Completed", refundByFreelancer: "Refunded" };
+const labels = { create: "Contract created", claimAfterReview: "Auto-release", refundByFreelancer: "Refund to client",
+  fund: "Deposit", deliver: "Submission", revise: "Revision requested",
   accept: "Release", dispute: "Dispute opened", resolve: "Settlement", withdrawDispute: "Dispute withdrawn", dismiss: "Dispute closed without settlement",
   dropFreeze: "Frozen to drop the project", dropRefund: "Refunded to the client (project dropped)",
   migrateClose: "Older escrow contract closed", migrateFund: "Deposit re-locked in current contract", migrateDeliver: "Submission carried over" };
 // Parties' own dispute actions: evidence, and the opener editing or withdrawing the dispute.
 const partyDispute = ["evidence", "removeEvidence", "editDispute", "withdrawDispute"];
+const freelancerOnly = ["deliver", "claimAfterReview", "refundByFreelancer"];
 const credits = value => (value / 100).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const time = value => value.toLocaleString("en-PH", { timeZone: "Asia/Manila" });
 
@@ -22,15 +27,16 @@ async function transition(Job, req, res, note, done) {
   const config = req.config;
   const due = days => new Date(Date.now() + days * 86400000);
   const review = ["recommend", "resolve", "claim", "unclaim", "dismiss"].includes(action);
-  if (config.pauseEscrow && ["fund", "accept", "deliver", "revise", "resolve"].includes(action))
+  // On Sepolia the pause only stops VeriGig's buttons: the contract itself has no pause switch.
+  if (config.pauseEscrow && ["create", "fund", "accept", "deliver", "revise", "resolve", "claimAfterReview", "refundByFreelancer", "withdrawDispute"].includes(action))
     return res.status(409).send("Escrow is temporarily paused.");
   const filter = { _id: job, worker: { $exists: true } };
   if (review) {
     if (role !== "moderator" || !permissions.includes(["resolve", "dismiss"].includes(action) ? "authorizeEscrow" : "resolutions"))
       return res.sendStatus(403);
     Object.assign(filter, { owner: { $ne: id }, worker: { $exists: true, $ne: id } });
-  } else if (role === "client" && action !== "deliver") filter.owner = id;
-  else if (role === "freelancer" && ["deliver", "dispute", ...partyDispute].includes(action)) filter.worker = id;
+  } else if (role === "client" && !freelancerOnly.includes(action)) filter.owner = id;
+  else if (role === "freelancer" && [...freelancerOnly, "dispute", ...partyDispute].includes(action)) filter.worker = id;
   else return res.sendStatus(403);
   const record = await Job.findOne(filter).lean();
   if (!record) return res.sendStatus(409);
@@ -40,9 +46,17 @@ async function transition(Job, req, res, note, done) {
   if (block !== String(length)) return conflict();
   if (["deliver", "revise", "dispute", "evidence", "editDispute", "recommend"].includes(action) && !note)
     return res.sendStatus(400);
-  if (action === "fund") {
-    if (length || !["Awaiting deposit", ...active].includes(state)) return conflict();
-  } else if (!length) return conflict();
+  // A Sepolia milestone records "create" (Created) before "fund" (Funded); a simulated one starts at "fund".
+  const onchain = Boolean(record.network);
+  if (!onchain && ["create", "claimAfterReview", "refundByFreelancer"].includes(action)) return conflict();
+  if (action === "create") {
+    if (length || state !== "Awaiting deposit" || !record.clientWallet || !record.workerWallet) return conflict();
+  } else if (action === "fund") {
+    if (onchain ? !(length === 1 && record.chain[0].action === "create") : length) return conflict();
+    if (!["Awaiting deposit", ...active].includes(state)) return conflict();
+  } else if (!length || (onchain && length === 1 && record.chain[0].action === "create")) return conflict();
+  if (action === "claimAfterReview" && (state !== "Submitted" || !record.reviewDue || record.reviewDue > new Date())) return conflict();
+  if (action === "refundByFreelancer" && ![...active, "Disputed"].includes(state)) return conflict();
   if (action === "deliver" && !["In progress", "Revision requested"].includes(state)) return conflict();
   if (["accept", "revise"].includes(action) && state !== "Submitted") return conflict();
   if (action === "dispute" && !active.includes(state)) return conflict();
@@ -96,7 +110,9 @@ async function transition(Job, req, res, note, done) {
       if (config.claimCases && record.claimedBy !== id) return res.sendStatus(403);
       if (config.evidenceRequired && !dispute.clientEvidence && !dispute.workerEvidence)
         return res.status(409).send("A party must submit evidence first.");
-      if (typeof percent !== "string" || !/^(100|[1-9]?\d)$/.test(percent)) return res.sendStatus(400);
+      // The Sepolia contract settles a dispute one way: full release (100) or full refund (0).
+      const allowed = onchain ? /^(0|100)$/ : /^(100|[1-9]?\d)$/;
+      if (typeof percent !== "string" || !allowed.test(percent)) return res.sendStatus(400);
       Object.assign(changes, { "dispute.recommendation": note, "dispute.percent": Number(percent), "dispute.recommendedBy": id });
     } else {
       if (!dispute.recommendation || percent !== String(dispute.percent)) return conflict();
@@ -119,9 +135,33 @@ async function transition(Job, req, res, note, done) {
     changes.resolutionDue = due(config.resolutionDays);
     changes.dispute = { reason: note, openedBy: role, openedAt: new Date(), from: state, version: 0 };
   }
+  // Checked before any transaction: on Sepolia the arbiter's signature can't be taken back.
+  const actor = await mongoose.model("User").exists({ _id: id, role, sessionVersion: req.session.version,
+    suspended: { $ne: true }, $or: [{ accessUntil: null }, { accessUntil: { $gt: new Date() } }],
+    ...(review && { permissions: ["resolve", "dismiss"].includes(action) ? "authorizeEscrow" : "resolutions" }) });
+  if (!actor) return res.sendStatus(403);
   if (outcomes[action] || ["withdrawDispute", "dismiss"].includes(action)) {
     if (outcomes[action]) changes.state = outcomes[action];
-    try {
+    if (onchain) {
+      // Two passes from the browser (public/escrow-wallet.js): prepare=1 runs every check above and returns
+      // the transaction to sign, saving nothing; then tx=<hash> after MetaMask sends it, which is verified
+      // and saved below. Moderator actions are signed here by the arbiter key instead.
+      const server = ["resolve", "dismiss"].includes(action);
+      try {
+        if (!server && req.body.prepare) return res.json(chain.params(record, action, role));
+        const entry = server ? await chain.arbiterCall(record, action, dispute?.percent === 100)
+          : await chain.verify(record, action, role, req.body.tx, chain.walletOf(record, role), { sentAt: req.body.sentAt });
+        const { reviewDue, ...stored } = entry;
+        update.$push = { chain: stored };
+        if (action === "create") changes.dealId = entry.dealId;
+        if (reviewDue && changes.state === "Submitted") changes.reviewDue = reviewDue;
+      } catch (err) {
+        const reason = err instanceof chain.ChainError ? err.message : "Sepolia request failed";
+        if (!(err instanceof chain.ChainError)) console.error("Sepolia escrow error:", err.message);
+        await Failure.create({ job, at: new Date(), action, reason });
+        return res.status(err instanceof chain.ChainError ? 409 : 503).send(reason + ". No escrow change was saved.");
+      }
+    } else try {
       try {
         const entry = await execute(record, action === "dismiss" ? "withdrawDispute" : action, role, dispute?.percent);
         entry.action = action;
@@ -142,10 +182,6 @@ async function transition(Job, req, res, note, done) {
       return res.status(503).send("Test transaction failed. No escrow change was saved.");
     }
   }
-  const actor = await mongoose.model("User").exists({ _id: id, role, sessionVersion: req.session.version,
-    suspended: { $ne: true }, $or: [{ accessUntil: null }, { accessUntil: { $gt: new Date() } }],
-    ...(review && { permissions: ["resolve", "dismiss"].includes(action) ? "authorizeEscrow" : "resolutions" }) });
-  if (!actor) return res.sendStatus(403);
   if (!(await Job.updateOne(filter, update)).modifiedCount) return conflict();
   const label = labels[action] || ({ evidence: "Evidence", removeEvidence: "Evidence removal", editDispute: "Dispute update",
     claim: "Assignment", unclaim: "Unassignment", recommend: "Recommendation" })[action];
@@ -181,7 +217,7 @@ async function load(Job, user, section, query, config) {
   const history = pending || user.permissions.includes("resolutionHistory");
   const filters = admin ? { All: {}, Locked: { state: { $in: active }, "chain.0": { $exists: true } },
     Unfunded: { "chain.0": { $exists: false } }, Disputed: { state: "Disputed" },
-    Settled: { state: { $in: ["Completed", "Resolved"] }, "chain.0": { $exists: true } } }
+    Settled: { state: { $in: ["Completed", "Resolved", "Refunded"] }, "chain.0": { $exists: true } } }
     : { ...(pending && { Pending: { state: "Disputed" } }), ...(history && { History: { "dispute.openedBy": { $exists: true }, state: { $ne: "Disputed" } } }) };
   const status = typeof query.status === "string" && Object.hasOwn(filters, query.status) ? query.status : Object.keys(filters)[0];
   const scope = admin ? { worker: { $exists: true }, state: { $ne: "Assigned" } } : { owner: { $ne: user.id }, worker: { $ne: user.id } };
@@ -259,8 +295,12 @@ function render(data, user, csrf, esc, cards) {
     if (config.evidenceRequired && !d.clientEvidence && !d.workerEvidence) html += '<p class="vg-hint">Awaiting evidence from a party before a settlement can be recommended.</p>';
     else if (recommend && (!config.claimCases || mine)) html += `<form class="vg-form" method="post" action="/dashboard/jobs">${fields}
       <h3>Recommend a settlement</h3>
-      <label>Freelancer share (%)<input type="number" min="0" max="100" step="1" name="percent" required value="${d.percent ?? ""}"></label>
-      <p class="vg-hint">Use 0 for a full refund or 100 for full release. The client receives the remainder.</p>
+      ${job.network ? `<label>Outcome<select name="percent" required><option value="">Choose an outcome</option>
+        <option value="100"${d.percent === 100 ? " selected" : ""}>Release the payment to the freelancer</option>
+        <option value="0"${d.percent === 0 ? " selected" : ""}>Refund the payment to the client</option></select></label>
+      <p class="vg-hint">This milestone is on the Sepolia escrow, which settles a dispute one way: a full release or a full refund. The arbiter key signs it once a moderator authorizes.</p>`
+      : `<label>Freelancer share (%)<input type="number" min="0" max="100" step="1" name="percent" required value="${d.percent ?? ""}"></label>
+      <p class="vg-hint">Use 0 for a full refund or 100 for full release. The client receives the remainder.</p>`}
       <label>Reason shared with both parties<textarea name="note" maxlength="1000" rows="3" required>${esc(d.recommendation || "")}</textarea></label>
       <div class="vg-form-actions"><button class="vg-btn" name="action" value="recommend">Save recommendation</button></div></form>`;
     if (config.pauseEscrow) html += '<p class="vg-hint">Settlements are paused.</p>';

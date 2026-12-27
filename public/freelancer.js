@@ -25,7 +25,11 @@
         }
         const ethereum = window.ethereum;
         if (!ethereum?.request) {
-          status.innerHTML = 'MetaMask was not found in this browser. <a href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Install MetaMask ↗</a> and reload this page.';
+          // Phone browsers have no MetaMask: reopen this page inside the MetaMask app's own browser.
+          status.innerHTML = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+            ? 'Phone browsers can\'t reach MetaMask. <a data-metamask-app>Open this page in the MetaMask app</a> and sign in to VeriGig there.'
+            : 'MetaMask was not found in this browser. <a href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Install MetaMask ↗</a> and reload this page.';
+          status.querySelector("[data-metamask-app]")?.setAttribute("href", "https://metamask.app.link/dapp/" + location.host + location.pathname + location.search);
           return;
         }
         say("Approve the connection in MetaMask…");
@@ -47,6 +51,72 @@
       }
     });
   }
+
+  // ---------- Wallet panel: Sepolia balances and recent transfers (wallet-activity.js) ----------
+  // Built with textContent only: addresses and amounts come from the blockchain, not from VeriGig.
+  for (const panel of document.querySelectorAll("[data-wallet-activity]")) {
+    const el = (tag, text, className) => {
+      const node = document.createElement(tag);
+      if (text != null) node.textContent = text;
+      if (className) node.className = className;
+      return node;
+    };
+    const trim = value => {
+      const [whole, part = ""] = String(value ?? "0").split(".");
+      const digits = part.slice(0, 4).replace(/0+$/, "");
+      return digits ? whole + "." + digits : whole;
+    };
+    const shortAddress = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "unknown";
+    fetch("/dashboard/wallet/activity", { headers: { Accept: "application/json" } })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => {
+        if (!data) return;            // not set up, or temporarily unavailable: keep the card as it was
+        const balances = el("p");
+        balances.append("Sepolia balance: ", el("b", trim(data.eth) + " ETH"));
+        if (data.lowGas) balances.append(" ", el("span", "Low gas", "vg-pill gold"));
+        if (data.token) balances.append(" · Test credits: ", el("b", trim(data.token.balance) + " " + data.token.symbol));
+        panel.append(balances);
+        if (data.lowGas) panel.append(el("p", "Add Sepolia ETH from a faucet before escrow transactions: each one needs a little gas.", "vg-hint"));
+        if (panel.hasAttribute("data-balances-only")) {
+          panel.hidden = false;
+          return;
+        }
+        if (data.transfers.length) {
+          panel.append(el("p", "Recent activity", "vg-hint"));
+          for (const t of data.transfers) {
+            const row = el("div", null, "vg-line");
+            const info = el("div");
+            const amount = t.value == null ? t.asset : trim(t.value) + " " + t.asset;
+            info.append(el("b", (t.direction === "in" ? "Received " : "Sent ") + amount));
+            const when = t.at ? new Date(t.at).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" }) : "";
+            info.append(el("small", (t.direction === "in" ? " from " : " to ") + shortAddress(t.counterparty) + (when ? " · " + when : "")));
+            const link = el("a", "View ↗");
+            link.href = data.explorer + "/tx/" + encodeURIComponent(t.hash);
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            row.append(info, link);
+            panel.append(row);
+          }
+        } else panel.append(el("p", "No Sepolia transfers for this wallet yet.", "vg-hint"));
+        panel.hidden = false;
+      })
+      .catch(() => {});
+  }
+
+  // ---------- Preview before signing (escrow-preview.js) ----------
+  // For the Sepolia escrow buttons: dry-run a transaction from the linked wallet before MetaMask
+  // opens. Resolves to { ok, reason, gas, costEth }, or null if the preview is unavailable, in
+  // which case the caller should let the user continue in MetaMask as usual.
+  window.vgPreviewTransaction = async (csrf, tx) => {
+    try {
+      const response = await fetch("/dashboard/wallet/preview", { method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ csrf, to: tx.to, data: tx.data || "0x", value: tx.value || "0x0" }) });
+      return response.ok ? await response.json() : null;
+    } catch {
+      return null;
+    }
+  };
 
   // ---------- Edit Freelancer Profile: photo and skill tags ----------
   const form = document.getElementById("freelancer-profile") || document.getElementById("client-profile");

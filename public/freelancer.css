@@ -324,6 +324,15 @@ a.vg-pill:hover,.vg-home button[data-open=edit-skills]:not(.black):hover { text-
 .vg-escrow-list .work-page { margin:0 }
 .vg-wallet code { font-size:12px; background:var(--bg); padding:2px 6px; border-radius:6px }
 .vg-wallet [data-wallet-status]:empty { display:none }
+.vg-wallet-setup { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:10px 0 }
+.vg-wallet-setup h3 { font-size:12.5px; margin:0 0 6px }
+.vg-wallet-setup ol { list-style:none; margin:0; padding:0; display:grid; gap:8px }
+.vg-wallet-setup li { display:grid; grid-template-columns:18px minmax(0,1fr); gap:2px 8px; font-size:12px; align-items:start }
+.vg-wallet-setup li>i { font-style:normal; font-weight:700; color:var(--muted) }
+.vg-wallet-setup li.is-done>i { color:#0f8a5f }
+.vg-wallet-setup li.is-done b { font-weight:550; color:var(--muted) }
+.vg-wallet-setup li>div { display:grid; gap:4px; justify-items:start }
+.vg-wallet-setup li small { color:var(--muted); font-size:11.5px }
 .vg-seg { display:inline-flex; padding:3px; gap:2px; border:1px solid var(--line); border-radius:11px; background:var(--panel) }
 .vg-seg a { padding:6px 12px; border-radius:8px; font-size:11.5px; color:var(--muted); text-decoration:none; font-weight:550 }
 .vg-seg a[aria-current=page] { background:#eef2ff; color:#453ae0 }
@@ -893,3 +902,167 @@ dialog.vg-mod-dispute { width:min(680px, calc(100vw - 32px)) }
   .vg-booking-actions .vg-btn { width:100%; justify-content:center }
   .vg-booking-tools form { max-width:none }
 }
+
+/* ---------- MetaMask Wallet page (wallet-page.js) ---------- */
+.vg-walletpage .vg-wp-main { display:grid; gap:14px; min-width:0 }
+.vg-walletpage .vg-side > * + * { margin-top:14px }
+.vg-walletpage .vg-metrics { margin:0 }
+@keyframes vg-wp-rise { from { opacity:0; transform:translateY(12px) } to { opacity:1; transform:none } }
+.vg-wp-rise { animation:vg-wp-rise .5s cubic-bezier(.2,.7,.2,1) both; animation-delay:calc(var(--i, 0) * 60ms) }
+.vg-walletpage .vg-metrics .vg-metric strong { font-variant-numeric:tabular-nums }
+
+/* Hero: the dark wallet card */
+.vg-wp-hero { position:relative; overflow:hidden; color:#f4f4fb; border:0; padding:20px 22px;
+  background:radial-gradient(120% 140% at 100% 0%, #4f46e5 0%, #2a2380 38%, #14132b 78%) }
+.vg-wp-hero::after { content:""; position:absolute; inset:0; pointer-events:none;
+  background:linear-gradient(105deg, transparent 35%, rgba(255,255,255,.09) 50%, transparent 65%); transform:translateX(-100%);
+  animation:vg-wp-sheen 3.2s ease-in-out 1s 1 both }
+@keyframes vg-wp-sheen { to { transform:translateX(100%) } }
+.vg-wp-hero-top { display:flex; align-items:center; gap:12px }
+.vg-wp-hero-top > div { display:grid; gap:2px; min-width:0; flex:1 }
+.vg-wp-hero-top small { color:#c9c7f3; font-size:11.5px }
+.vg-wp-hero-top b { font-size:17px; letter-spacing:-.3px }
+.vg-wp-fox { display:grid; place-items:center; width:42px; height:42px; border-radius:12px; background:rgba(255,255,255,.12); flex:none }
+.vg-wp-fox svg { width:22px; height:22px; fill:none; stroke:#fff; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.vg-wp-status { display:inline-flex; align-items:center; gap:6px; font-size:11.5px; font-weight:650; padding:5px 10px; border-radius:20px;
+  background:rgba(18,183,106,.18); color:#7ef0b8; flex:none }
+.vg-wp-status i { width:7px; height:7px; border-radius:50%; background:currentColor; box-shadow:0 0 0 0 currentColor; animation:vg-wp-pulse 2s infinite }
+.vg-wp-status.off { background:rgba(247,144,9,.18); color:#fdc770 }
+.vg-wp-status.off i { animation:none }
+@keyframes vg-wp-pulse { 0% { box-shadow:0 0 0 0 rgba(126,240,184,.6) } 70% { box-shadow:0 0 0 7px rgba(126,240,184,0) } 100% { box-shadow:0 0 0 0 rgba(126,240,184,0) } }
+.vg-wp-address { display:flex; align-items:center; gap:8px; margin-top:16px; flex-wrap:wrap }
+.vg-wp-address code { font-size:13px; letter-spacing:.2px; background:rgba(0,0,0,.25); color:#fff; padding:8px 11px; border-radius:10px;
+  min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1 1 260px }
+.vg-home .vg-wp-copy { font:inherit; font-size:12px; font-weight:600; color:#fff; background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.18);
+  padding:7px 12px; border-radius:10px; cursor:pointer; transition:background .2s, transform .15s; flex:none }
+.vg-home .vg-wp-copy:hover { background:rgba(255,255,255,.22) }
+.vg-home .vg-wp-copy:active { transform:scale(.96) }
+.vg-home .vg-wp-copy.is-done { background:rgba(18,183,106,.35); border-color:transparent }
+.vg-home .vg-wp-hero p.vg-wp-linked { margin-top:8px; color:#c9c7f3; font-size:12px }
+.vg-wp-balances { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:10px; margin-top:16px }
+.vg-wp-balances > div { background:rgba(255,255,255,.08); border-radius:12px; padding:10px 12px; display:grid; gap:4px; min-width:0 }
+.vg-wp-balances small { color:#c9c7f3; font-size:11px }
+.vg-wp-balances b { font-size:15px; font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-height:20px }
+.vg-home .vg-wp-hero p.vg-wp-warn { margin-top:12px; font-size:12px; color:#3d2a00; background:#fdc770; padding:8px 11px; border-radius:10px }
+
+/* Skeletons and the pop-in when live data arrives */
+.vg-skel { display:block; height:12px; width:100%; border-radius:6px; position:relative; overflow:hidden; background:#ecebf3 }
+.vg-skel::after { content:""; position:absolute; inset:0; transform:translateX(-100%);
+  background:linear-gradient(90deg, transparent, rgba(255,255,255,.65), transparent); animation:vg-skel 1.3s ease-in-out infinite }
+@keyframes vg-skel { to { transform:translateX(100%) } }
+.vg-wp-hero .vg-skel { background:rgba(255,255,255,.14); height:16px; width:80%; margin-top:2px }
+.vg-wp-hero .vg-skel::after { background:linear-gradient(90deg, transparent, rgba(255,255,255,.22), transparent) }
+.vg-skel.short { width:55% }
+.vg-skel.amount { width:70px; height:14px; flex:none }
+.vg-skel-dot { width:34px; height:34px; border-radius:10px; flex:none }
+.vg-skel-row { display:flex; align-items:center; gap:12px; padding:10px 2px }
+.vg-skel-row > span { display:grid; gap:7px; flex:1 }
+.vg-skel-row + .vg-skel-row { border-top:1px solid var(--line) }
+@keyframes vg-wp-pop { from { opacity:0; transform:translateY(4px) } to { opacity:1; transform:none } }
+.vg-wp-pop { animation:vg-wp-pop .35s ease both }
+
+/* Transaction history */
+.vg-wp-history > .vg-rowline { margin-bottom:12px }
+.vg-wp-history .vg-hint, .vg-wp-live .vg-hint { margin-top:3px }
+.vg-wp-tools { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:10px }
+.vg-wp-tools .vg-chip { display:inline-flex; gap:6px; align-items:center; font:inherit; font-size:11.5px; font-weight:600; color:inherit; transition:background .2s, color .2s, border-color .2s }
+.vg-wp-tools .vg-chip span { font-size:10.5px; color:var(--muted); font-weight:600 }
+.vg-wp-tools .vg-chip[aria-pressed=true] { background:#463be6; color:#fff; border-color:#463be6 }
+.vg-wp-tools .vg-chip[aria-pressed=true] span { color:#d9d6ff }
+.vg-wp-search { flex:1 1 220px; max-width:300px }
+.vg-wp-search input { width:100%; box-sizing:border-box; font:inherit; font-size:12.5px; padding:8px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel);
+  transition:border-color .2s, box-shadow .2s }
+.vg-wp-search input:focus { outline:none; border-color:#463be6; box-shadow:0 0 0 3px rgba(70,59,230,.14) }
+.vg-tx-list { list-style:none; margin:0; padding:0 }
+.vg-tx-item + .vg-tx-item { border-top:1px solid var(--line) }
+@keyframes vg-tx-in { from { opacity:0; transform:translateX(-6px) } to { opacity:1; transform:none } }
+.vg-tx-item.is-in { animation:vg-tx-in .3s ease both; animation-delay:var(--d, 0ms) }
+.vg-tx summary, .vg-live-row { display:flex; align-items:center; gap:12px; padding:11px 6px; cursor:pointer; border-radius:10px; list-style:none;
+  transition:background .2s; color:inherit }
+.vg-tx summary::-webkit-details-marker { display:none }
+.vg-tx summary:hover, .vg-live-row:hover { background:#f6f5fb }
+.vg-tx summary:focus-visible, .vg-live-row:focus-visible { outline:2px solid #463be6; outline-offset:1px }
+.vg-tx-icon { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; flex:none; font-size:15px; font-weight:700;
+  background:#efeefb; color:#463be6 }
+.vg-tx-icon[data-dir=in] { background:#e6f7ee; color:#067647 }
+.vg-tx-icon[data-dir=out] { background:#fdeceb; color:#b42318 }
+.vg-tx-main { display:grid; gap:2px; min-width:0; flex:1 }
+.vg-tx-main b { font-size:13px; font-weight:650 }
+.vg-tx-main small { color:var(--muted); font-size:11.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-tx-side { display:grid; justify-items:end; gap:4px; flex:none }
+.vg-tx-side strong, .vg-live-row > strong { font-size:13.5px; font-variant-numeric:tabular-nums; white-space:nowrap }
+strong[data-dir=in] { color:#067647 }
+.vg-walletpage .sr-only { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap }
+strong[data-dir=out] { color:#b42318 }
+.vg-tx-chevron { color:var(--muted); font-size:18px; transition:transform .25s ease; flex:none; width:12px; text-align:center }
+.vg-tx[open] .vg-tx-chevron { transform:rotate(90deg) }
+.vg-tx[open] summary { background:#f6f5fb }
+@keyframes vg-tx-open { from { opacity:0; transform:translateY(-4px) } to { opacity:1; transform:none } }
+.vg-tx[open] > .vg-tx-details, .vg-tx[open] > .vg-tx-links { animation:vg-tx-open .28s ease both }
+.vg-tx-details { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px 18px; margin:6px 6px 0 52px; padding:12px 14px;
+  background:var(--bg, #f7f6f2); border-radius:12px; font-size:12px }
+.vg-tx-details > div { min-width:0 }
+.vg-tx-details dt, .vg-wp-facts dt { color:var(--muted); font-size:11px; margin-bottom:2px }
+.vg-tx-details dd, .vg-wp-facts dd { margin:0; overflow-wrap:anywhere }
+.vg-tx-details code { font-size:11.5px; word-break:break-all }
+.vg-tx-links { display:flex; gap:8px; justify-content:flex-end; flex-wrap:wrap; margin:10px 6px 12px 52px }
+.vg-home .vg-tx-links .vg-btn { padding:7px 12px; font-size:12px }
+.vg-home .vg-tx-more { width:100%; margin-top:10px }
+.vg-tx-none { padding:16px 0; text-align:center }
+
+/* On-chain activity */
+.vg-wp-live > .vg-rowline { margin-bottom:8px; align-items:flex-start }
+.vg-live-row { text-decoration:none; animation:vg-wp-pop .35s ease both; animation-delay:var(--d, 0ms) }
+.vg-live-row + .vg-live-row { border-top:1px solid var(--line); border-radius:0 }
+
+/* Side cards */
+.vg-wp-facts { display:grid; gap:10px; margin:10px 0 0; font-size:12.5px }
+.vg-wp-facts code { font-size:12px }
+.vg-wp-safety ul { margin:10px 0 0; padding-left:18px; display:grid; gap:6px; font-size:12.5px; color:var(--muted) }
+.vg-walletpage .vg-wallet { margin:0 }
+
+/* Copy toast */
+.vg-wp-toast { position:fixed; left:50%; bottom:24px; z-index:50; transform:translate(-50%, 16px); opacity:0; pointer-events:none;
+  background:#111118; color:#fff; font-size:12.5px; font-weight:600; padding:10px 16px; border-radius:12px; box-shadow:0 10px 30px rgba(0,0,0,.18);
+  transition:opacity .25s ease, transform .25s ease }
+.vg-wp-toast.is-on { opacity:1; transform:translate(-50%, 0) }
+
+@media (max-width:720px) {
+  .vg-wp-hero { padding:16px }
+  .vg-wp-balances { grid-template-columns:1fr 1fr }
+  .vg-wp-balances > div:last-child { grid-column:1 / -1 }
+  .vg-wp-search { max-width:none }
+  .vg-tx-details { grid-template-columns:1fr; margin-left:0 }
+  .vg-tx-links { margin-left:0 }
+  .vg-tx summary, .vg-live-row { gap:10px; padding:10px 2px }
+  .vg-tx-side .vg-pill { display:none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .vg-wp-rise, .vg-wp-pop, .vg-live-row, .vg-tx-item.is-in, .vg-tx[open] > * { animation:none !important }
+  .vg-wp-hero::after, .vg-skel::after, .vg-wp-status i { animation:none !important }
+  .vg-wp-toast, .vg-tx-chevron { transition:none }
+}
+
+/* Wallet page: transaction pages */
+.vg-tx-pager { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; flex-wrap:wrap }
+.vg-tx-pager[hidden], .vg-tx-range[hidden] { display:none }
+.vg-home .vg-tx-pager .vg-btn:disabled { opacity:.45; cursor:default; filter:none }
+.vg-tx-pages { display:flex; gap:4px; align-items:center }
+.vg-tx-num { font:inherit; font-size:12px; font-weight:600; min-width:32px; height:32px; padding:0 8px; border-radius:9px; border:1px solid var(--line);
+  background:var(--panel); color:inherit; cursor:pointer; transition:background .2s, color .2s, border-color .2s, transform .15s }
+.vg-tx-num:hover { border-color:#463be6 }
+.vg-tx-num:active { transform:scale(.95) }
+.vg-tx-num[aria-current=page] { background:#463be6; border-color:#463be6; color:#fff }
+.vg-tx-gap { color:var(--muted); padding:0 2px }
+.vg-home p.vg-tx-range { text-align:center; margin-top:8px }
+
+/* Client dashboard: Recent transactions */
+.vg-client .vg-rate-card + .vg-recent-card, .vg-client .vg-feed ~ .vg-recent-card { margin-top:13px }
+.vg-recent-card > .vg-rowline { margin-bottom:6px }
+.vg-recent-list { display:grid }
+.vg-recent-tx { display:flex; align-items:center; gap:12px; padding:10px 6px; border-radius:10px; color:inherit; transition:background .2s }
+.vg-recent-tx:hover { background:#f6f5fb }
+.vg-recent-tx + .vg-recent-tx { border-top:1px solid var(--line); border-radius:0 }
+.vg-recent-tx > strong { font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap }
+@media (max-width:720px) { .vg-tx-pager > .vg-btn { flex:1 } .vg-tx-pages { order:-1; width:100%; justify-content:center } }
+.vg-home .vg-rate-card + .vg-recent-card, .vg-home .vg-requests + .vg-recent-card, .vg-home .vg-feed + .vg-recent-card { margin-top:13px }

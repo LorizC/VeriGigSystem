@@ -162,6 +162,9 @@ app.use("/dashboard/documents", express.json({ limit: "14mb" }));
 app.use("/dashboard/wallet", express.json({ limit: "4kb" }));
 app.use("/dashboard/attachments", express.json({ limit: "7mb" }));
 app.use("/assets", express.static("public"));
+// Alchemy escrow webhook: before sessions and CSRF, since Alchemy signs the raw body instead.
+require("./alchemy-webhook").install(app);
+require("./escrow-sync").install(app);
 app.get("/api/marketplace-stats", async (req, res) => {
   const now = new Date();
   const [registered, verified, [reviews]] = await Promise.all([
@@ -1620,6 +1623,7 @@ const ready = (async () => {
   await Pending.init();
   const maintenance = () => operations.cleanup(Settings, preview ? null : transport).catch(err => console.error("Retention update failed", err.name));
   setInterval(maintenance, 60000).unref();
+  require("./escrow-sync").schedule();
   await maintenance();
   dummyHash = await bcrypt.hash(token(), 12);
   if (!process.env.VERCEL && require.main === module) {

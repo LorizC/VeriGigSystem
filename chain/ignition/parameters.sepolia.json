@@ -1,0 +1,8 @@
+{
+  "VeriGig": {
+    "arbiter": "0xB2B28D42aed65a6e55Ecd5662500E84B14A18171",
+    "treasury": "0xE4aD2676E7b67be68E452286B3BAC24a740a9Ac5",
+    "feePercent": 10,
+    "reviewPeriod": 604800
+  }
+}

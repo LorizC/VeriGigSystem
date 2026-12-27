@@ -145,6 +145,7 @@ async function projects(Job, user) {
 async function load({ Job, user, section, query, config, market }) {
   if (user.role !== "client") return null;
   const base = { verified: user.emailVerified !== false };
+  if (section === "wallet") return { ...base, wallet: await require("./wallet-page").load(Job, user) };
   if (section === "overview") {
     const [sums, open, submitted, items] = await Promise.all([
       escrowSums(Job, user.id),
@@ -176,7 +177,8 @@ async function load({ Job, user, section, query, config, market }) {
     const workerNames = await privacy.profiles(Job, user, [...mine, ...activeProjects].map(job => job.worker || job.invited).filter(Boolean));
     const toRate = await require("./rate-card").pending(user);
     const rateNames = await privacy.profiles(Job, user, toRate.map(job => job.worker));
-    return { ...base, sums, open, proposals, submitted, names, talent, months, toRate, rateNames,
+    const wallet = await require("./wallet-page").load(Job, user, 5);
+    return { ...base, sums, open, proposals, submitted, names, talent, months, toRate, rateNames, wallet,
       activeProjects, mine, workerNames, total: current.length,
       counts: countGroups(items) };
   }
@@ -217,7 +219,9 @@ async function load({ Job, user, section, query, config, market }) {
     // Files attached to proposals, described once for the page.
     const files = new Map((await require("./attachments").describe((market?.rows || []).flatMap(job => job.applications.flatMap(a => a.files || []))))
       .map(f => [f.id, f]));
-    return { ...base, stats: await freelancerStats(Job, ids), views, files };
+    // With the Sepolia escrow on, both sides need a linked wallet before a hire (chain-escrow.hireWallets).
+    const wallets = await require("./chain-escrow").linked([...ids, user.id]);
+    return { ...base, stats: await freelancerStats(Job, ids), views, files, wallets };
   }
   if (section === "contracts") {
     const [sums, recent, groups] = await Promise.all([escrowSums(Job, user.id), releases(Job, user.id, 4),
@@ -353,7 +357,7 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatarHtml,
     <a class="vg-logo" href="/dashboard"><b>V</b>VeriGig</a>
     <nav aria-label="Main navigation">${links.map(([id, label]) =>
       `<a href="${id === "overview" ? "/dashboard" : "/dashboard/" + id}" data-section="${id}" ${current === id ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
-    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/account#wallet" title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
+    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/wallet"${section === "wallet" ? ' aria-current="page"' : ""} title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
     <a class="vg-msg-link" href="/dashboard/inbox" aria-label="Messages${dmUnread ? `, ${dmUnread} unread` : ""}" ${section === "inbox" ? 'aria-current="page"' : ""}>${icon("chat")}${dmUnread ? `<span class="vg-msg-count" aria-hidden="true">${dmUnread > 9 ? "9+" : dmUnread}</span>` : ""}</a>
     <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"${section === "notifications" ? " data-current" : ""} ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
     <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar"${fromMenu ? " data-current" : ""}>${avatarHtml}<span aria-hidden="true">▾</span></button>
@@ -424,7 +428,7 @@ function listingForm(ctx, job = null) {
       data-skill-options="${esc(JSON.stringify(skillPicker.options))}" ${skillPicker.free ? "data-skill-free" : ""} data-skill-suggest></label>
     <label>City (optional)<input type="text" name="city" maxlength="80" value="${value("city")}" placeholder="Leave blank for remote work"></label>
     ${many ? milestoneFields(ctx, job, locked) : ""}
-    ${config.pauseEscrow && !job?.prefund ? "" : `<fieldset class="vg-prefund"><legend>Escrow Prefunding (optional)</legend>
+    ${(config.pauseEscrow || require("./chain-escrow").enabled()) && !job?.prefund ? "" : `<fieldset class="vg-prefund"><legend>Escrow Prefunding (optional)</legend>
       <label class="vg-check"><input type="checkbox" name="prefund" value="1" ${job?.prefund?.state === "Held" ? "checked" : ""}${lock}>
         <span><b>Prefund the first milestone now</b>
         <small>Deposit the first milestone’s share of the budget in test credits. Freelancers see your listing as <b>Escrow Prefunded</b> and can filter for it. It funds the first milestone automatically when you hire, and is refunded if you close the listing or it expires.</small></span></label>
@@ -639,6 +643,7 @@ function home(ctx) {
         <article class="vg-card vg-review-card" data-feed-only="talent"><div class="vg-rowline vg-between"><h2>Proposals to Review</h2>${pill(proposals + " waiting", proposals ? "violet" : "")}</div>
           ${reviewRows || `<p class="vg-empty">${open.length ? "No proposals on your open projects yet." : "You have no open projects."} <a href="/dashboard/postings">My Projects</a></p>`}</article>
         ${require("./rate-card").card(extra.toRate, { esc, csrf: ctx.csrf, client: true, names: extra.rateNames, money: (v, c) => money(v, c || currency), tab: "talent" })}
+        ${require("./wallet-page").recent(ctx, extra.wallet, "talent")}
       </div>
       <div class="vg-side">
         <h2>Active Projects</h2>
@@ -647,7 +652,7 @@ function home(ctx) {
           `<article class="vg-card vg-dark"><span class="vg-pill mint">Escrow Protected</span><h2>No active projects</h2>
             <p>Projects appear here once you select a freelancer or a booking is accepted.</p>
             <a class="vg-btn" href="/dashboard/postings">My Projects →</a></article>`}
-        ${walletCard(user, ctx.csrf, esc, { title: "MetaMask Funding Wallet", client: true })}
+        ${walletCard(user, ctx.csrf, esc, { title: "MetaMask Funding Wallet", client: true, transfers: false })}
       </div>
     </div>
   </section>`;
@@ -812,6 +817,16 @@ function proposalDialogs(job, a, view, { esc, csrf, config }) {
     </form></dialog>`;
 }
 
+// The Hire button's place when a wallet is missing on the Sepolia escrow: the client is sent to link
+// theirs; for a freelancer without one, the button waits. Empty when hiring can go ahead.
+function hireBlock(wallets, me, worker, view, esc) {
+  if (!wallets) return "";
+  if (!wallets.has(String(me))) return '<a class="vg-btn" href="/dashboard/account#wallet">Link MetaMask to hire →</a>';
+  if (!wallets.has(String(worker))) return `<span class="vg-btn" aria-disabled="true" title="Escrow runs on Sepolia, so the freelancer needs a wallet to be paid">Hire</span>
+    <small class="vg-hint">Waiting for ${esc(view?.name || "this freelancer")} to link MetaMask. Send them a message to ask.</small>`;
+  return "";
+}
+
 function applicants(ctx) {
   const { esc, csrf, config, market, extra } = ctx;
   const currency = config.currency;
@@ -839,9 +854,9 @@ function applicants(ctx) {
           ${view ? `<a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a><a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>` : ""}
           <button type="button" class="vg-btn light danger" data-open="reject-${job._id}-${a.applicant}">Reject</button>
           <button type="button" class="vg-btn light" data-open="offer-${job._id}-${a.applicant}">${a.offer?.state === "Pending" ? "Change offer" : "Make an offer"}</button>
-          <form method="post" action="/dashboard/jobs">
+          ${hireBlock(extra.wallets, ctx.user.id, a.applicant, view, esc) || `<form method="post" action="/dashboard/jobs">
             ${hidden(esc, "csrf", csrf)}${hidden(esc, "action", "select")}${hidden(esc, "job", job._id)}${hidden(esc, "block", 0)}${hidden(esc, "worker", a.applicant)}
-            <button class="vg-btn" data-confirm="Hire ${esc(view?.name || "this freelancer")} for “${esc(job.title)}”${a.offer?.state === "Accepted" ? ` at the agreed ${money(a.offer.amount, job.currency || currency)}` : ""}? This closes the listing to other proposals and opens its milestones in escrow.">${a.offer?.state === "Accepted" ? "Hire at " + money(a.offer.amount, job.currency || currency) : "Hire"}${index === 0 && open.length > 1 ? " · Top match" : ""}</button></form>
+            <button class="vg-btn" data-confirm="Hire ${esc(view?.name || "this freelancer")} for “${esc(job.title)}”${a.offer?.state === "Accepted" ? ` at the agreed ${money(a.offer.amount, job.currency || currency)}` : ""}? This closes the listing to other proposals and opens its milestones in escrow.">${a.offer?.state === "Accepted" ? "Hire at " + money(a.offer.amount, job.currency || currency) : "Hire"}${index === 0 && open.length > 1 ? " · Top match" : ""}</button></form>`}
         </div>
         ${proposalDialogs(job, a, view, { esc, csrf, config })}</div>`).join("")}</div>
       ${rejected.length ? `<details class="vg-rejected"><summary>Rejected proposals (${rejected.length})</summary>

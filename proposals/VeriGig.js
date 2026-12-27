@@ -2,9 +2,10 @@ const pages = {
   gigs: ["Find gigs", "search"], projects: ["My projects", "Projects"],
   earnings: ["Earnings", "wallet"], credentials: ["Credentials", "shield"],
   skills: ["My Skills", "list"], "edit-profile": ["Edit Freelancer Profile", "profile"], preview: ["Public Preview", "profile"],
+  wallet: ["MetaMask Payout Wallet", "wallet"],
 };
 // Pages drawn by freelancer-pages.js from its own data.
-const custom = ["skills", "edit-profile", "preview"];
+const custom = ["skills", "edit-profile", "preview", "wallet"];
 
 const open = id => ({ owner: { $ne: id }, state: "Open",
   $or: [{ expires: null }, { expires: { $gt: new Date() } }] });
@@ -72,6 +73,7 @@ function render(context, tools = {}) {
   if (section === "skills") return fp.skills(context);
   if (section === "edit-profile") return fp.editProfile(context);
   if (section === "preview") return fp.preview(context, tools.icon);
+  if (section === "wallet" && context.extra?.wallet) return require("../wallet-page").render(context);
   if (section === "earnings") return fp.analytics(context);
   if (section === "projects") return fp.projects(context, projectGroups);
   const gigs = section === "gigs", earnings = section === "earnings";

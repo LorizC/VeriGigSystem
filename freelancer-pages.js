@@ -147,6 +147,7 @@ async function load({ Job, user, section, query, config, market, session }) {
   const docCount = counts.reduce((sum, row) => sum + row.count, 0);
   const verified = await require("./credentials").verified(user.id);
   const base = { docCount, verified: !!verified };
+  if (section === "wallet") return { ...base, wallet: await require("./wallet-page").load(Job, user) };
   if (section === "applications") {
     const mine = (market?.rows || []).flatMap(job => job.applications.filter(a => a.applicant === user.id).flatMap(a => a.files || []));
     return { ...base, files: new Map((await attachments.describe(mine)).map(f => [f.id, f])) };
@@ -289,14 +290,27 @@ const metric = (label, value, detail, tone, href) => `<${href ? `a href="${href}
   ${label}<strong>${value}</strong>${pill(detail, tone)}</${href ? "a" : "div"}>`;
 const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 
-function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false, actions = "" } = {}) {
+function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false, actions = "", activity = true, transfers = !client } = {}) {
   const address = user.wallet?.address;
+  const escrowChain = require("./chain-escrow");
+  const onchain = escrowChain.enabled();
+  // Sepolia escrow: a setup checklist (public/escrow-wallet.js fills it in): MetaMask, link, network,
+  // account, gas, and for clients test credits. It replaces the faucet button that used to sit here.
+  const token = /^0x[0-9a-fA-F]{40}$/.test(process.env.TOKEN_ADDRESS || "") ? process.env.TOKEN_ADDRESS : "";
+  const setup = onchain ? `<section class="vg-wallet-setup" data-wallet-setup data-chain-id="${escrowChain.CHAIN_ID}" data-linked="${esc(address || "")}"
+      data-token="${token}" data-role="${client ? "client" : "freelancer"}" aria-label="Escrow wallet setup" hidden>
+      <h3>Ready for escrow?</h3><ol data-setup-steps></ol></section>` : "";
   return `<article class="vg-card vg-wallet" ${id ? `id="${id}"` : ""} data-csrf="${csrf}">
     <div class="vg-rowline vg-between"><h2>${title}</h2>${address ? pill("Connected", "mint") : pill("Not linked", "gold")}</div>
     ${address ? `<p>Address: <code title="${esc(address)}">${esc(short(address))}</code></p>` :
       `<p>${client ? "Link MetaMask to show freelancers the address your escrow deposits are recorded against." : "Link MetaMask to show your payout address to clients and on payout receipts."}</p>`}
-    <p class="vg-hint">${client ? "Escrow on VeriGig is simulated. Deposits use test credits recorded against this address, and no real funds or gas are used." :
+    <p class="vg-hint">${onchain ? (client ? "Escrow runs on the Sepolia test network. Deposits lock vCRD test credits in the VeriGig escrow contract from this wallet; each step costs a little Sepolia ETH for gas. Test credits have no cash value." :
+        "Escrow runs on the Sepolia test network. Approved milestones release vCRD test credits from the escrow contract to this wallet. Test credits have no cash value.") :
+      client ? "Escrow on VeriGig is simulated. Deposits use test credits recorded against this address, and no real funds or gas are used." :
       "Escrow on VeriGig is simulated. Approved milestones release test credits recorded against this address, and no real funds or gas are used."}</p>
+    ${setup}
+    ${address && activity ? `<div class="vg-wallet-activity" data-wallet-activity${transfers ? "" : " data-balances-only"} hidden></div>` : ""}
+    ${address && activity && !transfers ? '<p class="vg-hint"><a class="vg-link" href="/dashboard/wallet">View wallet transactions →</a></p>' : ""}
     <div class="vg-rowline">
       <button type="button" class="vg-btn ${address ? "light" : ""}" data-wallet="connect">${address ? "Switch Wallet" : "Connect MetaMask"}</button>
       ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}${actions}
@@ -922,9 +936,12 @@ function escrowBoard(ctx, controls, role = "freelancer") {
   const groups = extra.groups || [], project = extra.project;
   const tail = hash => hash ? esc(hash.slice(0, 6) + "…" + hash.slice(-4)) : "";
   const day = date => date ? new Date(date).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric" }) : "";
-  const done = m => ["Completed", "Resolved"].includes(m.state);
+  // Refunded: a Sepolia milestone the freelancer handed back (refundByFreelancer).
+  const done = m => ["Completed", "Resolved", "Refunded"].includes(m.state);
   const names = { fund: "Deposit locked", accept: client ? "Released to freelancer" : "Released to you", resolve: "Settled by moderator", dispute: "Dispute opened",
     withdrawDispute: "Dispute withdrawn", dismiss: "Dispute closed by moderator", migrateClose: "Older escrow contract closed",
+    create: "Escrow contract created", deliver: "Work submitted", revise: "Changes requested", claimAfterReview: client ? "Released after the review window" : "Collected after the review window",
+    refundByFreelancer: client ? "Refunded to you by the freelancer" : "Refunded to the client",
     migrateFund: "Re-locked in current contract", migrateDeliver: "Submission carried over",
     dropFreeze: "Frozen to drop the project", dropRefund: client ? "Refunded to you (project dropped)" : "Refunded to the client (project dropped)" };
   const pay = m => money(m.budget, m.currency || currency);
@@ -934,16 +951,18 @@ function escrowBoard(ctx, controls, role = "freelancer") {
   const receipt = m => {
     if (!m.chain?.length) return "";
     const id = `receipt-${m._id}`;
-    const value = tx => ["fund", "migrateFund"].includes(tx.action) ? credits(tx.locked, currency) : tx.action === "dropRefund" ? credits(tx.refunded, currency) : tx.released != null ? credits(tx.released, currency) : credits(0, currency);
+    // A refund (drop, freelancer refund, or a 0% settlement) shows what went back to the client.
+    const refundTx = tx => tx.action === "dropRefund" || (tx.refunded > 0 && !tx.released);
+    const value = tx => ["fund", "migrateFund"].includes(tx.action) ? credits(tx.locked, currency) : refundTx(tx) ? credits(tx.refunded, currency) : tx.released != null ? credits(tx.released, currency) : credits(0, currency);
     const rows = m.chain.map(tx => `<section class="vg-txr-tx">
         <div class="vg-txr-title"><b>${esc(names[tx.action] || tx.action)}</b><span class="vg-txr-ok">✓ Success</span></div>
         <dl>
-          <dt>Transaction hash</dt><dd><code>${esc(tx.hash || "")}</code></dd>
+          <dt>Transaction hash</dt><dd><code>${esc(tx.hash || "")}</code>${require("./chain-escrow").explorerTx(tx.network === "sepolia" && tx.hash) ? ` <a href="${esc(require("./chain-escrow").explorerTx(tx.hash))}" target="_blank" rel="noopener noreferrer">View on Etherscan ↗</a>` : ""}</dd>
           <dt>Block</dt><dd>${esc(String(tx.block ?? ""))}</dd>
           <dt>Timestamp</dt><dd>${esc(stamp(tx.at))}</dd>
           <dt>From</dt><dd>${esc(roleName[tx.role] || tx.role || "")} account</dd>
           <dt>To</dt><dd><code>${esc(tx.address || "")}</code> <small>Escrow contract</small></dd>
-          <dt>Value</dt><dd><b>${value(tx)}</b>${["fund", "migrateFund"].includes(tx.action) ? " <small>locked</small>" : tx.action === "dropRefund" ? " <small>refunded</small>" : tx.released != null ? " <small>released</small>" : ""}</dd>
+          <dt>Value</dt><dd><b>${value(tx)}</b>${["fund", "migrateFund"].includes(tx.action) ? " <small>locked</small>" : refundTx(tx) ? " <small>refunded</small>" : tx.released != null ? " <small>released</small>" : ""}</dd>
         </dl></section>`).join("");
     return `<button type="button" class="vg-btn light small" data-dialog="${id}">View Etherscan Receipt</button>
     <dialog class="vg-modal vg-card-form vg-txr" id="${id}" aria-labelledby="${id}-title">
@@ -951,7 +970,8 @@ function escrowBoard(ctx, controls, role = "freelancer") {
         <p>${m.chain.length} ${m.chain.length === 1 ? "transaction" : "transactions"} on this milestone's escrow contract.</p></div>
         <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
       ${rows}
-      <p class="vg-hint">Recorded on VeriGig's local test chain (a simulated Ethereum network) with test credits. It isn't published to Sepolia, so these hashes won't be found on etherscan.io.</p>
+      <p class="vg-hint">${m.network === "sepolia" ? "Recorded on the Ethereum Sepolia test network with vCRD test credits, which have no cash value. Each transaction links to its public Etherscan page." :
+        "Recorded on VeriGig's local test chain (a simulated Ethereum network) with test credits. It isn't published to Sepolia, so these hashes won't be found on etherscan.io."}</p>
       <div class="vg-form-actions"><button type="button" class="vg-btn" data-dismiss>Close</button></div>
     </dialog>`;
   };
@@ -959,6 +979,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
   const status = (m, previous) => {
     if (m.state === "Completed") return pill(client ? "✓ Released" : "✓ Paid", "mint");
     if (m.state === "Resolved") return pill("Settled by moderator", "mint");
+    if (m.state === "Refunded") return pill(client ? "✓ Refunded to you" : "Refunded to client", "blue");
     if (m.state === "Submitted") return pill(client ? "Submitted · Needs your approval" : "Submitted · Waiting for approval", "gold");
     if (m.state === "Revision requested") return pill("Locked · Revision requested", "gold");
     if (m.state === "Disputed") return pill("Disputed · Frozen", "red");
@@ -982,7 +1003,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
     const label = all.length > 1 ? `Milestone ${i + 1} · ${esc(m.name)}` : project.booking ? "Booking" : "Full project payment";
     const amount = `<b>${client ? "Amount" : "Payout"}: ${pay(m)}</b>`;
     let body;
-    if (done(m)) body = `<p>${m.state === "Completed" ? (client ? "You approved this" : "Approved by the client") : "Settled by a moderator"}${last?.at ? " on " + day(last.at) : ""}. Released ${credits(last?.released, currency)}${last?.hash ? ` (Tx ${tail(last.hash)})` : ""}.</p>
+    if (done(m)) body = `<p>${m.state === "Completed" ? (client ? "You approved this" : "Approved by the client") : m.state === "Refunded" ? (client ? "The freelancer refunded this" : "You refunded this") : "Settled by a moderator"}${last?.at ? " on " + day(last.at) : ""}. ${m.state === "Refunded" ? "Refunded " + credits(last?.refunded, currency) : "Released " + credits(last?.released, currency)}${last?.hash ? ` (Tx ${tail(last.hash)})` : ""}.</p>
       <div class="vg-rowline vg-between">${amount}${receipt(m)}</div>`;
     else if (m.state === "Awaiting deposit" && (!client || waits(m, previous))) body = `<p>${waits(m, previous)
         ? `Starts after Milestone ${i}. ${client ? "You deposit it into escrow once that milestone is done." : "The client deposits it into escrow before you begin."}`

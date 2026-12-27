@@ -116,7 +116,9 @@ async function load(Job, user, section, query, config) {
       .select("title owner invited starts state budget currency").sort({ starts: 1 }).lean()]);
   if (next && !profiles.has(client ? next.invited : next.owner))
     for (const [id, view] of await privacy.profiles(Job, user, [client ? next.invited : next.owner], { directory: client })) profiles.set(id, view);
-  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles, prefill, files, schedule, week, weekStart, stats, next, query: { mode, q: query.q } };
+  // With the Sepolia escrow on, accepting a booking needs both wallets linked (chain-escrow.hireWallets).
+  const wallets = await require("./chain-escrow").linked([user.id, ...rows.map(row => client ? row.invited : row.owner)]);
+  return { bookings: true, wallets, search, rows, providers, ratings, page, more, mode, profiles, prefill, files, schedule, week, weekStart, stats, next, query: { mode, q: query.q } };
 }
 
 async function submit(Job, req, res, done) {
@@ -219,10 +221,18 @@ async function submit(Job, req, res, done) {
   const accepting = state === "Awaiting deposit";
   if (accepting && config.requireCredential && !await require("./credentials").verified(user.id))
     return res.status(403).send("Verify a credential before accepting a booking.");
+  // Accepting is the hire: with the Sepolia escrow on, both wallets are saved now (chain-escrow.js).
+  let wallets = { set: {} };
+  if (accepting) {
+    const request = await Job.findOne({ _id: body.job, invited: user.id, state: "Requested" }).select("owner").lean();
+    if (!request) return res.sendStatus(409);
+    wallets = await require("./chain-escrow").hireWallets(request.owner, user.id);
+    if (wallets.problem) return res.status(409).send(wallets.problem);
+  }
   let result;
   try {
     result = await Job.findOneAndUpdate({ _id: body.job, state: "Requested", starts: { $gt: new Date() },
-      [client ? "owner" : "invited"]: user.id }, { $set: { state, ...(accepting && { worker: user.id }) } }, { returnDocument: "after" });
+      [client ? "owner" : "invited"]: user.id }, { $set: { state, ...(accepting && { worker: user.id, ...wallets.set }) } }, { returnDocument: "after" });
   } catch (error) {
     if (error.code === 11000) return res.status(409).send("You already have a booking at this start time.");
     throw error;
@@ -246,6 +256,13 @@ function render({ market: m, user, esc, csrf, config }, icon) {
   const tone = { Requested: "gold", "Awaiting deposit": "blue", "In progress": "blue", Submitted: "gold", "Revision requested": "gold",
     Disputed: "red", Completed: "mint", Withdrawn: "", Declined: "", Expired: "" };
   const label = row => row.state === "Requested" ? (client ? "Waiting for the freelancer" : "Waiting for your answer") : row.state;
+  // Sepolia escrow: accepting opens the escrow, so both wallets must be linked first.
+  const accept = row => !m.wallets ? action(row._id, "acceptBooking", "Accept booking", "")
+    : !m.wallets.has(String(user.id)) ? '<a class="vg-btn small" href="/dashboard/account#wallet">Link MetaMask to accept →</a>'
+    : !m.wallets.has(String(row.owner)) ? '<span class="vg-btn small" aria-disabled="true">Accept booking</span><small class="vg-hint">Waiting for the client to link MetaMask.</small>'
+    : action(row._id, "acceptBooking", "Accept booking", "");
+  const clientWalletHint = row => client && row.state === "Requested" && m.wallets && !m.wallets.has(String(user.id))
+    ? '<p class="vg-hint">Link MetaMask on your <a href="/dashboard/account#wallet">account page</a> so the freelancer can accept: escrow runs on Sepolia.</p>' : "";
   const card = row => {
     const id = client ? row.invited : row.owner;
     const person = m.profiles.get(id);
@@ -255,7 +272,7 @@ function render({ market: m, user, esc, csrf, config }, icon) {
       ? client ? (open ? `<button type="button" class="vg-btn light small" data-dialog="edit-booking-${row._id}">Edit request</button>` : "") +
           action(row._id, "withdrawBooking", "Withdraw request", "light danger", "Withdraw this booking request?")
         : (open ? `<button type="button" class="vg-btn light small" data-dialog="revise-booking-${row._id}">Request changes</button>` : "") +
-          action(row._id, "declineBooking", "Decline", "light", "Decline this booking request?") + action(row._id, "acceptBooking", "Accept booking", "")
+          action(row._id, "declineBooking", "Decline", "light", "Decline this booking request?") + accept(row)
       : ended || ["Completed", "Resolved", "Dropped"].includes(row.state) ? "" : '<a class="vg-btn light small" href="/dashboard/contracts">Open in Escrow →</a>';
     return `<article class="vg-card vg-booking${ended ? " is-ended" : ""}" id="booking-${row._id}">
       <div class="vg-rowline vg-between"><div class="vg-booking-title"><small>${row.bookingType === "today" ? "Same-day booking" : "Scheduled booking"}</small>
@@ -265,6 +282,7 @@ function render({ market: m, user, esc, csrf, config }, icon) {
         <span>${icon("profile")}${client ? "Freelancer" : "Client"}: ${person ? privacy.link(person, esc) : "Private profile"}</span>
         ${person?.showRating ? `<span>${m.ratings.get(id) || "No ratings yet"}</span>` : ""}</div>
       ${row.brief ? `<p class="vg-booking-brief">${esc(row.brief)}</p>` : ""}
+      ${clientWalletHint(row)}
       ${row.state === "Requested" && row.changeRequest?.note ? `<div class="work-revision"><b>${client ? "The freelancer asked for changes" : "You asked for changes"} · ${when(row.changeRequest.at)}</b><p>${esc(row.changeRequest.note)}</p>
         <small>${client ? "Edit the request to send it back. Your edit clears this note." : "Waiting for the client to edit the request."}</small></div>`
         : row.state === "Requested" && row.edited ? `<p class="work-edited">Edited by the client · ${when(row.edited)}</p>` : ""}${require("./attachments").links((row.files || []).map(id => m.files?.get(String(id))).filter(Boolean), esc, { from: person?.name || "Private profile", about: row.title })}

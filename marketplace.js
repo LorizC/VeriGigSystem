@@ -35,9 +35,14 @@ const schema = new mongoose.Schema({
   hiredAt: Date,
   // Dropping accepted work by mutual agreement (see drop.js): who asked, why, and when both agreed.
   // On a multi-milestone project it sits on the posting; each unfinished milestone becomes "Dropped".
-  drop: { _id: false, requestedBy: String, reason: String, at: Date, agreedAt: Date, agreedBy: String }, droppedFrom: String,
+  drop: { _id: false, requestedBy: String, reason: String, at: Date, agreedAt: Date, agreedBy: String, consentTx: String }, droppedFrom: String,
+  // Sepolia escrow (chain-escrow.js): set at hire when ESCROW_MODE=testnet. `network` marks the job as
+  // on-chain; the two wallets are the parties' addresses at hire, which every transaction must come from;
+  // `dealId` is the contract's id for this milestone's deal. Jobs without `network` use the local simulation.
+  network: String, clientWallet: String, workerWallet: String, dealId: String,
   chain: [{ _id: false, action: String, role: String, at: Date, hash: String, raw: String,
-    blockHash: String, block: Number, address: String, locked: Number, released: Number, refunded: Number, feePaid: Number, feePercent: Number }],
+    blockHash: String, block: Number, address: String, locked: Number, released: Number, refunded: Number, feePaid: Number, feePercent: Number,
+    network: String, dealId: String, sentAt: Date, synced: Boolean }],
   dispute: { reason: String, openedBy: String, openedAt: Date, editedAt: Date, from: String, closedBy: String, closedNote: String, closedAt: Date,
     clientEvidence: String, workerEvidence: String, clientFiles: [String], workerFiles: [String],
     clientEvidenceAt: Date, workerEvidenceAt: Date,
@@ -61,8 +66,9 @@ const { execute } = require("./escrow-chain");
 // A selected multi-milestone posting remains the application record. Each milestone
 // gets its own independently funded contract. Stable IDs allow a retry after interruption.
 async function createMilestones(job) {
+  const onchain = job.network ? { network: job.network, clientWallet: job.clientWallet, workerWallet: job.workerWallet } : {};
   for (const step of job.milestones) {
-    await Job.updateOne({ _id: step._id }, { $setOnInsert: { owner: job.owner, worker: job.worker,
+    await Job.updateOne({ _id: step._id }, { $setOnInsert: { owner: job.owner, worker: job.worker, ...onchain,
       parent: String(job._id), state: "Awaiting deposit", budget: step.budget, currency: job.currency,
       category: job.category, skills: job.skills, fee: job.fee, brief: job.brief, title: job.title + " · " + step.title } },
       { upsert: true, timestamps: false });
@@ -72,7 +78,12 @@ async function createMilestones(job) {
 
 // Hiring moves a held prefund into the first milestone's escrow with the same test transaction
 // a manual deposit records. If that can't happen, the prefund is refunded and the client funds it.
+// Sepolia hires can't use a prefund (the contract needs the freelancer first), so it is refunded.
 async function applyPrefund(posting, config) {
+  if (posting.network) {
+    await Job.updateOne({ _id: posting._id, "prefund.state": "Held" }, { $set: { "prefund.state": "Refunded", "prefund.settledAt": new Date() } });
+    return false;
+  }
   const target = posting.milestones?.length
     ? await Job.findOne({ parent: String(posting._id) }).sort({ _id: 1 }).lean()
     : await Job.findById(posting._id).lean();
@@ -196,7 +207,8 @@ async function submit(req, res) {
     if (amounts.some(amount => amount < config.minimumDeposit)) return { error: `Each milestone must be at least ${config.minimumDeposit} credits.` };
     return { milestones: rows.map((row, i) => ({ title: row.title, budget: amounts[i] })) };
   }
-  const wantsPrefund = req.body.prefund === "1";
+  // Prefunding stays on the local simulation, so it is off while new hires go on the Sepolia escrow.
+  const wantsPrefund = req.body.prefund === "1" && !require("./chain-escrow").enabled();
   const firstDeposit = input => input.milestones.length ? input.milestones[0].budget : input.budget;
   if (wantsPrefund && config.pauseEscrow && action === "publish")
     return res.status(409).send("Escrow is temporarily paused, so listings can't be prefunded right now. Post it without prefunding.");
@@ -268,7 +280,8 @@ async function submit(req, res) {
     const files = attachments.ids(req.body.files);
     if (!files || !await attachments.unclaimed(id, files)) return res.status(400).send("Attach the files again: one of them is no longer available.");
     if (!validId(job) || !await Job.exists({ _id: job, worker: id, state: { $in: ["In progress", "Revision requested"] } })) return res.status(409).send("This milestone can't be submitted right now. Refresh the page.");
-    await attachments.claim(id, files, job);
+    // A Sepolia prepare pass (escrow.js) saves nothing, so the files are claimed on the confirming pass.
+    if (!req.body.prepare) await attachments.claim(id, files, job);
     req.delivery = { link: url ? url.href : "", files };
   }
   if (["evidence", "editDispute"].includes(action) && req.body.form === "dispute") {
@@ -333,7 +346,9 @@ async function submit(req, res) {
       $or: [{ expires: null }, { expires: { $gt: new Date() } }] });
     const posting = await Job.findOne(filter).select("milestones budget applications");
     if (!posting) return res.sendStatus(409);
-    update = { $set: { worker, hiredAt: new Date(), state: posting.milestones.length ? "Assigned" : "Awaiting deposit" } };
+    const wallets = await require("./chain-escrow").hireWallets(id, worker);
+    if (wallets.problem) return res.status(409).send(wallets.problem);
+    update = { $set: { worker, hiredAt: new Date(), state: posting.milestones.length ? "Assigned" : "Awaiting deposit", ...wallets.set } };
     // An accepted counter-offer sets the escrow amount, split across the milestones in the same proportions.
     const agreed = posting.applications.find(a => a.applicant === worker)?.offer;
     if (agreed?.state === "Accepted" && agreed.amount && agreed.amount !== posting.budget) {
@@ -735,6 +750,20 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
       }
     }
     if (config.pauseEscrow) body += "<p>Escrow is paused. Disputes and evidence remain available.</p>";
+    // Sepolia jobs: public/escrow-wallet.js finds this marker and sends the job's forms through MetaMask.
+    const onchain = Boolean(job.network);
+    if (onchain) body += `<i hidden data-chain-job="${job._id}"></i>`;
+    if (onchain && job.state === "Awaiting deposit" && job.chain?.length <= 1) {
+      // Two steps on the contract: Create records the terms (Created), Deposit locks the credits (Funded).
+      if (config.pauseEscrow) return body;
+      const created = job.chain?.[0]?.action === "create";
+      if (!client) return body + `<p>${created ? "The escrow contract is created. Waiting for the client's deposit." : "Waiting for the client to create the escrow contract on Sepolia."}</p>`;
+      return body + (created
+        ? form(job, "fund", "Deposit " + job.budget.toLocaleString(config.language) + " vCRD test credits") +
+          '<p class="vg-hint">MetaMask asks twice: once to allow the escrow to take the credits, then to deposit them.</p>'
+        : form(job, "create", "Create escrow contract on Sepolia") +
+          '<p class="vg-hint">Records this milestone\'s amount and freelancer on the Sepolia contract. Nothing is paid yet.</p>');
+    }
     if (!job.chain?.length) {
       if (job.state === "Completed") return body + "<p>Completed before test escrow was enabled.</p>";
       if (config.pauseEscrow) return body;
@@ -742,7 +771,12 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
         job.state === "Submitted" ? "<p>Funding this earlier job requires another submission.</p>" : "") :
         "<p>Waiting for the client to fund the milestone.</p>");
     }
-    if (["Disputed", "Resolved"].includes(job.state)) return body + disputeBox(job);
+    if (job.state === "Refunded") return body + `<p>${client ? "The freelancer refunded this milestone to you." : "You refunded this milestone to the client."}</p>`;
+    // The freelancer can hand the deposit back at any time before it is settled, even during a dispute.
+    const refundForm = () => onchain && !client && !config.pauseEscrow && ["In progress", "Submitted", "Revision requested", "Disputed"].includes(job.state)
+      ? `<form method="post" action="/dashboard/jobs">${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain.length)}${hidden("action", "refundByFreelancer")}
+        <button class="vg-btn light danger" data-confirm="Return the full ${esc(job.budget.toLocaleString(config.language))} vCRD deposit to the client? You won't be paid for this milestone, and this can't be undone.">Refund client</button></form>` : "";
+    if (["Disputed", "Resolved"].includes(job.state)) return body + disputeBox(job) + (job.state === "Disputed" ? refundForm() : "");
     if (job.delivery) body += submission(job);
     if (job.revision) body += `<div class="vg-offer-state gold"><b>${client ? "You asked for changes" : "Changes the client asked for"}</b><small>${esc(job.revision)}</small></div>`;
     // One row of actions; the longer ones open a popup form.
@@ -759,6 +793,12 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
       buttons.push(`<button type="button" class="vg-btn" data-dialog="deliver-${job._id}">${job.state === "Revision requested" ? "Upload Revised Work &amp; Request Payout" : "Upload Deliverable &amp; Request Payout"} →</button>`);
       dialogs.push(deliverDialog(job));
     }
+    // Sepolia: once the review window passes without an answer, the contract lets the freelancer collect.
+    if (onchain && !config.pauseEscrow && !client && job.state === "Submitted" && job.reviewDue && job.reviewDue <= new Date())
+      buttons.push(`<form method="post" action="/dashboard/jobs">${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain.length)}${hidden("action", "claimAfterReview")}
+        <button class="vg-btn" data-confirm="The client didn't respond within the review window. Collect ${esc(amount)} from escrow now?">Claim payment</button></form>`);
+    const refund = refundForm();
+    if (refund) buttons.push(refund);
     if (job.state !== "Completed") {
       buttons.unshift(`<button type="button" class="vg-btn light danger" data-dialog="dispute-${job._id}" data-dispute>Open a dispute</button>`);
       dialogs.push(actionDialog(job, "dispute", "Open a dispute", `This freezes the ${esc(amount)} in escrow until a moderator settles it. Try messaging the other party first.`,

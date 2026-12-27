@@ -1,0 +1,7 @@
+node_modules/
+artifacts/
+cache/
+types/
+coverage/
+# Throwaway local deployments (chain 31337). Keep ignition/deployments/chain-11155111 (Sepolia): it records real addresses.
+ignition/deployments/chain-31337/

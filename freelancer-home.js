@@ -88,7 +88,8 @@ async function load(Job, user, config, open) {
     Job.find({ invited: user.id, state: "Requested", starts: { $gt: new Date() } }).sort({ starts: 1 }).limit(5)
       .select("title owner budget currency starts bookingType offering note").lean()]);
   const clients = await profiles(Job, user, [...jobs, ...projects.map(p => p.head), ...toRate, ...requests].map(job => job.owner));
-  return { jobs, clients, scores, steps: projects.flatMap(p => p.steps), projects, toRate, requests, stats, verified: !!credential };
+  const wallet = await require("./wallet-page").load(Job, user, 5);
+  return { jobs, clients, scores, steps: projects.flatMap(p => p.steps), projects, toRate, requests, stats, wallet, verified: !!credential };
 }
 
 function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, icon, unread) {
@@ -103,7 +104,7 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, ico
     <a class="vg-logo" href="/dashboard"><b>V</b>VeriGig</a>
     <nav aria-label="Main navigation">${links.map(([id,label]) =>
       `<a href="${id === "overview" ? "/dashboard" : id === "credentials" ? "/credentials" : "/dashboard/" + id}" data-section="${id}" ${current === id ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
-    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/edit-profile#wallet" title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
+    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/wallet"${section === "wallet" ? ' aria-current="page"' : ""} title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
     <a class="vg-msg-link" href="/dashboard/inbox" aria-label="Messages${dmUnread ? `, ${dmUnread} unread` : ""}" ${section === "inbox" ? 'aria-current="page"' : ""}>${icon("chat")}${dmUnread ? `<span class="vg-msg-count" aria-hidden="true">${dmUnread > 9 ? "9+" : dmUnread}</span>` : ""}</a>
     <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"${section === "notifications" ? " data-current" : ""} ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
     <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar"${fromMenu ? " data-current" : ""}>${avatar}<span aria-hidden="true">▾</span></button>
@@ -187,6 +188,7 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
         ${work.requests.length >= 5 ? '<a class="vg-link" href="/dashboard/bookings">See all booking requests →</a>' : ""}
       </article>` : ""}
       ${require("./rate-card").card(work.toRate || [], { esc, csrf, client: false, names: clients, money: (v, c) => money(v, c || currency), tab: "projects" })}
+      ${require("./wallet-page").recent({ esc }, work.wallet, "projects")}
     </div>
     <div class="vg-side"><h2>Active Milestones</h2>
       ${(() => {

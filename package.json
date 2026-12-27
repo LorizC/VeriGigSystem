@@ -6,7 +6,9 @@
     "start": "node server.js",
     "test": "node test.js",
     "test:escrow": "node --test escrow-chain.test.js",
-    "test:tagger": "node --test skill-tagger.test.js"
+    "test:tagger": "node --test skill-tagger.test.js",
+    "test:alchemy": "node --test alchemy.test.js",
+    "test:chain-e2e": "node scripts/escrow-e2e.js"
   },
   "dependencies": {
     "@ethereumjs/block": "^10.2.0",
