@@ -14,10 +14,41 @@
 
 /* Dashboard: takes the place of <main> under the page's own header. */
 main.sk-away { display:none }
-.sk-main { display:grid; gap:20px; animation:sk-in .2s ease-out }
-.sk-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:16px }
+.sk-main { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; animation:sk-in .2s ease-out }
+.sk-list { display:grid; grid-template-columns:minmax(0,1fr); gap:13px; align-content:start; animation:sk-in .2s ease-out }
+.sk-row.right { justify-content:flex-end }
+.sk-row.mid { justify-content:center }
+.sk-row.wrap { flex-wrap:wrap }
+.sk i.mid { justify-self:center }
+.sk-tile { padding:12px 14px; border-radius:12px; background:#f4f2ee }
+.sk-tile.line { background:none; border:1px solid var(--sk-line) }
+.dark .sk-tile { background:var(--bg) }
+.sk-card.slim { padding:9px 12px }
+.sk-card.dark-card { --bone:#2a2a35; --shine:#3a3a47; border-color:#111118; background:#111118 }
+.sk-pair { display:grid; grid-template-columns:1fr 1fr; gap:14px }
+.sk-narrow { display:grid; gap:18px; width:min(100%,978px); margin:0 auto }
+.sk-bars { display:flex; align-items:end; justify-content:space-around; height:210px }
+.sk-bars i { width:9% }
+.sk-ribbon { --bone:#2a2a35; --shine:#3a3a47; margin:-29px -200px 0; padding:9px 200px; background:#111118 }
+.sk-main:has(.sk-ribbon) { overflow-x:clip }
+.sk-metrics { display:grid; grid-template-columns:repeat(var(--n,4),minmax(0,1fr)); gap:16px }
 .sk-columns { display:grid; grid-template-columns:minmax(0,2.13fr) minmax(0,1fr); gap:20px; align-items:start }
-.sk-columns.chat { grid-template-columns:minmax(0,300px) minmax(0,1fr) }
+.sk-columns.rail { grid-template-columns:minmax(0,280px) minmax(0,1fr) }
+.sk-columns.halves { grid-template-columns:1fr 1fr }
+.sk-columns.form { grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) }
+.sk-columns.form.flip { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) }
+.sk-card.sk-chat { grid-template-columns:minmax(0,260px) minmax(0,1fr); gap:0; height:min(720px,calc(100dvh - 120px)); padding:0 }
+.sk-chat > * { padding:20px; gap:18px }
+.sk-chat > * + * { height:100%; border-left:1px solid var(--sk-line) }
+.sk-padded { padding:29px max(5.55vw,(100vw - 1180px)/2) }
+
+/* The page's own remembered shape (loading.js): every part sits where the real one was. */
+.sk-exact { position:relative; overflow:hidden }
+.sk .sk-exact > * { position:absolute; max-width:none }
+.sk-exact > .k-c { border:1px solid var(--sk-line); background:var(--sk-panel) }
+.sk-exact > .k-t { background:color-mix(in srgb,var(--bone) 45%,var(--sk-panel)) }
+.sk-exact > .k-d { background:#111118 }
+.sk-exact > .k-n { --bone:#2a2a35; --shine:#3a3a47 }
 
 /* Whole page: covers everything until the page is ready. */
 .sk-cover { position:fixed; inset:0; z-index:2000; overflow:hidden; background:#faf9f7; transition:opacity .18s }
@@ -30,14 +61,32 @@ main.sk-away { display:none }
 .sk-middle { display:grid; place-items:center; padding:28px 16px }
 .sk-middle .sk-card { width:100%; max-width:460px; gap:18px; padding:32px clamp(20px,3vw,36px) }
 .sk-landing { display:grid; justify-items:center; gap:22px; padding:52px 16px 40px; background:linear-gradient(#fff6ee,#fffbf7 48%,#fff) }
-.sk-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:18px; width:min(1180px,calc(100% - 32px)); margin:auto }
+.sk-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:22px }
+.sk-browse { display:grid; gap:22px; width:min(1120px,calc(100% - 32px)); margin:34px auto }
 @media (max-width:767px) {
   .sk-auth { grid-template-columns:1fr; grid-template-rows:auto 1fr }
   .sk-auth aside { padding:22px 20px }
   .sk-auth aside > :not(:first-child) { display:none }
   .sk-middle { place-items:start center }
 }
-@media (max-width:890px) { .sk-columns, .sk-columns.chat { grid-template-columns:minmax(0,1fr) } }
-@media (max-width:560px) { .sk-metrics { grid-template-columns:1fr 1fr } }
-@media (prefers-reduced-motion:reduce) { .sk i, .sk-main, .sk-cover > * { animation:none } .sk-cover { transition:none } }
+@media (max-width:890px) { .sk-columns[class][class] { grid-template-columns:minmax(0,1fr) } .sk-top > :nth-child(2) { display:none } }
+/* Phones: the same stacking as the real pages. */
+@media (max-width:560px) {
+  .sk-metrics { grid-template-columns:1fr 1fr }
+  .sk-metrics[style="--n:3"]:not(.two), .sk-metrics.week, .sk-pair { grid-template-columns:minmax(0,1fr) }
+  .sk-metrics.week { gap:8px }
+  .sk-metrics.week i { height:44px !important }
+  .sk-metrics.sk-themes i { height:70px !important }
+  .sk-fold { flex-direction:column; align-items:flex-start }
+  .sk-fold > .sk-stack, .sk-fold > .sk-fold { width:100%; flex:none }
+  .sk-search .sk-row { flex-direction:column; align-items:stretch }
+  .sk-search i:first-child { margin:12px 0 }
+  .sk-search i:last-child, .sk-wide > i { width:100% !important }
+  .sk-wide > .sk-row { width:100% }
+  .sk i.sk-tabs { width:100% !important }
+  .sk-chips { flex-wrap:wrap }
+  .sk-chips > i { flex:none }
+}
+@media (max-width:560px) { .sk-card.sk-chat { grid-template-columns:minmax(0,1fr) } .sk-chat > * + * { display:none } .sk-row { max-width:100% } .sk-row > i { flex-shrink:1 } }
+@media (prefers-reduced-motion:reduce) { .sk i, .sk-main, .sk-list, .sk-cover > * { animation:none } .sk-cover { transition:none } }
 @media (scripting:none) { .sk { display:none } }

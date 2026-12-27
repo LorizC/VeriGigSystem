@@ -109,7 +109,7 @@ async function submit(Job, req, res, done) {
   const refunded = [...refunds.values()].reduce((sum, entries) => sum + (entries.at(-1).refunded || 0), 0);
   await req.notify(other, "paymentAlerts", "Project dropped: " + head.title);
   const money = (refunded / 100).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const page = role === "client" ? "postings?status=closed#rating-" + head._id : "projects?status=cancelled";
+  const page = role === "client" ? "postings?status=dropped#rating-" + head._id : "projects?status=dropped";
   return done(page, "Project dropped by agreement." + (refunded ? ` ${money} test credits were refunded to the client.` : "") + " You can now rate the " + otherName + ".");
 }
 

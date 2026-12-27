@@ -114,7 +114,7 @@
     box.addEventListener("click", event => {
       const tag = event.target.closest("[data-tag]");
       if (!tag) return;
-      tag.remove();
+      if (window.vgMotion) window.vgMotion.remove(tag); else tag.remove();
       sync();
       entry.focus();
     });
@@ -154,6 +154,77 @@
     confirmBox.querySelector("[data-close]").onclick = () => confirmBox.close();
   }
 
+  // Searching, filtering and paging replace only the list: the search box, chips and filters stay put,
+  // and a slow answer shows skeleton cards in the list. Anything unexpected opens the page the usual way.
+  function filterInPlace(filters) {
+    const page = filters.closest(".vg-page"), path = new URL(filters.action).pathname;
+    const status = document.createElement("span");
+    status.className = "sk-say";
+    status.setAttribute("role", "status");
+    page.append(status);
+    let request, shown = location.pathname + location.search;
+    // Sets the controls to match an address: Reset, Back and Forward.
+    const match = url => {
+      for (const field of filters.elements) {
+        if (field.type === "radio") field.checked = field.value === (url.searchParams.get(field.name) || "");
+        else if (field.type === "checkbox") field.checked = url.searchParams.getAll(field.name).includes(field.value);
+        else if (field.name) field.value = url.searchParams.get(field.name) || "";
+      }
+    };
+    async function load(url, { push = true, top = false } = {}) {
+      request?.abort();
+      const mine = request = new AbortController();
+      const list = page.querySelector(".vg-feed");
+      const settle = () => { const y = list.isConnected ? list : page.querySelector(".vg-feed"); if (top && y.getBoundingClientRect().top < 0) window.scrollTo(0, window.scrollY + y.getBoundingClientRect().top - 90); };
+      list.setAttribute("aria-busy", "true");
+      const wait = setTimeout(() => {
+        if (!window.vgSkeleton || list.querySelector(".sk")) return;
+        list.style.minHeight = list.offsetHeight + "px"; // Keeps the page from jumping while it waits.
+        list.replaceChildren(window.vgSkeleton.cards(filters.id === "talent-filters" ? "talent" : "project"));
+        settle();
+      }, 180);
+      try {
+        // X-Partial: this copy isn't an open page, so the session doesn't wait for it to close.
+        const response = await fetch(url, { headers: { "X-Partial": "1" }, signal: mine.signal });
+        const next = response.ok && !response.redirected && new DOMParser().parseFromString(await response.text(), "text/html").querySelector(".vg-page");
+        const fresh = next && next.querySelector(".vg-feed");
+        if (mine !== request) return;
+        if (!fresh) return location.assign(url);
+        if (push && url.pathname + url.search !== shown) history.pushState(null, "", url);
+        shown = url.pathname + url.search;
+        page.firstElementChild.replaceWith(next.firstElementChild); // The heading holds the count.
+        list.replaceWith(fresh);
+        fresh.classList.add("is-new");
+        fresh.dispatchEvent(new CustomEvent("vg:list", { bubbles: true }));
+        settle();
+        status.textContent = page.firstElementChild.querySelector(".vg-pill")?.textContent || "List updated";
+      } catch (error) {
+        if (error.name !== "AbortError") location.assign(url);
+      } finally { clearTimeout(wait); }
+    }
+    filters.addEventListener("submit", event => {
+      event.preventDefault();
+      const url = new URL(path, location.href);
+      for (const [name, value] of new FormData(filters)) if (value.trim()) url.searchParams.append(name, value.trim());
+      load(url);
+    });
+    page.addEventListener("click", event => {
+      const link = event.target.closest("a[href]");
+      if (!link || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      const url = new URL(link.href);
+      if (url.origin !== location.origin || url.pathname !== path) return;
+      event.preventDefault();
+      match(url);
+      load(url, { top: url.searchParams.has("page") });
+    });
+    window.addEventListener("popstate", () => {
+      if (location.pathname !== path || location.pathname + location.search === shown) return;
+      const url = new URL(location.href);
+      match(url);
+      load(url, { push: false });
+    });
+  }
+
   // ---------- Find Projects and Find Talent: apply chip and checkbox filters immediately ----------
   for (const id of ["board-filters", "talent-filters"]) {
     const filters = document.getElementById(id);
@@ -161,6 +232,7 @@
     for (const input of document.querySelectorAll(`input[form="${id}"]`))
       input.addEventListener("change", () => filters.requestSubmit());
     document.querySelector("[data-filter-submit]")?.setAttribute("hidden", "");
+    filterInPlace(filters);
   }
 })();
 
@@ -418,6 +490,7 @@
 // rows, splits the budget evenly, shows the running total and blocks submitting a total that
 // doesn't match the budget. The server checks the same rules.
 (() => {
+  const leave = el => window.vgMotion ? window.vgMotion.remove(el) : el?.remove();
   for (const box of document.querySelectorAll("[data-milestones]")) {
     const form = box.closest("form");
     const rows = box.querySelector("[data-ms-rows]"), template = box.querySelector("[data-ms-template]");
@@ -469,7 +542,7 @@
     split.addEventListener("click", () => { autoSplit = true; spread(); refresh(); });
     rows.addEventListener("click", event => {
       if (!event.target.closest("[data-ms-remove]")) return;
-      event.target.closest(".vg-ms-row").remove();
+      leave(event.target.closest(".vg-ms-row"));
       renumber();
       if (autoSplit) spread();
       refresh();
@@ -504,7 +577,7 @@
 // Booking card form: choosing an offering fills its deal (price, delivery, milestones), sets the
 // minimum budget and suggests a title; "Schedule for later" shows the start date.
 (() => {
-  for (const dialog of document.querySelectorAll("[data-booking-card]")) {
+  const setUp = root => { for (const dialog of root.querySelectorAll("[data-booking-card]")) {
     const form = dialog.querySelector("form");
     const pick = form.querySelector("[data-offering]"), budget = form.querySelector("[data-budget]");
     const mode = form.querySelector("[data-mode]");
@@ -563,7 +636,9 @@
       history.replaceState(null, "", location.pathname + (params.size ? "?" + params : "") + location.hash);
       dialog.showModal();
     }
-  }
+  } };
+  setUp(document);
+  document.addEventListener("vg:list", event => setUp(event.target));
 })();
 
 // Escrow: "Need Help / Report Issue" jumps to the active milestone and opens its dispute form.
@@ -638,7 +713,11 @@
   }
   addMore();
   // Cards inside popups only get their size once shown.
-  for (const dialog of document.querySelectorAll("dialog")) new MutationObserver(() => dialog.open && addMore(dialog)).observe(dialog, { attributes: true, attributeFilter: ["open"] });
+  const watchPopups = root => { for (const dialog of root.querySelectorAll("dialog")) new MutationObserver(() => dialog.open && addMore(dialog)).observe(dialog, { attributes: true, attributeFilter: ["open"] }); };
+  watchPopups(document);
+  document.addEventListener("vg:list", event => { addMore(event.target); watchPopups(event.target); });
+  // So do Escrow projects.
+  for (const project of document.querySelectorAll(".vg-escrow-project[hidden]")) new MutationObserver(() => project.hidden || addMore(project)).observe(project, { attributeFilter: ["hidden"] });
   document.addEventListener("mouseover", event => {
     const el = event.target instanceof Element ? event.target.closest("h1, h2, h3, b, strong, small, p, a, span, button") : null;
     if (!el || el.title || el.scrollWidth <= el.clientWidth + 1) return;

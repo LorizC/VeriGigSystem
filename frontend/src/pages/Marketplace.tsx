@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Action, Badge, Icon, Logo, MarketHeader, content, type IconName } from '../components/ui'
 import { useCatalog, money, skillLink, profileLink, colorOf, type Offer } from '../data/offers'
+import { useReveal } from '../lib/motion'
 import { BookDialog } from '../components/MarketDialog'
 
 function Search({ landing = false, initial = '', onSearch }: { landing?: boolean; initial?: string; onSearch: (query: string) => void }) {
@@ -33,6 +34,7 @@ type Stats = { registered: number; satisfaction: number | null; rating: number |
 
 export default function Marketplace() {
   const [data, setData] = useState<Stats | null>()
+  const reveal = useReveal<HTMLElement>()
   const catalog = useCatalog()
   const offerings = catalog?.offerings ?? []
   const count = (names: string[]) => names.reduce((sum, name) => sum + (catalog?.counts[name] ?? 0), 0)
@@ -66,7 +68,7 @@ export default function Marketplace() {
         {popular.length > 0 && <div className="flex flex-wrap items-center justify-center gap-2 text-[12px] text-muted"><span>Popular:</span>{popular.map(([name]) => <Action key={name} kind="white" href={skillLink('', name)} className="px-3 text-[12px]">{name}</Action>)}</div>}
       </section>
     </div>
-    <main>
+    <main ref={reveal}>
       <section id="skill-offerings" className={`${content} flex scroll-mt-4 flex-col gap-8 pt-10 pb-16 sm:pt-16 sm:pb-[72px]`}>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div><h2 className={heading}>Skills posted by freelancers.<br />Matched by AI. Secured on-chain.</h2><p className="mt-2.5 text-[15px] text-muted">Independent digital workers publish what they offer, backed by verified credentials and escrow milestones.</p></div>
@@ -141,7 +143,7 @@ export function Browse({ query, category }: { query: string; category: string })
     <div role="group" aria-label="Filter by skill category" className="flex flex-wrap gap-2.5">{filters.map(name => <button key={name || 'all'} type="button" aria-pressed={name === category} onClick={() => { window.location.hash = skillLink(query, name) }} className={`min-h-11 rounded-full px-4 font-medium text-[13px] font-medium ${name === category ? 'bg-ink text-white' : 'bg-wash text-[#3f3f4b]'}`}>{name || 'Best AI Match'}</button>)}</div>
     {catalog?.matchedOn && <p className="-mt-3 text-[12px] text-muted">{catalog.matchedOn === 'search' ? '✦ Ranked by AI match to your search.' : '✦ Ranked by AI match to your open projects.'}</p>}
     <section aria-label="Skill search results" className="grid grid-cols-1 gap-x-5 gap-y-[26px] md:grid-cols-2 xl:grid-cols-3">
-      {visible.map(offer => <article key={offer.id} className="flex min-w-0 flex-col gap-3 rounded-[22px] border border-[#efece7] bg-white px-[22px] pt-[22px] pb-5 shadow-[0_6px_20px_#0d0a1a0d]">
+      {visible.map((offer, index) => <article key={offer.id} style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }} className="motion-safe:animate-rise flex min-w-0 flex-col gap-3 rounded-[22px] border border-[#efece7] bg-white px-[22px] pt-[22px] pb-5 shadow-[0_6px_20px_#0d0a1a0d]">
         <div className="flex items-start justify-between gap-2"><div className="flex min-w-0 items-center gap-3"><span className="grid size-[42px] shrink-0 place-items-center rounded-full font-boldface text-[13px] font-bold text-white" style={{ background: colorOf(offer.owner) }}>{offer.initials}</span><div><a href={profileLink(offer)} className="font-boldface text-[14px] font-bold hover:underline">{offer.name}</a><p className="text-[11px] text-[#047857]">✓ Verified{offer.city && ` · ${offer.city}`}{offer.rating != null && <span className="whitespace-nowrap text-[#b45309]"> · {offer.rating.toFixed(1)} ★ ({offer.reviews})</span>}</p></div></div><strong className="shrink-0 font-extra text-[21px] font-extrabold">{money(offer.price, catalog?.currency)}</strong></div>
         <h2 className="font-extra text-[17px] font-extrabold tracking-[-.35px]">{offer.title}</h2>
         <div className="flex flex-wrap items-center gap-2"><span className="inline-flex items-center gap-1 text-[11px] text-muted"><Icon name="clock" />{offer.days ? `${offer.days} days` : offer.delivery}</span>{offer.match != null && <Badge tone="purple">✦ {offer.match}% Match</Badge>}<Badge tone="violet">{offer.category}</Badge>{offer.bookable && <Badge tone="green">Escrow Ready</Badge>}<Badge tone="violet">✓ {offer.credential}</Badge></div>

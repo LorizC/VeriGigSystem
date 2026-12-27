@@ -476,7 +476,7 @@ async function testDecisions(jobs, client, freelancer, other, tag, as, users) {
   await request("/dashboard/jobs", { action: "rate", job: m, rating: "4" }, 409);
   await request("/dashboard/jobs", { action: "rate", job, rating: "4" }, 303);
   as(client);
-  assert.match(await request("/dashboard/postings?status=closed"), /Dropped by agreement/);
+  assert.match(await request("/dashboard/postings?status=dropped"), /Dropped by agreement/);
   await request("/dashboard/jobs", { action: "rate", job, rating: "5" }, 303);
   await request("/dashboard/jobs", { action: "rate", job, rating: "3" }, 409);
   head = await jobs.findOne({ _id: insertedId });
@@ -963,7 +963,7 @@ async function testJobs(email, password) {
     assert.ok(savedProfile.includes(photo));
     assert.ok(savedProfile.includes("@" + handle) && savedProfile.includes(email));
     assert.ok(savedProfile.includes(profile.contactPhone));
-    assert.match(savedProfile, /No completed projects, bookings or milestones yet/);
+    assert.match(savedProfile, /No completed projects or bookings yet/);
     assert.match(savedProfile, /Shared with profile viewers/);
     assert.equal((await request("/dashboard/preferences")).match(/name="history" checked/g)?.length, 2);
     assert.ok(savedProfile.includes('href="' + github + '"'));
@@ -1238,19 +1238,28 @@ async function testJobs(email, password) {
     assert.ok(!partnerProfile.includes("Layout complete"));
     assert.doesNotMatch(partnerProfile, /80\/100|baguio/i);
     assert.ok(partnerProfile.includes('href="' + linkedin + '"'));
-    const older = await jobs.insertMany(Array.from({ length: 5 }, (_, index) => ({
+    // Work history lists whole projects and bookings. A multi-milestone project counts once, when all
+    // its milestones are done; its milestones aren't listed on their own.
+    const multi = new (require("mongodb").ObjectId)();
+    const older = await jobs.insertMany([...Array.from({ length: 5 }, (_, index) => ({
       owner: String(owner._id), worker: worker.id, state: "Completed", title: "Older <gig> " + index,
-      ...(index === 4 ? { bookingType: "today" } : { parent: job }),
+      ...(index === 4 ? { bookingType: "today" } : {}),
       chain: [{ at: new Date(Date.UTC(2020, 0, index + 1)) }], updatedAt: new Date(),
-    })));
+    })), { _id: multi, owner: String(owner._id), worker: worker.id, state: "Assigned", title: "Multi milestone project", updatedAt: new Date() },
+    ...[1, 2].map(n => ({ owner: String(owner._id), worker: worker.id, state: "Completed", parent: String(multi), title: "Milestone only " + n,
+      rating: 4, chain: [{ at: new Date(Date.UTC(2019, 0, n)) }], updatedAt: new Date() }))]);
     try {
       const firstPage = historySection(await request(freelancerPage));
-      assert.ok(firstPage.includes("6 completed") && firstPage.includes("Booking · Completed"));
+      assert.ok(firstPage.includes("7 completed") && firstPage.includes("Booking · Completed"));
       assert.ok(firstPage.includes("Older &lt;gig&gt; 4") && !firstPage.includes("Older &lt;gig&gt; 0"));
       assert.ok(firstPage.includes("historyPage=2#work-history"));
       const lastPage = historySection(await request(freelancerPage + "&historyPage=2"));
-      assert.ok(lastPage.includes("Older &lt;gig&gt; 0") && lastPage.includes("Milestone · Completed"));
+      assert.ok(lastPage.includes("Older &lt;gig&gt; 0") && lastPage.includes("Project · 2 milestones · Completed"));
+      assert.ok(lastPage.includes("Multi milestone project") && !lastPage.includes("Milestone only"));
       assert.ok(!lastPage.includes("Older &lt;gig&gt; 4") && !lastPage.includes(title));
+      // While a milestone is still open, the project isn't in the history yet.
+      await jobs.updateOne({ parent: String(multi), title: "Milestone only 2" }, { $set: { state: "In progress" } });
+      assert.ok(historySection(await request(freelancerPage)).includes("6 completed"));
     } finally {
       await jobs.deleteMany({ _id: { $in: Object.values(older.insertedIds) } });
     }
@@ -1908,10 +1917,13 @@ async function testAccess(email, password) {
     await request("/dashboard/users", null, 403);
     await request("/dashboard/settings", null, 200);
     const defaultLogs = await request("/dashboard/auth-logs");
-    assert.match(await request("/dashboard/preferences"), /Terms and Conditions[\s\S]*FAQs[\s\S]*Submit report/);
+    // Report a problem is its own card; its form opens in a popup.
+    assert.match(await request("/dashboard/preferences"), /Terms and Conditions[\s\S]*FAQs[\s\S]*<\/section>\s*<section class="panel pref-form pref-report">[\s\S]*data-dialog="issue-report"[\s\S]*<dialog[^>]*id="issue-report"[\s\S]*Submit report/);
     await request("/dashboard/issue-reports", { reason: "  " }, 400);
     await request("/dashboard/issue-reports", { reason: "x".repeat(501) }, 400);
-    assert.equal(await request("/dashboard/issue-reports", { reason: "Problem with <settings>" }), "/dashboard/preferences");
+    await request("/dashboard/issue-reports", { reason: "Problem with settings", topic: "Not a topic" }, 400);
+    await request("/dashboard/issue-reports", { reason: "Problem with settings", topic: "Other", page: "x".repeat(81) }, 400);
+    assert.equal(await request("/dashboard/issue-reports", { reason: "Problem with <settings>", topic: "Something isn't working", page: "Settings" }), "/dashboard/preferences");
     assert.match(await request("/dashboard/preferences"), /Report sent to moderators/);
     assert.doesNotMatch(defaultLogs, /All accounts|category=all/);
     assert.match(defaultLogs, /name="category" value="moderators"/);

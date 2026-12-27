@@ -170,3 +170,15 @@ main > * + .personal-settings { margin-top: 16px }
 .pref-switch { display:inline-flex; align-items:center; gap:8px; padding:10px 16px; border:0; border-radius:10px; background:var(--pref-action); color:white; font:inherit; font-weight:600; cursor:pointer; white-space:nowrap }
 .pref-switch svg { width:17px; height:17px }
 @media (max-width:640px) { .pref-workspace { grid-template-columns:1fr } }
+
+/* Report a problem: its own card, with the form in a popup. */
+.pref-report { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap }
+.pref-report h2 { margin:0 }
+.pref-report p { margin:6px 0 0; line-height:1.55 }
+.pref-report > div { flex:1 1 280px; min-width:0 }
+.pref-report-open { display:inline-flex; align-items:center; gap:8px; padding:10px 16px; border:1px solid #fecdca; border-radius:10px; background:#fef3f2; color:#b42318; font:inherit; font-weight:600; cursor:pointer; white-space:nowrap }
+.pref-report-open:hover { background:#fee4e2 }
+.pref-report-open svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2 }
+.dark .pref-report-open { background:transparent; color:#fda29b; border-color:#7a271a }
+#issue-report textarea, #issue-report select, #issue-report input { box-sizing:border-box; width:100% }
+@media (max-width:560px) { .pref-report-open { width:100%; justify-content:center } }

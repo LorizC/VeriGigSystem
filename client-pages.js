@@ -19,9 +19,10 @@ const groups = {
   open: ["Open", "Requested"],
   progress: ["Assigned", ...active],
   completed: ["Completed", "Resolved"],
-  closed: ["Closed", "Withdrawn", "Declined", "Expired", "Dropped"],
+  closed: ["Closed", "Withdrawn", "Declined", "Expired"],
+  dropped: ["Dropped"],
 };
-const tabs = [["", "All"], ["open", "Open"], ["progress", "In progress"], ["completed", "Completed"], ["closed", "Closed"]];
+const tabs = [["", "All"], ["open", "Open"], ["progress", "In progress"], ["completed", "Completed"], ["dropped", "Dropped"], ["closed", "Closed"]];
 
 // Skill match between one project and one freelancer, 0-100. It uses the same weighted
 // matcher as the freelancer's Find Projects page: cosine similarity of the two skill sets,
@@ -128,7 +129,7 @@ async function projects(Job, user) {
       const done = row.steps.filter(step => groups.completed.includes(step.state)).length;
       group = row.steps.length && done === row.steps.length ? "completed" : "progress";
       label = group === "completed" ? "Completed" : `In progress · ${done}/${row.steps.length || row.milestones.length} milestones`;
-      if (row.drop?.agreedAt) { group = "closed"; label = `Dropped by agreement · ${done}/${row.steps.length} milestones done`; }
+      if (row.drop?.agreedAt) { group = "dropped"; label = `Dropped by agreement · ${done}/${row.steps.length} milestones done`; }
       // Rated once as a whole project, when every milestone is finished or it was dropped.
       row.rateable = row.steps.length > 0 && row.steps.every(step => [...groups.completed, "Dropped"].includes(step.state));
     }
@@ -700,7 +701,7 @@ function postings(ctx) {
     if (page > 1) q.set("page", page);
     return "/dashboard/postings" + (q.size ? "?" + esc(q.toString()) : "");
   };
-  const tone = group => ({ open: "violet", progress: "blue", completed: "mint", closed: "" })[group];
+  const tone = group => ({ open: "violet", progress: "blue", completed: "mint", closed: "", dropped: "" })[group];
   const person = id => { const view = extra.names.get(id); return view ? privacy.link(view, esc) : "Private freelancer"; };
   const steps = job => job.steps.length ? `<ol class="vg-steps">${job.steps.map((step, index) => `<li>
       <div><b>M${index + 1} · ${esc(step.title.split(" · ").slice(1).join(" · ") || step.title)}</b><small>${money(step.budget, job.currency || currency)}</small></div>

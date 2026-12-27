@@ -34,7 +34,7 @@ export function Field({ label, icon, extra, roomy, type = 'text', match, default
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-semibold-face text-[12px] font-semibold text-[#3f3f4b]">
         <label htmlFor={id}>{label}</label>{extra}
       </div>
-      <div className={`relative flex items-center gap-2.5 rounded-xl border border-field bg-white px-3.5 focus-within:border-accent ${roomy ? 'min-h-[43px]' : 'min-h-[38px]'} max-sm:min-h-11`}>
+      <div data-shake className={`relative flex items-center gap-2.5 rounded-xl border border-field bg-white px-3.5 focus-within:border-accent ${roomy ? 'min-h-[43px]' : 'min-h-[38px]'} max-sm:min-h-11`}>
         {icon && <Icon name={icon} />}
         <input {...input} ref={ref} id={id} type={visible && secret ? 'text' : type} value={value}
           aria-invalid={!!error} aria-describedby={error ? id + '-error' : undefined}

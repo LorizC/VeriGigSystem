@@ -29,7 +29,7 @@ function historyPanel(history, side, esc, memberId, prefs, page = "") {
       <div><strong>${esc(item.title)}</strong>
       <small>${item.kind}${item.completed ? " · Completed " + date(item.completed) : ""}</small></div>
       ${item.stars >= 1 && item.stars <= 5 ? `<span aria-label="Rating received: ${item.stars} out of 5">★ ${item.stars}/5</span>` : ""}
-    </li>`).join("")}</ol>` : `<p class="profile-hint">${total ? "No work on this page." : "No completed projects, bookings or milestones yet."}</p>`}
+    </li>`).join("")}</ol>` : `<p class="profile-hint">${total ? "No work on this page." : "No completed projects or bookings yet."}</p>`}
     ${current > pages && current > 1 ? link(1, "Back to latest") : pages > 1 ? `<div class="history-pages">
       ${current > 1 ? link(current - 1, "Newer") : ""}<span>Page ${current} of ${pages}</span>${current < pages ? link(current + 1, "Older") : ""}
     </div>` : ""}

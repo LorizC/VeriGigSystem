@@ -3,7 +3,7 @@
 // While uploading, the "Add files" button itself becomes the progress bar: it fills as the bytes go up,
 // shimmers while the server checks the file, flashes "✓ Attached", then turns back into "Add files".
 (() => {
-  for (const box of document.querySelectorAll("[data-attach]")) {
+  const setUp = root => { for (const box of root.querySelectorAll("[data-attach]")) {
     const form = box.closest("form");
     const input = box.querySelector("input[type=file]");
     const drop = box.querySelector(".vg-attach-drop");
@@ -135,7 +135,10 @@
     cancel.addEventListener("click", () => { for (const job of [...uploads]) { uploads.delete(job); job.request.abort(); } draw(); finish(false); });
     input.addEventListener("change", () => { for (const file of input.files) upload(file); input.value = ""; });
     form.addEventListener("reset", () => { list.replaceChildren(); say(""); });
-  }
+  } };
+  setUp(document);
+  // Forms in a list that was filtered without a new page (freelancer.js).
+  document.addEventListener("vg:list", event => setUp(event.target));
 })();
 
 // Attached files open in a popup card instead of a new tab: the file itself (PDF or image) beside its

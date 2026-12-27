@@ -24,13 +24,24 @@ async function reputation(Job, id, client) {
 async function workHistory(Job, id, client, requestedPage, showRating) {
   const size = 5;
   const page = typeof requestedPage === "string" && /^[1-9]\d{0,4}$/.test(requestedPage) ? Number(requestedPage) : 1;
-  // Rating edits change updatedAt. The last escrow event records actual completion.
+  // Whole projects and bookings, never single milestones: a multi-milestone project counts once,
+  // after every milestone is completed. The last escrow event records actual completion, since
+  // rating edits change updatedAt.
+  const finishedStates = ["Completed", "Resolved"];
   const [result] = await Job.aggregate([
-    { $match: { [client ? "owner" : "worker"]: id, state: "Completed" } },
+    { $match: { [client ? "owner" : "worker"]: id, parent: null, state: { $in: ["Completed", "Assigned"] } } },
+    { $lookup: { from: Job.collection.name, let: { project: { $toString: "$_id" } }, as: "parts", pipeline: [
+      { $match: { $expr: { $eq: ["$parent", "$$project"] } } },
+      { $project: { state: 1, rating: 1, clientRating: 1, at: { $arrayElemAt: ["$chain.at", -1] } } }] } },
+    { $match: { $or: [{ state: "Completed" },
+      { "parts.0": { $exists: true }, parts: { $not: { $elemMatch: { state: { $nin: finishedStates } } } } }] } },
     { $project: {
-      title: 1, completed: { $arrayElemAt: ["$chain.at", -1] },
-      kind: { $cond: ["$bookingType", "Booking", { $cond: ["$parent", "Milestone", "Project"] }] },
-      ...(showRating ? { stars: client ? "$clientRating" : "$rating" } : {}),
+      title: 1,
+      completed: { $cond: [{ $eq: ["$state", "Assigned"] }, { $max: "$parts.at" }, { $arrayElemAt: ["$chain.at", -1] }] },
+      kind: { $cond: ["$bookingType", "Booking", { $cond: [{ $gt: [{ $size: "$parts" }, 1] },
+        { $concat: ["Project · ", { $toString: { $size: "$parts" } }, " milestones"] }, "Project"] }] },
+      // A project's own rating, or the average of ratings given to its milestones before projects were rated.
+      ...(showRating ? { stars: { $round: [{ $ifNull: [client ? "$clientRating" : "$rating", { $avg: client ? "$parts.clientRating" : "$parts.rating" }] }, 1] } } : {}),
     } },
     { $facet: {
       count: [{ $count: "total" }],
@@ -92,7 +103,20 @@ async function load(Job, user, section, query, config) {
     }
   }
   const files = new Map((await require("./attachments").describe(rows.flatMap(r => r.files || []))).map(f => [String(f.id), f]));
-  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles, prefill, files, schedule, week, weekStart, query: { mode, q: query.q } };
+  // Summary numbers and the next booking, for the page's metrics and side card.
+  const mine = { [client ? "owner" : "invited"]: me, invited: { $exists: true }, starts: { $exists: true } };
+  const running = ["Awaiting deposit", "In progress", "Submitted", "Revision requested", "Disputed"];
+  const [[stats = {}], next] = await Promise.all([
+    Job.aggregate([{ $match: mine }, { $group: { _id: null,
+      requested: { $sum: { $cond: [{ $eq: ["$state", "Requested"] }, 1, 0] } },
+      active: { $sum: { $cond: [{ $in: ["$state", running] }, 1, 0] } },
+      completed: { $sum: { $cond: [{ $eq: ["$state", "Completed"] }, 1, 0] } },
+      value: { $sum: { $cond: [{ $in: ["$state", [...running, "Completed"]] }, "$budget", 0] } } } }]),
+    Job.findOne({ ...mine, starts: { $gt: now }, state: { $in: ["Requested", "Awaiting deposit", "In progress"] } })
+      .select("title owner invited starts state budget currency").sort({ starts: 1 }).lean()]);
+  if (next && !profiles.has(client ? next.invited : next.owner))
+    for (const [id, view] of await privacy.profiles(Job, user, [client ? next.invited : next.owner], { directory: client })) profiles.set(id, view);
+  return { bookings: true, search, rows, providers, ratings, page, more, mode, profiles, prefill, files, schedule, week, weekStart, stats, next, query: { mode, q: query.q } };
 }
 
 async function submit(Job, req, res, done) {
@@ -211,37 +235,86 @@ async function submit(Job, req, res, done) {
 
 function render({ market: m, user, esc, csrf, config }, icon) {
   const client = user.role === "client";
-  const { filters, pagination } = work.toolbar("bookings", m, esc);
-  const action = (id, key, text) => `<form method="post" action="/dashboard/jobs">
-    <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="job" value="${id}">
-    <button class="${key === "acceptBooking" ? "work-primary" : "work-secondary"}" name="action" value="${key}">${text}</button></form>`;
+  const fp = require("./freelancer-pages");
+  const { pill, intro, metric } = fp.helpers;
+  const currency = config.currency;
+  const money = (value, cur) => fp.money(value || 0, cur || currency);
+  const stats = m.stats || {};
+  const hidden = (name, value) => `<input type="hidden" name="${name}" value="${esc(String(value))}">`;
+  const action = (id, key, text, cls, confirm) => `<form method="post" action="/dashboard/jobs">${hidden("csrf", csrf)}${hidden("job", id)}
+    <button class="vg-btn small ${cls}" name="action" value="${key}"${confirm ? ` data-confirm="${esc(confirm)}"` : ""}>${text}</button></form>`;
+  const tone = { Requested: "gold", "Awaiting deposit": "blue", "In progress": "blue", Submitted: "gold", "Revision requested": "gold",
+    Disputed: "red", Completed: "mint", Withdrawn: "", Declined: "", Expired: "" };
+  const label = row => row.state === "Requested" ? (client ? "Waiting for the freelancer" : "Waiting for your answer") : row.state;
   const card = row => {
     const id = client ? row.invited : row.owner;
     const person = m.profiles.get(id);
     const open = row.state === "Requested" && row.starts > new Date();
-    const actions = row.state === "Requested" ? client ? (open ? `<button type="button" class="work-secondary" data-dialog="edit-booking-${row._id}">Edit request</button>` : "") + action(row._id,"withdrawBooking","Withdraw request") :
-      (open ? `<button type="button" class="work-secondary" data-dialog="revise-booking-${row._id}">Request changes</button>` : "") +
-      action(row._id,"acceptBooking","Accept booking") + action(row._id,"declineBooking","Decline") :
-      ["Withdrawn","Expired","Declined"].includes(row.state) ? "" : '<a href="/dashboard/contracts">Work &amp; milestones →</a>';
-    return `<article class="panel work-card">
-      ${work.heading(row, row.bookingType === "today" ? "Same-day" : "Scheduled", esc, config)}
-      <div class="work-meta"><span>${icon("Calendar")}<time datetime="${row.starts.toISOString()}">${when(row.starts)}</time></span>
-        <span>${icon("profile")}${person ? privacy.link(person, esc) : "Private profile"}</span>
-        ${person?.showRating ? m.ratings.get(id) || "No ratings yet" : ""}</div>
-      <p class="work-brief">${esc(row.brief)}</p>
+    const ended = ["Withdrawn", "Expired", "Declined"].includes(row.state);
+    const actions = row.state === "Requested"
+      ? client ? (open ? `<button type="button" class="vg-btn light small" data-dialog="edit-booking-${row._id}">Edit request</button>` : "") +
+          action(row._id, "withdrawBooking", "Withdraw request", "light danger", "Withdraw this booking request?")
+        : (open ? `<button type="button" class="vg-btn light small" data-dialog="revise-booking-${row._id}">Request changes</button>` : "") +
+          action(row._id, "declineBooking", "Decline", "light", "Decline this booking request?") + action(row._id, "acceptBooking", "Accept booking", "")
+      : ended || ["Completed", "Resolved", "Dropped"].includes(row.state) ? "" : '<a class="vg-btn light small" href="/dashboard/contracts">Open in Escrow →</a>';
+    return `<article class="vg-card vg-booking${ended ? " is-ended" : ""}" id="booking-${row._id}">
+      <div class="vg-rowline vg-between"><div class="vg-booking-title"><small>${row.bookingType === "today" ? "Same-day booking" : "Scheduled booking"}</small>
+        <h2 title="${esc(row.title)}">${esc(row.title)}</h2></div>
+        <div class="vg-booking-money"><b>${money(row.budget, row.currency)}</b>${pill(esc(label(row)), tone[row.state] ?? "blue")}</div></div>
+      <div class="vg-booking-meta"><span>${icon("Calendar")}<time datetime="${row.starts.toISOString()}">${when(row.starts)}</time></span>
+        <span>${icon("profile")}${client ? "Freelancer" : "Client"}: ${person ? privacy.link(person, esc) : "Private profile"}</span>
+        ${person?.showRating ? `<span>${m.ratings.get(id) || "No ratings yet"}</span>` : ""}</div>
+      ${row.brief ? `<p class="vg-booking-brief">${esc(row.brief)}</p>` : ""}
       ${row.state === "Requested" && row.changeRequest?.note ? `<div class="work-revision"><b>${client ? "The freelancer asked for changes" : "You asked for changes"} · ${when(row.changeRequest.at)}</b><p>${esc(row.changeRequest.note)}</p>
         <small>${client ? "Edit the request to send it back. Your edit clears this note." : "Waiting for the client to edit the request."}</small></div>`
         : row.state === "Requested" && row.edited ? `<p class="work-edited">Edited by the client · ${when(row.edited)}</p>` : ""}${require("./attachments").links((row.files || []).map(id => m.files?.get(String(id))).filter(Boolean), esc, { from: person?.name || "Private profile", about: row.title })}
-      ${actions ? `<div class="work-actions">${actions}</div>` : ""}
+      ${actions ? `<div class="vg-booking-actions">${actions}</div>` : ""}
       ${open ? client ? editDialog(row, { config, csrf, icon, esc }) : reviseDialog(row, { csrf, icon, esc }) : ""}</article>`;
   };
-  return `<section class="market work-page">
-    ${timetable(m, client, esc)}
-    <div class="work-top"><p>${icon("clock")} All times are in Manila. Clients fund accepted bookings before work starts.</p>
-      <a href="/dashboard/preferences#location">${icon("settings")} Booking preferences</a></div>
-    ${filters}
-    <div class="market-list">${m.rows.map(card).join("") || work.empty("bookings",m,client,icon)}</div>${pagination}
-    </section>`;
+  // Filters: booking type chips and a title search, like the other workspace pages.
+  const q = m.search ? "&q=" + encodeURIComponent(m.search) : "";
+  const tabs = [["", "All"], ["today", "Same-day"], ["scheduled", "Scheduled"]].map(([key, text]) =>
+    `<a class="vg-chip" href="/dashboard/bookings?mode=${key}${esc(q)}" ${m.mode === key ? 'aria-current="page"' : ""}>${text}</a>`).join("");
+  const filters = `<div class="vg-card vg-booking-tools"><div class="vg-chips" role="group" aria-label="Filter bookings">${tabs}</div>
+    <form role="search" action="/dashboard/bookings">${hidden("mode", m.mode || "")}
+      <input type="search" name="q" value="${esc(m.search || "")}" placeholder="Search booking titles" aria-label="Search booking titles" maxlength="60">
+      <button class="vg-btn small">Search</button>${m.search ? `<a class="vg-btn light small" href="/dashboard/bookings?mode=${m.mode || ""}">Clear</a>` : ""}</form></div>`;
+  const pageLink = (page, text) => `<a class="vg-btn light small" href="/dashboard/bookings?mode=${m.mode || ""}${esc(q)}&amp;page=${page}">${text}</a>`;
+  const pagination = m.page > 1 || m.more ? `<nav class="vg-booking-pages" aria-label="Pages">${m.page > 1 ? pageLink(m.page - 1, "← Previous") : "<span></span>"}
+    <small>Page ${m.page}</small>${m.more ? pageLink(m.page + 1, "Next →") : "<span></span>"}</nav>` : "";
+  const filtered = m.search || m.mode || m.page > 1;
+  const empty = `<article class="vg-card vg-empty-card"><h2>${filtered ? "No matching results" : "No bookings yet"}</h2>
+    <p class="vg-empty">${filtered ? "Try a different search or filter." : client ? "Find a verified freelancer and book them with escrow." : "Requests from clients will appear here."}</p>
+    <a class="vg-btn small" href="${filtered ? "/dashboard/bookings" : client ? "/dashboard/talent" : "/dashboard/preferences#location"}">${filtered ? "Reset filters" : client ? "Find Verified Talent" : "Booking preferences"}</a></article>`;
+  // Right column: the next booking, how bookings work, and preferences.
+  const next = m.next, nextPerson = next && m.profiles.get(client ? next.invited : next.owner);
+  const nextCard = `<article class="vg-card vg-next-booking"><h2>Next booking</h2>${next ? `
+      <div class="vg-next-when"><b>${next.starts.toLocaleDateString("en-PH", { timeZone: "Asia/Manila", weekday: "short", month: "short", day: "numeric" })}</b>
+        <span>${next.starts.toLocaleTimeString("en-PH", { timeZone: "Asia/Manila", hour: "numeric", minute: "2-digit" })} · Manila</span></div>
+      <p><b title="${esc(next.title)}">${esc(next.title)}</b><small>${nextPerson ? esc(nextPerson.name) : "Private profile"} · ${money(next.budget, next.currency)}</small></p>
+      ${pill(esc(label(next)), tone[next.state] ?? "blue")}
+      <a class="vg-btn light small" href="#booking-${next._id}">View booking</a>` : '<p class="vg-hint">No upcoming bookings.</p>'}</article>`;
+  const steps = client
+    ? ["Request a booking from a freelancer’s profile or Find Verified Talent.", "The freelancer accepts, declines or asks for changes.", "Fund the booking in escrow with test credits.", "Approve the delivery to release payment, then rate the freelancer."]
+    : ["Clients request a time, budget and details.", "Accept, decline, or ask for changes before accepting.", "The client funds escrow before you start.", "Deliver the work; approval releases your payout."];
+  const side = `${nextCard}
+    <article class="vg-card"><h2>How bookings work</h2><ol class="vg-steps-list">${steps.map(t => `<li>${t}</li>`).join("")}</ol></article>
+    <article class="vg-card"><h2>Booking preferences</h2><p class="vg-hint">All times are in Manila. ${client ? "Set your city so nearby freelancers show first." : "Choose whether clients can book you, and where you work."}</p>
+      <a class="vg-btn light small" href="/dashboard/preferences#location">Open preferences</a>
+      ${client ? '<a class="vg-btn small" href="/dashboard/talent">Find Verified Talent</a>' : ""}</article>`;
+  return `<section class="vg-home vg-page vg-bookings">
+    ${intro("Bookings", client ? "Book verified freelancers for a set time. Accepted bookings are funded in escrow before work starts." : "Booking requests from clients. Accept the ones that fit; clients fund escrow before you start.", pill("Manila time", "mint"))}
+    <div class="vg-metrics three">
+      ${metric(client ? "Waiting for Freelancers" : "Waiting for Your Answer", String(stats.requested || 0), `${stats.requested === 1 ? "request" : "requests"} not answered yet`, "gold")}
+      ${metric("Active Bookings", String(stats.active || 0), "Accepted and running in escrow", "blue", "/dashboard/contracts")}
+      ${metric(client ? "Booked Value" : "Booking Earnings", money(stats.value), `${stats.completed || 0} completed ${stats.completed === 1 ? "booking" : "bookings"}`, "mint")}
+    </div>
+    <div class="vg-columns">
+      <div class="vg-booking-main">${timetable(m, client, esc)}${filters}
+        <div class="vg-booking-list">${m.rows.map(card).join("") || empty}</div>${pagination}</div>
+      <div class="vg-side">${side}</div>
+    </div>${fp.helpers.confirmDialog()}
+  </section>`;
 }
 
 // The weekly timetable at the top of Bookings: one column a day, each booking at its start time.

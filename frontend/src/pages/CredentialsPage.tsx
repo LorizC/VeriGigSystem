@@ -1,3 +1,4 @@
+import { shake, useListMotion } from '../lib/motion'
 import { fileFormat, settings } from '../lib/server'
 import Notification from '../components/Notification'
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
@@ -48,7 +49,7 @@ function ConfirmDialog({ confirm, onClose }: { confirm: Confirm; onClose: () => 
   useEffect(() => { dialog.current!.showModal() }, [])
   return (
     <dialog ref={dialog} aria-labelledby={id} aria-describedby={id + '-message'} onClose={onClose}
-      className="m-auto w-[min(92%,392px)] animate-dissolve rounded-[26px] border border-line bg-white px-6 py-8 text-center text-ink shadow-[0_12px_36px_#0d0a1a12] backdrop:bg-[#120f1d]/55 sm:px-9">
+      className="m-auto w-[min(92%,392px)] rounded-[26px] border border-line bg-white px-6 py-8 text-center text-ink shadow-[0_12px_36px_#0d0a1a12] backdrop:bg-[#120f1d]/55 sm:px-9">
       <Badge tone={confirm.danger ? 'red' : 'amber'}>Please confirm</Badge>
       <h2 id={id} className="mt-4 font-extra-face text-[23px] font-extrabold tracking-[-0.7px]">{confirm.title}</h2>
       <p id={id + '-message'} className="mt-2 text-[14px] leading-[21px] break-words text-muted">{confirm.message}</p>
@@ -70,6 +71,8 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
   const [message, setMessage] = useState('')
   const [listMessage, setListMessage] = useState('')
   const [pending, setPending] = useState(false)
+  const draftList = useListMotion<HTMLUListElement>()
+  const recordList = useListMotion<HTMLUListElement>()
   const [busy, setBusy] = useState('')
   const [dragging, setDragging] = useState(false)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -162,7 +165,9 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
     const untitled = drafts.find(draft => !draft.title.trim())
     if (untitled) {
       setMessage('Give each document a credential title.')
-      document.querySelector<HTMLInputElement>(`input[data-draft="${untitled.key}"]`)?.focus()
+      const field = document.querySelector<HTMLInputElement>(`input[data-draft="${untitled.key}"]`)
+      field?.focus()
+      shake(field)
       return
     }
     setPending(true)
@@ -206,7 +211,7 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                 <span className="text-[12px] text-[#525260]">or click to browse · {formats} up to {limit} MB per file · or a W3C Verifiable Credential (.json, .jwt)</span>
               </button>
               {drafts.length > 0 && (
-                <ul aria-label="Files ready to submit" className="flex flex-col gap-3">
+                <ul ref={draftList} aria-label="Files ready to submit" className="flex flex-col gap-3">
                   {drafts.map(draft => (
                     <Row key={draft.key} format={fileFormat(draft.file)} actions={<>
                       <a href={draft.url} target="_blank" rel="noopener noreferrer" className={actionButton} aria-label={`View ${draft.file.name}`}>View</a>
@@ -234,7 +239,7 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                 <span className="text-[13px] text-muted">{records.length} {records.length === 1 ? 'document' : 'documents'}</span>
               </div>
               {records.length ? (
-                <ul className="flex flex-col gap-3">
+                <ul ref={recordList} className="flex flex-col gap-3">
                   {records.map(record => {
                     const working = busy === record.id
                     return <Row key={record.id} format={record.format} actions={<>

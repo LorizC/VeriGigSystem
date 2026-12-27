@@ -101,10 +101,15 @@ if (!sidebar.hasAttribute("popover")) {
 }
 const home = document.querySelector("section.vg-home");
 if (home) {
-  for (const button of home.querySelectorAll("[data-open]"))
-    button.onclick = () => document.getElementById(button.dataset.open).showModal();
-  for (const button of home.querySelectorAll("[data-close]"))
-    button.onclick = () => button.closest("dialog").close();
+  const wirePopups = root => {
+    for (const button of root.querySelectorAll("[data-open]"))
+      button.onclick = () => document.getElementById(button.dataset.open).showModal();
+    for (const button of root.querySelectorAll("[data-close]"))
+      button.onclick = () => button.closest("dialog").close();
+  };
+  wirePopups(home);
+  // A filtered list arrived without a new page (freelancer.js).
+  document.addEventListener("vg:list", event => wirePopups(event.target));
   // Feed toggle: the first tab is the default; a matching #hash shows the other.
   // Only panels marked data-feed-panel are hidden, so the freelancer's skills stay listed below.
   const feeds = [...home.querySelectorAll(".vg-tabs [data-feed]")].map(link => link.dataset.feed);

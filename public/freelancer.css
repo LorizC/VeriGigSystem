@@ -509,7 +509,9 @@ a.vg-badge-link:hover, a.vg-badge-link:focus-visible { box-shadow:0 0 0 2px #10b
 @media (prefers-reduced-motion: reduce) { .vg-attach-list li, .vg-attach-fill { animation:none !important; transition:none !important } }
 
 /* Escrow & Payouts: project switcher, dark project header, one card per milestone. */
-.vg-escrow-list { display:grid; gap:14px; align-content:start }
+.vg-escrow-list, .vg-escrow-project { display:grid; gap:14px; align-content:start }
+.vg-escrow-project > * { min-width:0 }
+[data-project][hidden] { display:none !important }
 .vg-proj-nav { display:flex; align-items:center; gap:10px; min-width:0 }
 .vg-proj-nav .vg-chips { display:flex; flex:1; gap:8px; overflow-x:auto; scrollbar-width:none; min-width:0 }
 .vg-proj-nav .vg-chips::-webkit-scrollbar { display:none }
@@ -831,3 +833,63 @@ dialog.vg-mod-dispute { width:min(680px, calc(100vw - 32px)) }
 /* A page opened from the account menu: the menu button shows where you are instead of a top tab. */
 .vg-top #menu[data-current] { background:#eef2ff; color:#463be6; border-radius:999px; padding:3px 8px 3px 3px; box-shadow:inset 0 0 0 1px #c7cbff }
 .vg-top button[popovertarget=notifications][data-current], .vg-top .vg-msg-link[aria-current=page] { background:#eef2ff; color:#463be6; border-radius:999px }
+
+/* Bookings, laid out like the Escrow page: metrics, the schedule and list on the left, side cards. */
+.vg-bookings .vg-booking-main { display:grid; gap:14px; min-width:0; align-content:start }
+.vg-bookings .tt { margin:0; padding:18px 20px; background:#fff; border:1px solid var(--line, #e4e4ea); border-radius:16px }
+.vg-bookings .tt-grid { grid-template-columns:repeat(7, minmax(0, 1fr)); gap:6px }
+.vg-bookings .tt-item b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block }
+.vg-booking-tools { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:12px 14px }
+.vg-booking-tools .vg-chips { display:flex; gap:6px; flex-wrap:wrap }
+.vg-booking-tools .vg-chip[aria-current=page] { background:#463be6; color:#fff; border-color:#463be6 }
+.vg-booking-tools form { display:flex; gap:6px; flex:1 1 260px; max-width:420px; margin:0; padding:0; border:0; background:none; box-shadow:none }
+.vg-booking-tools input[type=search] { flex:1; min-width:0; box-sizing:border-box; height:36px; padding:0 12px; border:1px solid var(--line, #e4e4ea); border-radius:10px; background:#f7f7f9; font:inherit; font-size:13.5px; color:var(--ink, #17171c) }
+.vg-booking-tools input[type=search]:focus { outline:2px solid #c7cbff; outline-offset:1px; background:#fff }
+.vg-booking-tools form .vg-btn { height:36px }
+.vg-booking-list { display:grid; gap:12px }
+.vg-booking { display:grid; gap:10px }
+.vg-booking.is-ended { opacity:.75 }
+.vg-booking-title { min-width:0 }
+.vg-booking-title small { color:var(--muted, #6b6b76); font-size:12px; font-weight:600 }
+.vg-booking-title h2 { margin:2px 0 0; font-size:17px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-booking .vg-rowline.vg-between { align-items:flex-start; flex-wrap:nowrap }
+.vg-booking-money { display:grid; justify-items:end; gap:6px; flex:none }
+.vg-booking-money b { font-size:16px }
+.vg-booking-meta { display:flex; flex-wrap:wrap; gap:6px 16px; color:var(--muted, #6b6b76); font-size:13px }
+.vg-booking-meta span { display:inline-flex; align-items:center; gap:6px; min-width:0 }
+.vg-booking-meta svg { width:15px; height:15px; flex:none }
+.vg-booking-brief { margin:0; font-size:14px; line-height:1.6; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+.vg-booking .work-revision { margin:0; padding:12px 14px; border-radius:12px; background:#fffaeb; border:1px solid #fedf89 }
+.vg-booking .work-revision b { display:block; color:#93370d; font-size:14px }
+.vg-booking .work-revision p { margin:4px 0; overflow-wrap:anywhere }
+.vg-booking .work-revision small { color:var(--muted, #6b6b76); font-size:12.5px }
+.vg-booking .work-edited { margin:0; font-size:13px; color:var(--muted, #6b6b76) }
+.vg-booking .vg-files { margin:0 }
+.vg-booking-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; padding-top:10px; border-top:1px solid var(--line, #e4e4ea) }
+.vg-booking-actions form { display:flex; margin:0; padding:0; border:0; background:none; box-shadow:none }
+.vg-booking-actions .vg-btn { margin:0 }
+.vg-booking-pages { display:grid; grid-template-columns:1fr auto 1fr; align-items:center }
+.vg-booking-pages > :first-child { justify-self:start }
+.vg-booking-pages > :last-child { justify-self:end }
+.vg-booking-pages small { color:var(--muted, #6b6b76) }
+.vg-next-booking { display:grid; gap:10px; justify-items:start }
+.vg-next-booking h2 { margin:0 }
+.vg-next-when { display:grid; gap:2px; padding:10px 14px; border-radius:12px; background:#eef2ff; color:#463be6; width:100%; box-sizing:border-box }
+.vg-next-when b { font-size:18px }
+.vg-next-when span { font-size:13px }
+.vg-next-booking p { margin:0; display:grid; gap:2px; min-width:0; max-width:100% }
+.vg-next-booking p b { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-next-booking p small { color:var(--muted, #6b6b76) }
+.vg-steps-list { margin:8px 0 0; padding-left:20px; display:grid; gap:6px; font-size:13.5px; line-height:1.5; color:var(--muted, #6b6b76) }
+.vg-bookings .vg-side .vg-card > .vg-btn { display:flex; justify-content:center; width:100%; box-sizing:border-box; margin:8px 0 0 }
+.vg-bookings .vg-next-booking > .vg-btn { width:auto; margin:0 }
+.vg-empty-card { display:grid; justify-items:center; text-align:center; gap:8px; padding:32px 20px }
+.vg-empty-card h2 { margin:0 }
+@media (max-width:1100px) { .vg-bookings .tt-grid { grid-template-columns:1fr } }
+@media (max-width:560px) {
+  .vg-booking .vg-rowline.vg-between { flex-wrap:wrap }
+  .vg-booking-money { justify-items:start; grid-auto-flow:column; align-items:center }
+  .vg-booking-actions > form, .vg-booking-actions > .vg-btn { flex:1 1 100% }
+  .vg-booking-actions .vg-btn { width:100%; justify-content:center }
+  .vg-booking-tools form { max-width:none }
+}

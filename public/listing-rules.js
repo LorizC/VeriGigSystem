@@ -41,7 +41,7 @@
     meta.innerHTML = '<span class="vg-field-error" role="alert" hidden></span><span class="vg-count" aria-live="polite"></span>';
     field.after(meta);
     const [error, count] = meta.children;
-    error.id = (form.id || "form") + "-" + field.name + "-error";
+    error.id = (form.id || "form" + [...document.forms].indexOf(form)) + "-" + field.name + "-error";
     field.setAttribute("aria-describedby", error.id);
     let touched = !!field.value.trim();
     function check(show = touched) {
@@ -104,7 +104,9 @@
     form.addEventListener("invalid", event => { if (event.target === field) { touched = true; check(true); } }, true);
     check(touched);
   }
-  const start = () => document.querySelectorAll("[data-listing-rules]").forEach(field =>
+  const start = (root = document) => root.querySelectorAll("[data-listing-rules]").forEach(field =>
     attach(field, { kind: field.dataset.listingRules, min: Number(field.dataset.min) || 10, max: Number(field.dataset.max) || 600 }));
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => start()); else start();
+  // Forms in a list that was filtered without a new page (freelancer.js).
+  document.addEventListener("vg:list", event => start(event.target));
 })(typeof window === "object" ? window : globalThis);

@@ -162,6 +162,18 @@ try {
     const [pill, tab] = ['.vg-tab-pill', '.vg-tabs [aria-current=true]'].map(s => document.querySelector(s).getBoundingClientRect())
     return ['x', 'y', 'width', 'height'].every(key => Math.abs(pill[key] - tab[key]) < 1)
   })
+  // Pages crossfade, and the gliding pill settles on the chosen Settings tab.
+  await page.addInitScript(() => addEventListener('pagereveal', event => { window.crossfaded = Boolean(event.viewTransition) }))
+  await page.goto('/dashboard')
+  await page.locator('#sidebar a[href="/dashboard/preferences"]').first().evaluate(link => link.click())
+  await page.waitForURL('**/dashboard/preferences')
+  assert(await page.evaluate(() => window.crossfaded))
+  await page.click('#tab-privacy')
+  await page.waitForFunction(() => {
+    const [pill, tab] = ['.glide-pill', '.pref-tabs [aria-selected=true]'].map(s => document.querySelector(s).getBoundingClientRect())
+    return Math.abs(pill.x - tab.x) < 1 && Math.abs(pill.width - tab.width) < 1
+  })
+  await page.goto('/dashboard')
   // A slow page shows its skeleton in place of the content; Escape gives the page back.
   await page.route('**/dashboard/board', async route => { await new Promise(done => setTimeout(done, 1500)); await route.continue().catch(() => {}) })
   await page.evaluate(() => {
@@ -175,6 +187,19 @@ try {
   assert(await page.locator('main').isVisible())
   assert.equal(await page.locator('.sk').count(), 0)
   await page.unroute('**/dashboard/board')
+  // Filtering replaces only the list, with skeleton cards while it waits.
+  await page.goto('/dashboard/board')
+  await page.evaluate(() => { document.querySelector('#flash')?.close(); window.samePage = true })
+  await page.route('**/dashboard/board?*', async route => { await new Promise(done => setTimeout(done, 700)); await route.continue().catch(() => {}) })
+  await page.locator('.vg-chips label').nth(1).click()
+  await page.waitForSelector('.vg-feed .sk-list')
+  assert.equal(await page.locator('.sk-main').count(), 0)
+  assert(await page.locator('.vg-filters').isVisible())
+  await page.waitForSelector('.vg-feed.is-new')
+  assert(await page.evaluate(() => window.samePage && new URLSearchParams(location.search).get('category')))
+  assert.equal(await page.locator('.sk').count(), 0)
+  await page.unroute('**/dashboard/board?*')
+  await page.goto('/dashboard')
   await page.locator('.credential-reminder').click()
   await page.waitForURL('**/credentials')
   // Allow the previous dashboard page's close beacon and grace period to finish.

@@ -9,15 +9,22 @@ schema.index({ status: 1, createdAt: 1 });
 const AccountReport = mongoose.model("AccountReport", schema);
 const pending = id => ({ status: "Pending", account: { $ne: id }, reporter: { $ne: id } });
 
+const issueTopics = ["Something isn't working", "Escrow or payments", "Account or sign-in", "Safety or misuse", "Suggestion", "Other"];
+
 function install(app, authenticated, rateLimit) {
   app.post("/dashboard/issue-reports", authenticated, rateLimit({
     windowMs: 60000, limit: 5, keyGenerator: req => req.user.id,
   }), async (req, res) => {
-    const { reason } = req.body;
+    const { reason, topic, page } = req.body;
     if (typeof reason !== "string" || !reason.trim() || reason.length > 500) return res.sendStatus(400);
+    // The Settings popup adds a topic and an optional page; both go in front of the description.
+    if (topic !== undefined && !issueTopics.includes(topic)) return res.sendStatus(400);
+    if (page !== undefined && (typeof page !== "string" || page.length > 80)) return res.sendStatus(400);
+    const where = typeof page === "string" && page.trim() ? " · " + page.trim().replace(/\s+/g, " ") : "";
+    const text = (topic ? `[${topic}${where}] ` : "") + reason.trim();
     try {
       // No target account means one pending platform issue per reporter.
-      await AccountReport.create({ reporter: req.user.id, reason: reason.trim() });
+      await AccountReport.create({ reporter: req.user.id, reason: text.slice(0, 600) });
       req.session.notice = "Report sent to moderators.";
     } catch (error) {
       if (error.code !== 11000) throw error;
@@ -68,4 +75,4 @@ function panel(rows, csrf, esc) {
       </form></details>`).join("")}</article>`;
 }
 
-module.exports = { AccountReport, pending, install, panel };
+module.exports = { AccountReport, pending, install, panel, issueTopics };

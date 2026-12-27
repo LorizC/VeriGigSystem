@@ -21,7 +21,7 @@ export default function Notification({ title, message, error = false, onClose, a
   return (
     <dialog ref={dialog} aria-labelledby={id} aria-describedby={id + '-message'} onClose={onClose}
       onCancel={event => { if (remaining) event.preventDefault() }}
-      className="m-auto w-[min(92%,392px)] animate-dissolve rounded-[26px] border border-line bg-white px-6 py-8 text-center text-ink shadow-[0_12px_36px_#0d0a1a12] backdrop:bg-[#120f1d]/55 sm:px-9">
+      className="m-auto w-[min(92%,392px)] rounded-[26px] border border-line bg-white px-6 py-8 text-center text-ink shadow-[0_12px_36px_#0d0a1a12] backdrop:bg-[#120f1d]/55 sm:px-9">
       <Badge tone={error ? 'amber' : 'green'}>{error ? 'Action required' : 'Success'}</Badge>
       <h2 id={id} className="mt-4 font-extra-face text-[23px] font-extrabold tracking-[-0.7px]">{title}</h2>
       <p id={id + '-message'} role={error ? 'alert' : 'status'} className="mt-2 text-[14px] leading-[21px] text-muted">{message}</p>

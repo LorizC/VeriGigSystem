@@ -329,7 +329,7 @@ function designPage(req, res, title, fallback, options) {
   const attributes = Object.entries(data).map(([key, value]) => `data-${key}="${esc(String(value || ""))}"`).join(" ");
   res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${title} | VeriGig</title><link rel="icon" href="/assets/favicon.png">
-    <link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/verigig/app.css"><link rel="stylesheet" href="/assets/loading.css">
+    <link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/verigig/app.css"><link rel="stylesheet" href="/assets/loading.css"><link rel="stylesheet" href="/assets/motion.css"><script defer src="/assets/motion.js"></script>
     ${req.pageId ? `<script defer src="/assets/session.js" data-page="${req.pageId}" data-idle="${req.idleMs}"></script>` : ""}
     <script type="module" src="/assets/verigig/app.js"></script></head><body ${attributes}><script src="/assets/loading.js" data-boot="${["credentials", "verify-email"].includes(options.screen) ? "onboarding" : "auth"}"></script>${fallback}</body></html>`);
 }
@@ -357,7 +357,7 @@ function page(req, res, title, body, msg = "") {
     }),
   });
   res.send(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/favicon.png"><link rel="stylesheet" href="/assets/loading.css"><script defer src="/assets/loading.js"></script><script defer src="/assets/forms.js"></script></head><body>${authLayout(title, body, esc(msg))}</body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/favicon.png"><link rel="stylesheet" href="/assets/loading.css"><script defer src="/assets/loading.js"></script><script defer src="/assets/forms.js"></script><link rel="stylesheet" href="/assets/motion.css"><script defer src="/assets/motion.js"></script></head><body>${authLayout(title, body, esc(msg))}</body></html>`,
   );
 }
 const form = (req, action, fields, button) =>
@@ -474,6 +474,7 @@ app.get("/", (req, res) => res.send(`<!doctype html>
   <link rel="icon" href="/assets/verigig/favicon.png">
   <link rel="stylesheet" href="/assets/verigig/app.css">
   <link rel="stylesheet" href="/assets/loading.css">
+  <link rel="stylesheet" href="/assets/motion.css"><script defer src="/assets/motion.js"></script>
   <script type="module" src="/assets/verigig/app.js"></script>
 </head><body><script src="/assets/loading.js" data-boot="landing"></script><div id="root"></div></body></html>`));
 app.get("/skills", (req, res) => res.redirect("/#/skills" + new URL(req.originalUrl, BASE_URL).search));
@@ -1065,7 +1066,8 @@ async function authenticated(req, res, next) {
   if (req.method === "GET" && !req.pages.some(([key]) => key === (req.params.section || "overview")))
     return res.sendStatus(403);
   // Keep the credential uploader in the open tab set when leaving the dashboard.
-  req.pageId = req.method === "GET" && /^\/(?:dashboard(?:\/[^/]+)?|credentials)\/?$/.test(req.path) ? token() : undefined;
+  // A copy fetched to update part of a page (public/motion.js) is not an open page.
+  req.pageId = req.method === "GET" && !req.get("X-Partial") && /^\/(?:dashboard(?:\/[^/]+)?|credentials)\/?$/.test(req.path) ? token() : undefined;
   const polling = req.path.startsWith("/dashboard/chat/") && (req.method === "GET" || req.path.endsWith("/seen"));
   if (!await sessions.check(req, req.pageId, polling ? "poll" : "request")) {
     await sessions.expire({ _id: req.sessionID });
@@ -1296,6 +1298,7 @@ app.post("/dashboard/gigs", authenticated, async (req, res) => {
     _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole, suspended: { $ne: true },
   }, update, { runValidators: true });
   if (!result.matchedCount) return res.sendStatus(403);
+  if (req.get("Accept") === "application/json") return res.json({ action });
   const back = typeof req.body.back === "string" && /^(\?[\w=&%.+~-]{0,300})?$/.test(req.body.back) ? req.body.back : null;
   res.redirect(303, back !== null ? "/dashboard/board" + back : "/dashboard/gigs" + (saved === "1" ? "?saved=1" : ""));
 });

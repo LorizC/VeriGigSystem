@@ -1,5 +1,8 @@
 const privacy = require("./market-privacy");
 
+// Topics for Report a problem in Settings; account-reports.js accepts the same list.
+const issueTopics = require("./account-reports").issueTopics;
+
 function render({ user, csrf, esc, config, removal }, icon, role) {
   const member = privacy.roles.includes(user.role);
   const freelancer = user.role === "freelancer";
@@ -44,7 +47,7 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
       <p><strong>Draft for review</strong></p>
       <p>Keep your account details accurate and your password private. Use VeriGig respectfully. Do not impersonate others, post misleading work or share anyone’s private information without permission.</p>
       <p>Before starting work, clients and freelancers should agree on the scope, price, deadlines and milestones. Check funding status before starting each milestone and review the delivered work before approving payment.</p>
-      <p>Staff should use account information only for authorized tasks. Report suspected misuse below.</p>
+      <p>Staff should use account information only for authorized tasks. Report suspected misuse with Report a problem.</p>
     </details>
     <details><summary>FAQs</summary>
       <h3>How do I change my password?</h3>
@@ -52,16 +55,28 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
       <h3>Who can see my contact details?</h3>
       <p>Open <a href="#privacy">Privacy</a> to review and change what you share.</p>
       ${member ? `<h3>How do I report a specific account?</h3>
-      <p>Open the member’s profile and use the report option. For a problem with VeriGig itself, use Report below.</p>` : ""}
+      <p>Open the member’s profile and use the report option. For a problem with VeriGig itself, use Report a problem.</p>` : ""}
     </details>
-    <details><summary>Report</summary>
-      <p>Describe a problem with VeriGig for moderator review. Leave out passwords, verification codes and payment details.</p>
-      <form method="post" action="/dashboard/issue-reports">${token}
-        <label>What happened?<textarea name="reason" rows="4" maxlength="500" required placeholder="Include the page and what you were trying to do."></textarea></label>
-        <button>Submit report</button>
-      </form>
-    </details>
-  </section>`;
+  </section>
+  <section class="panel pref-form pref-report">
+    <div><h2>Report a problem</h2>
+      <p>Something not working, or a safety concern about VeriGig itself? Send it to the moderators for review.</p></div>
+    <button type="button" class="pref-report-open" data-dialog="issue-report">${icon("flag")}Report a problem</button>
+  </section>
+  <dialog class="vg-modal vg-card-form" id="issue-report" aria-labelledby="issue-report-title">
+    <div class="vg-form-head"><div><small>Moderator review</small><h2 id="issue-report-title">Report a problem</h2>
+      <p>Tell us what went wrong. Leave out passwords, verification codes and payment details.</p></div>
+      <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+    <form class="vg-form" method="post" action="/dashboard/issue-reports">${token}
+      <label>Topic<select name="topic" required>
+        <option value="">Choose a topic</option>
+        ${issueTopics.map(topic => `<option>${topic}</option>`).join("")}</select></label>
+      <label>Page or feature (optional)<input type="text" name="page" maxlength="80" placeholder="For example: Escrow, Bookings, Sign-in"></label>
+      <label>What happened?<textarea name="reason" rows="5" maxlength="400" minlength="10" required placeholder="What were you trying to do, and what happened instead?"></textarea></label>
+      <p class="vg-hint">One open report at a time. A moderator reviews it and may follow up by notification.</p>
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button class="vg-btn">Submit report</button></div>
+    </form>
+  </dialog>`;
 
   const location = member ? `<section class="panel pref-form">
     <h2>Location and bookings</h2>

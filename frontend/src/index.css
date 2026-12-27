@@ -21,7 +21,12 @@
   --color-line: #e4e2dc;
   --color-field: #ddd8d0;
   --color-indigo-wash: #eef2ff;
+  --animate-rise: rise 280ms cubic-bezier(.2,.8,.3,1) backwards;
   --animate-dissolve: dissolve 200ms ease-in-out both;
+}
+
+@keyframes rise {
+  from { opacity: 0; translate: 0 10px; }
 }
 
 @keyframes dissolve {

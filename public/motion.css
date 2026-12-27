@@ -1,0 +1,69 @@
+/* Shared motion (with motion.js). Timing: 120-180ms for taps and popups, about 280ms for content, 380ms for pills.
+   Everything here is switched off by the reduced-motion block at the end. */
+
+/* Popups and menus: fade and rise in, drop back out. Those with a closing animation of their own keep it. */
+dialog:not(.vg-file-dialog,.vg-offer-dialog,.terms-card), [popover] {
+  opacity:0; translate:0 8px; animation:none;
+  transition:opacity .12s ease-in, translate .12s ease-in, display .12s allow-discrete, overlay .12s allow-discrete }
+[popover] { translate:0 -6px }
+dialog:not(.vg-file-dialog,.vg-offer-dialog,.terms-card)[open], [popover]:popover-open {
+  opacity:1; translate:0 0; transition-duration:.18s; transition-timing-function:cubic-bezier(.2,.8,.3,1) }
+@starting-style {
+  dialog:not(.vg-file-dialog,.vg-offer-dialog,.terms-card)[open] { opacity:0; translate:0 8px }
+  [popover]:popover-open { opacity:0; translate:0 -6px }
+}
+/* On the way out a popup can't be clicked, so an action can't be sent twice. */
+dialog:not([open]), [popover]:not(:popover-open) { pointer-events:none }
+dialog:not(.vg-file-dialog,.vg-offer-dialog,.terms-card)::backdrop { opacity:0; animation:none; transition:opacity .12s, display .12s allow-discrete, overlay .12s allow-discrete }
+dialog:not(.vg-file-dialog,.vg-offer-dialog,.terms-card)[open]::backdrop { opacity:1; transition-duration:.18s }
+@starting-style { dialog:not(.vg-file-dialog,.vg-offer-dialog,.terms-card)[open]::backdrop { opacity:0 } }
+
+/* One pill behind the current tab: Settings, moderator tabs and the 6/12-month switch. */
+.has-glide { position:relative; isolation:isolate }
+.glide-pill { position:absolute; z-index:-1; top:0; left:0; border-radius:10px; pointer-events:none;
+  transition:translate .38s cubic-bezier(.3,1.15,.5,1), width .38s cubic-bezier(.3,1,.5,1), height .2s, scale .14s ease-out }
+.is-still > .glide-pill { transition:none }
+.has-glide:has(:is(a,button):active) > .glide-pill { scale:.97 .88 }
+.has-glide :is(a,button) { transition:color .2s }
+.has-glide.has-glide.has-glide :is([aria-selected=true],[aria-current=page]), .has-glide.has-glide.has-glide :is([aria-selected=true],[aria-current=page]):hover { background:none; box-shadow:none }
+.pref-tabs > .glide-pill { background:var(--pref-action) }
+.moderator-tabs > .glide-pill { background:var(--tab-accent) }
+/* A list filtered in place (freelancer.js): its new cards rise in. */
+@media (prefers-reduced-motion:no-preference) {
+  .vg-feed.is-new > * { animation:vg-list-in .28s cubic-bezier(.2,.8,.3,1) backwards }
+  .vg-feed.is-new > :nth-child(2) { animation-delay:40ms }
+  .vg-feed.is-new > :nth-child(n+3) { animation-delay:80ms }
+}
+@keyframes vg-list-in { from { opacity:0; translate:0 10px } }
+/* Escrow project chips: each chip's own white shape sits under the pill, its text above. */
+.vg-proj-nav .has-glide .vg-chip { position:relative; background:none }
+.vg-proj-nav .has-glide .vg-chip::before { content:""; position:absolute; inset:0; z-index:-2; border-radius:inherit; background:var(--panel) }
+.vg-proj-nav .has-glide .vg-chip[aria-current] { border-color:transparent }
+.vg-chips > .glide-pill { background:#111118; border-radius:20px }
+.vg-seg > .glide-pill { background:#eef2ff; border-radius:8px }
+
+/* Escrow milestone progress: Funded, Submitted, Released. */
+.vg-progress { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0; padding:2px 0; list-style:none; font-size:11.5px; color:var(--muted) }
+.vg-progress li { position:relative; display:grid; justify-items:center; gap:5px; text-align:center }
+.vg-progress li + li::before, .vg-progress li + li::after { content:""; position:absolute; top:10px; left:calc(-50% + 14px); width:calc(100% - 28px); height:3px; border-radius:2px; background:var(--line) }
+.vg-progress li + li::after { background:#059669; scale:0 1; transform-origin:left }
+.vg-progress li.is-on + li.is-on::after { scale:1 1 }
+.vg-progress i { display:grid; place-items:center; width:22px; height:22px; border:2px solid var(--line); border-radius:50%; background:var(--panel) }
+.vg-progress svg { width:14px; height:14px; fill:none; stroke:#fff; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; opacity:0 }
+.vg-progress path { stroke-dasharray:1 }
+.vg-progress li.is-on { color:var(--ink); font-weight:600 }
+.vg-progress li.is-on i { border-color:#059669; background:#059669 }
+.vg-progress li.is-on svg { opacity:1 }
+/* Just reached (motion.js): the line fills, the step pops and its checkmark is drawn. */
+.vg-progress li.is-new::after { animation:step-line .26s var(--wait,0ms) ease-out backwards }
+.vg-progress li.is-new i { animation:step-pop .32s calc(var(--wait,0ms) + 180ms) cubic-bezier(.3,1.3,.5,1) backwards }
+.vg-progress li.is-new path { animation:step-check .26s calc(var(--wait,0ms) + 340ms) ease-out backwards }
+.vg-progress.is-held li.is-new :is(i,path), .vg-progress.is-held li.is-new::after { animation-play-state:paused }
+@keyframes step-line { from { scale:0 1 } }
+@keyframes step-pop { from { scale:.6; background:var(--panel); border-color:var(--line) } }
+@keyframes step-check { from { stroke-dashoffset:1 } to { stroke-dashoffset:0 } }
+
+@media (prefers-reduced-motion:reduce) {
+  dialog, dialog::backdrop, [popover], .glide-pill, .has-glide :is(a,button) { transition:none !important }
+  dialog:not(.vg-file-dialog,.vg-offer-dialog,.terms-card), [popover] { translate:none !important }
+}

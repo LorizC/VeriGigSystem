@@ -784,3 +784,10 @@ main, dialog { overflow-wrap:anywhere }
   .auth-log .search-users .log-buttons > * { flex:1 }
   .activity-list li { padding:11px 12px; gap:10px }
 }
+
+/* Moving between dashboard pages: the content crossfades while the top bar stays put.
+   dashboard.js (server) turns it on in the page's <head>: browsers can miss the rule in an external file. */
+@media (prefers-reduced-motion:no-preference) {
+  body > #workspace > header { view-transition-name:top-bar }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration:.16s }
+}

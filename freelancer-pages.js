@@ -757,7 +757,7 @@ function projects(ctx, groups) {
   const { esc, csrf, config, work } = ctx;
   const currency = config.currency;
   const { status, search, counts } = work;
-  const tone = state => groups.completed.includes(state) ? "mint" : groups.cancelled.includes(state) ? "" :
+  const tone = state => groups.completed.includes(state) ? "mint" : [...groups.cancelled, ...groups.dropped].includes(state) ? "" :
     ["Disputed", "Revision requested"].includes(state) ? "red" : state === "Submitted" ? "gold" : "blue";
   const label = state => state === "Dropped" ? "Dropped by agreement" : groups.cancelled.includes(state) ? "Cancelled · " + state : state;
   const url = (key, page = 1) => {
@@ -767,7 +767,7 @@ function projects(ctx, groups) {
     if (page > 1) q.set("page", page);
     return "/dashboard/projects" + (q.size ? "?" + esc(q.toString()) : "");
   };
-  const tabs = [["", "All", counts.all], ["progress", "In progress", counts.progress], ["completed", "Completed", counts.completed], ["cancelled", "Cancelled", counts.cancelled]];
+  const tabs = [["", "All", counts.all], ["progress", "In progress", counts.progress], ["completed", "Completed", counts.completed], ["dropped", "Dropped", counts.dropped]];
   // A milestone isn't rated on its own: its project is, once (see drop.js).
   const rate = job => job.parent ? (job.project?.clientRating != null ? `<small>Project rating · ★ ${esc(job.project.clientRating)}/5</small>`
       : job.project?.rateable ? rateButton({ ...job.project, title: job.project.title + " · whole project" }) : "")
@@ -801,7 +801,7 @@ function projects(ctx, groups) {
   };
   const filtered = status || search;
   return `<section class="vg-home vg-page">
-    ${intro("My Projects", "Every project you've been hired for: in progress, completed and cancelled.", "",
+    ${intro("My Projects", "Every project you've been hired for: in progress, completed and dropped.", "",
       '<a class="vg-btn light" href="/dashboard/contracts">Go to Escrow</a>')}
     <form class="vg-card vg-search" action="/dashboard/projects" role="search">
       ${status ? `<input type="hidden" name="status" value="${status}">` : ""}
@@ -909,7 +909,8 @@ function modal(id, title, csrf, job, action, button, label) {
     </form></dialog>`;
 }
 
-// Escrow & Payouts: one project at a time (switch between them when there are several), with a
+// Escrow & Payouts: one project at a time. Every project is in the page, so public/motion.js
+// switches between them without loading; the links work without it. Each project has a
 // card per milestone. Active milestones carry their escrow controls; paid ones their receipt.
 // The project switcher, dark project header and milestone cards of the Escrow page. Shared by the
 // freelancer page (role "freelancer") and the client page (role "client"); `controls` maps each active
@@ -976,7 +977,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
       Disputed: "This milestone is frozen while a moderator reviews the dispute." }[m.state]
       || `Upload your deliverable link or files so the client can review and release your ${pay(m)} payout.`;
   };
-  const milestone = (m, i, all) => {
+  const milestone = (project, m, i, all) => {
     const previous = all[i - 1], last = m.chain?.at(-1);
     const label = all.length > 1 ? `Milestone ${i + 1} · ${esc(m.name)}` : project.booking ? "Booking" : "Full project payment";
     const amount = `<b>${client ? "Amount" : "Payout"}: ${pay(m)}</b>`;
@@ -989,35 +990,46 @@ function escrowBoard(ctx, controls, role = "freelancer") {
       <div class="vg-rowline vg-between">${amount}<span class="vg-btn light small" aria-disabled="true">${waits(m, previous) ? `Starts after Milestone ${i}` : "Waiting for deposit"}</span></div>`;
     else body = `<div class="vg-rowline vg-between vg-ms-summary"><p>${words(m)}</p>${amount}</div>
       <div class="vg-ms-controls">${controls.get(String(m._id)) || ""}</div>`;
+    // How far the payment has come. motion.js plays the steps reached since the last visit.
+    const stage = { "Awaiting deposit": 0, "In progress": 1, "Revision requested": 1, Disputed: 1, Submitted: 2, Completed: 3, Resolved: 3 }[m.state];
+    const steps = stage === undefined ? "" : `<ol class="vg-progress" data-steps="${m._id}" data-stage="${stage}" aria-label="Milestone progress">${
+      ["Funded", "Submitted", m.state === "Resolved" ? "Settled" : "Released"].map((name, n) => `<li${n < stage ? ' class="is-on"' : ""}>
+        <i aria-hidden="true"><svg viewBox="0 0 16 16"><path pathLength="1" d="M4 8.4l2.7 2.7L12 5.6"/></svg></i><span>${name}<span class="sk-say">${n < stage ? " (done)" : " (not yet)"}</span></span></li>`).join("")}</ol>`;
     return `<article class="vg-card vg-milestone ${done(m) ? "is-done" : m.state === "Awaiting deposit" && !(client && !waits(m, previous)) ? "is-upcoming" : "is-active"}" id="ms-${m._id}">
-      <div class="vg-rowline vg-between"><h2>${label}</h2>${status(m, previous)}</div>${body}</article>`;
+      <div class="vg-rowline vg-between"><h2>${label}</h2>${status(m, previous)}</div>${steps}${body}</article>`;
   };
   let main = client
     ? '<article class="vg-card"><h2>No active escrow projects</h2><p class="vg-empty">Projects appear here with their milestones once you hire a freelancer. <a href="/dashboard/job-posting">Post a job</a> or <a href="/dashboard/talent">find talent →</a></p></article>'
     : '<article class="vg-card"><h2>No active escrow projects</h2><p class="vg-empty">Projects you’re hired for appear here with their milestones once the client selects you. <a href="/dashboard/board">Find Projects →</a></p></article>';
   let help = "";
-  if (project) {
-    const all = project.milestones;
+  const link = g => `/dashboard/contracts?project=${g.key}`;
+  // One project's header, milestones and drop section. Only the chosen one is shown.
+  const panel = g => {
+    const all = g.milestones;
     const sums = all.reduce((sum, m) => { const last = m.chain?.at(-1); sum.total += m.budget || 0; sum.paid += (last?.released || 0) / 100; sum.locked += (last?.locked || 0) / 100; return sum; }, { total: 0, paid: 0, locked: 0 });
     const current = all.find(m => !done(m) && m.state !== "Awaiting deposit") || all.find(m => !done(m));
     const contract = (current || all.at(-1))?.chain?.at(-1)?.address;
-    const at = groups.indexOf(project);
-    const link = g => `/dashboard/contracts?project=${g.key}`;
-    const nav = groups.length > 1 ? `<nav class="vg-proj-nav" aria-label="Escrow projects">
-      ${at > 0 ? `<a class="vg-btn light small" href="${link(groups[at - 1])}" aria-label="Previous project">‹</a>` : '<span class="vg-btn light small" aria-disabled="true">‹</span>'}
-      <div class="vg-chips">${groups.map(g => `<a class="vg-chip" href="${link(g)}" ${g === project ? 'aria-current="page"' : ""}>${esc(g.title)}</a>`).join("")}</div>
-      <small>Project ${at + 1} of ${groups.length}</small>
-      ${at < groups.length - 1 ? `<a class="vg-btn light small" href="${link(groups[at + 1])}" aria-label="Next project">›</a>` : '<span class="vg-btn light small" aria-disabled="true">›</span>'}
-    </nav>` : "";
-    const other = client ? `Freelancer: ${esc(extra.names?.get(project.worker)?.name || "Private freelancer")}`
-      : `Client: ${esc(extra.names?.get(project.owner)?.name || "Private client")}`;
-    main = `${nav}<article class="vg-escrow-head">
-        <div><h2>${esc(project.title)}</h2><p>${other}${contract ? ` · Escrow contract: <code title="${esc(contract)}">${tail(contract)}</code>` : ""}</p></div>
-        <div class="vg-escrow-total"><strong>${money(sums.total, project.currency || currency)} Total Escrow</strong>
-          <small>${money(sums.paid, project.currency || currency)} ${client ? "Released" : "Paid"} · ${money(sums.locked, project.currency || currency)} Locked</small></div>
-      </article>${require("./drop").panel(project, role, esc, ctx.csrf)}${all.map(milestone).join("")}${confirmDialog()}`;
+    const other = client ? `Freelancer: ${esc(extra.names?.get(g.worker)?.name || "Private freelancer")}`
+      : `Client: ${esc(extra.names?.get(g.owner)?.name || "Private client")}`;
+    const off = g === project ? "" : " hidden";
     if (current && current.state !== "Awaiting deposit" && !done(current))
-      help = `<a class="vg-btn light small gold" href="#ms-${current._id}" data-help="ms-${current._id}">Need Help / Report Issue</a>`;
+      help += `<a class="vg-btn light small gold" href="#ms-${current._id}" data-help="ms-${current._id}" data-project="${g.key}"${off}>Need Help / Report Issue</a>`;
+    return `<section class="vg-escrow-project" id="project-${g.key}" data-project="${g.key}" aria-label="${esc(g.title)}"${off}><article class="vg-escrow-head">
+        <div><h2>${esc(g.title)}</h2><p>${other}${contract ? ` · Escrow contract: <code title="${esc(contract)}">${tail(contract)}</code>` : ""}</p></div>
+        <div class="vg-escrow-total"><strong>${money(sums.total, g.currency || currency)} Total Escrow</strong>
+          <small>${money(sums.paid, g.currency || currency)} ${client ? "Released" : "Paid"} · ${money(sums.locked, g.currency || currency)} Locked</small></div>
+      </article>${all.map((m, i) => milestone(g, m, i, all)).join("")}${require("./drop").panel(g, role, esc, ctx.csrf).replace(' id="drop"', g === project ? ' id="drop"' : "")}</section>`;
+  };
+  if (project) {
+    const at = groups.indexOf(project);
+    const step = (g, sign, name) => `<a class="vg-btn light small" ${g ? `href="${link(g)}"` : 'aria-disabled="true"'} aria-label="${name} project">${sign}</a>`;
+    const nav = groups.length > 1 ? `<nav class="vg-proj-nav" aria-label="Escrow projects">
+      ${step(groups[at - 1], "‹", "Previous")}
+      <div class="vg-chips">${groups.map(g => `<a class="vg-chip" href="${link(g)}" aria-controls="project-${g.key}" ${g === project ? 'aria-current="page"' : ""}>${esc(g.title)}</a>`).join("")}</div>
+      <small>Project ${at + 1} of ${groups.length}</small>
+      ${step(groups[at + 1], "›", "Next")}
+    </nav>` : "";
+    main = nav + groups.map(panel).join("") + confirmDialog();
   }
   return { main, help };
 }

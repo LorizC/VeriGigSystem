@@ -28,7 +28,8 @@ async function load(Job, user, section, query, config) {
 const projectGroups = {
   progress: ["Awaiting deposit", "In progress", "Revision requested", "Submitted", "Disputed"],
   completed: ["Completed", "Resolved"],
-  cancelled: ["Withdrawn", "Declined", "Expired", "Closed", "Dropped"],
+  dropped: ["Dropped"],
+  cancelled: ["Withdrawn", "Declined", "Expired", "Closed"],
 };
 
 async function projects(Job, user, query, page) {

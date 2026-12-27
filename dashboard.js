@@ -30,6 +30,7 @@ const paths = {
   mail: "M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 7l9 6 9-6",
   pin: "M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
   swap: "M3 7h17l-4-4m5 14H4l4 4",
+  flag: "M5 21V4m0 0h11l-2 4 2 4H5",
   close: "M6 6l12 12M18 6 6 18",
   plus: "M12 5v14M5 12h14",
   chevron: "m9 5 7 7-7 7",
@@ -212,6 +213,7 @@ function renderDashboard(context) {
     (+latest.at === +seen.at && String(latest._id) > String(seen.id)));
   return `<!doctype html>
 <html lang="${config.language}"><head>
+<style>@media (prefers-reduced-motion:no-preference) { @view-transition { navigation:auto } }</style>
 <link rel="icon" href="${logo}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} - ${esc(workspace)}</title><link rel="stylesheet" href="/assets/dashboard.css">
@@ -229,7 +231,8 @@ ${topNav || (section === "member" && context.market?.member?.side === "freelance
 ${vg ? '<script defer src="/assets/freelancer.js"></script>' : ""}
 ${vg || section === "bookings" ? '<script defer src="/assets/listing-rules.js"></script>' : ""}<script defer src="/assets/attachments.js"></script>
 ${section === "inbox" && context.dm ? '<link rel="stylesheet" href="/assets/inbox.css"><script defer src="/assets/inbox.js"></script>' : ""}
-${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}</head>
+${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}
+<link rel="stylesheet" href="/assets/motion.css"><script defer src="/assets/motion.js"></script></head>
 <body class="${vg ? "freelancer vg-shell" + (clientWs ? " client-shell" : "") : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
 <aside id="sidebar" ${topNav ? 'popover' : ''}>
   ${topNav ? `<div class="vg-identity">${avatar}<div><strong>${esc(user.name)}</strong>
@@ -275,8 +278,8 @@ ${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
 </section>`}
 <main>
   ${staffChat ? staffHeading(section, title, heading, user.role === "systemadmin") :
-    (freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects", "inbox"].includes(section) ||
-      clientWs && !["overview", "account", "job-posting", "postings", "applicants", "talent", "contracts", "spending", "inbox", "preview", "edit-profile"].includes(section)) &&
+    (freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects", "inbox", "bookings"].includes(section) ||
+      clientWs && !["overview", "account", "job-posting", "postings", "applicants", "talent", "contracts", "bookings", "spending", "inbox", "preview", "edit-profile"].includes(section)) &&
       !(section === "member" && (context.market?.member?.side === "freelancer" || context.market?.member?.public)) ? `<h1 class="vg-page-title">${title}</h1>` : ""}
   ${config.maintenance ? '<p class="notice">Maintenance mode is active.</p>' : ""}
   ${config.announcement ? `<p class="notice">${esc(config.announcement)}</p>` : ""}
