@@ -514,6 +514,7 @@ confirmForm.addEventListener("submit", async event => {
   password.value = "";
   confirmError.textContent = "";
   deleteEmail.disabled = reason.disabled = password.disabled = cancel.disabled = accept.disabled = true;
+  accept.setAttribute("aria-busy", "true");
   try {
     const response = await fetch(form.getAttribute("action"), {
       method: "POST", body, headers: { Accept: "application/json" },
@@ -539,6 +540,7 @@ confirmForm.addEventListener("submit", async event => {
   }
   deleteEmail.disabled = action !== "delete";
   reason.disabled = password.disabled = cancel.disabled = accept.disabled = false;
+  accept.removeAttribute("aria-busy");
   password.focus();
 });
 
@@ -580,6 +582,7 @@ upload?.addEventListener("submit", async event => {
     return;
   }
   upload.querySelector("button").disabled = true;
+  upload.querySelector("button").setAttribute("aria-busy", "true");
   try {
     const encoded = await new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -599,6 +602,7 @@ upload?.addEventListener("submit", async event => {
     status.textContent = "Unable to upload this file.";
   } finally {
     upload.querySelector("button").disabled = false;
+    upload.querySelector("button").removeAttribute("aria-busy");
   }
 });
 

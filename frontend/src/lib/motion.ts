@@ -63,3 +63,34 @@ export function useReveal<T extends HTMLElement>(): RefObject<T | null> {
   }, [])
   return root
 }
+
+// The bar along the top of the page (public/loading.js) while something is on its way.
+export function useLoadingBar(active: boolean) {
+  useEffect(() => {
+    if (!active) return
+    return (window as { vgLoading?: { start(): () => void } }).vgLoading?.start()
+  }, [active])
+}
+
+// Changes the page as one movement: the form card grows or shrinks into the next one (.auth-card).
+export function morph(change: () => void) {
+  if (still() || !document.startViewTransition) return change()
+  const root = document.documentElement
+  root.classList.add('auth-moving')
+  const transition = document.startViewTransition(change)
+  transition.ready.catch(() => {}) // Skipped, such as in a hidden tab: the change itself still happens.
+  void transition.finished.finally(() => root.classList.remove('auth-moving'))
+}
+
+// Escape stops a page that is loading, so a form waiting for it becomes usable again.
+export function useStopped(stopped: () => void) {
+  const latest = useRef(stopped)
+  latest.current = stopped
+  useEffect(() => {
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !document.querySelector('dialog[open]')) latest.current() }
+    const shown = () => latest.current()
+    window.addEventListener('keydown', key)
+    window.addEventListener('pageshow', shown)
+    return () => { window.removeEventListener('keydown', key); window.removeEventListener('pageshow', shown) }
+  }, [])
+}

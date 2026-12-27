@@ -70,6 +70,14 @@ try {
   await page.locator('.sk-cover').waitFor({state:'detached'})
   await page.click('a[href="#forgot-password"]')
   await page.waitForSelector('a[href="#sign-in"]')
+  // Sign in and sign up change places without loading a page.
+  await page.goto('/login')
+  await page.evaluate(() => { window.samePage = true })
+  await page.getByRole('link', {name:'Sign up', exact:true}).click()
+  await page.getByRole('heading', {name:'Create your VeriGig account'}).waitFor()
+  await page.getByRole('link', {name:'Sign in', exact:true}).click()
+  await page.getByRole('heading', {name:'Sign in to VeriGig'}).waitFor()
+  assert(await page.evaluate(() => window.samePage))
   await page.goto('/signup')
   await page.waitForSelector('#root input[name=firstName]')
   assert.equal(await page.locator('dialog[open]').count(), 0)
@@ -103,6 +111,22 @@ try {
   await page.goto('/forgot-password')
   await page.fill('#root input[name=email]', client)
   await submitAndVerify('reset-password')
+  // Moving between the forms never blanks the page, during the transition or after it ends.
+  await page.goto('/login')
+  await page.waitForSelector('#root a[href="#sign-up"]')
+  for (const link of ['#sign-up', '#sign-in', '#forgot-password', '#sign-in']) {
+    const lowest = await page.evaluate(link => new Promise(done => {
+      const start = performance.now()
+      let low = 1
+      const look = () => {
+        low = Math.min(low, +getComputedStyle(document.querySelector('#root > div')).opacity)
+        performance.now() - start < 900 ? requestAnimationFrame(look) : done(low)
+      }
+      document.querySelector(`#root main a[href="${link}"]:not(nav a)`).click()
+      look()
+    }), link)
+    assert.equal(lowest, 1, 'page blinked going to ' + link)
+  }
   await page.goto('/signup#client-sign-up')
   await page.click('nav a[href="#sign-up"]')
   await page.fill('input[name=firstName]', 'samp1le!')
@@ -182,11 +206,13 @@ try {
   })
   await page.waitForTimeout(700)
   assert.equal(await page.locator('.sk-main').count(), 1)
+  assert.equal(await page.locator('.sk-progress').count(), 1)
   assert(await page.locator('main').isHidden())
   await page.keyboard.press('Escape')
   assert(await page.locator('main').isVisible())
   assert.equal(await page.locator('.sk').count(), 0)
   await page.unroute('**/dashboard/board')
+  await page.locator('.sk-progress').waitFor({state:'detached'})
   // Filtering replaces only the list, with skeleton cards while it waits.
   await page.goto('/dashboard/board')
   await page.evaluate(() => { document.querySelector('#flash')?.close(); window.samePage = true })
@@ -251,6 +277,17 @@ try {
   await page.fill('#root input[name=password]', 'TestPass.1234')
   await submitAndVerify('dashboard')
   assert.equal(await page.locator('.credential-reminder').count(), 0)
+  // Logging out: cancelling changes nothing; confirming shows the goodbye, then the login page, signed out.
+  await page.evaluate(() => { document.querySelector('#flash')?.close(); document.querySelector('form[action="/logout"]').requestSubmit() })
+  await page.locator('dialog[open]').getByRole('button', {name:'Cancel'}).click()
+  await page.locator('dialog[open]').waitFor({state:'detached'})
+  assert.equal(await page.locator('.sk-bye').count(), 0)
+  await page.evaluate(() => document.querySelector('form[action="/logout"]').requestSubmit())
+  await page.locator('dialog[open]').getByRole('button', {name:'Log out'}).click()
+  await page.getByText('Logging you out…').waitFor()
+  await page.waitForURL('**/login')
+  await page.goto('/dashboard')
+  assert.equal(new URL(page.url()).pathname, '/login')
   console.log('Landing, catalog, profile preview, authentication, dashboard and uploads passed')
 } finally {
   await browser?.close()

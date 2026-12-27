@@ -29,8 +29,10 @@ function loadIdentity() {
   })
 }
 
-export default function GoogleButton({ registration, onCredential }: {
-  registration: boolean; onCredential: (credential: string, form: HTMLFormElement) => void
+export default function GoogleButton({ onCredential, hidden }: {
+  /** Kept loaded while out of sight, so coming back to it doesn't blink. */
+  hidden?: boolean
+  onCredential: (credential: string, form: HTMLFormElement) => void
 }) {
   const container = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
@@ -47,19 +49,22 @@ export default function GoogleButton({ registration, onCredential }: {
       let previous = 0
       const render = () => {
         const width = Math.min(400, element.clientWidth)
-        if (!active || !width || width === previous) return
+        // The sign-in and sign-up cards differ by a few pixels: not worth reloading Google's button for.
+        if (!active || !width || (previous && width >= previous && width - previous < 24)) return
+        if (!previous && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+          element.animate({ opacity: [0, 1] }, 250)
         previous = width
         element.replaceChildren()
         id.renderButton(element, { type: 'standard', size: 'large', theme: 'outline', shape: 'pill',
-          text: registration ? 'signup_with' : 'continue_with', width })
+          text: 'continue_with', width })
       }
       render()
       observer = new ResizeObserver(render)
       observer.observe(element)
     }).catch(() => { if (active) setFailed(true) })
     return () => { active = false; observer?.disconnect(); callback = undefined; element.replaceChildren() }
-  }, [registration])
+  }, [])
   if (!settings.google || failed)
-    return <p role="status" className="text-center text-sm text-muted">Google sign-in is unavailable. Use email and password.</p>
-  return <div className="min-h-10 w-full min-w-0 overflow-x-clip" ref={container} />
+    return <p role="status" hidden={hidden} className="text-center text-sm text-muted">Google sign-in is unavailable. Use email and password.</p>
+  return <div hidden={hidden} className="google-slot flex justify-center min-h-10 w-full min-w-0 overflow-x-clip" ref={container} />
 }

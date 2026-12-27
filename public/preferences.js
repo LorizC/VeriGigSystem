@@ -59,6 +59,7 @@ for (const selector of document.querySelectorAll('.privacy-settings select[name=
     if (save.disabled) return;
     const body = new URLSearchParams(new FormData(form));
     for (const control of form.elements) control.disabled = true;
+    save.setAttribute("aria-busy", "true");
     result.textContent = "Saving…";
     try {
       const response = await fetch(form.action, { method: "POST", body, headers: { Accept: "application/json" } });
@@ -67,6 +68,7 @@ for (const selector of document.querySelectorAll('.privacy-settings select[name=
     } catch {
       result.textContent = "Could not confirm the change. Check your connection.";
     } finally {
+      save.removeAttribute("aria-busy");
       for (const control of form.elements) control.disabled = false;
     }
   });

@@ -1,14 +1,15 @@
 import { settings } from '../lib/server'
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import AuthLayout from '../components/AuthLayout'
 import Notification from '../components/Notification'
 import TermsDialog, { type TermsKind } from '../components/TermsDialog'
 import GoogleButton from '../components/GoogleButton'
 import { Checkbox, Feedback, Field, Submit, textLink } from '../components/Controls'
+import { useStopped } from '../lib/motion'
 import { offlineMessage, type AccountApi, type Role } from '../lib/account'
 
 type Props = {
-  page: 'sign-in' | 'sign-up' | 'client-sign-up' | 'forgot-password'
+  page: 'sign-in' | 'sign-up' | 'client-sign-up' | 'forgot-password' | 'reset-password'
   api?: AccountApi
   onRegister: (email: string, role: Role) => void
   roleTransition: boolean
@@ -22,18 +23,19 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
   const role = client ? 'client' : 'freelancer'
   const [password, setPassword] = useState('')
   const minimum = Number(settings.minimum || 8)
-  useEffect(() => {
-    const restore = () => setPending(false)
-    window.addEventListener('pageshow', restore)
-    return () => window.removeEventListener('pageshow', restore)
-  }, [])
+  const leaving = useRef(false)
+  useStopped(() => { leaving.current = false; setPending(false) })
   const [passwordEdited, setPasswordEdited] = useState(false)
   const [terms, setTerms] = useState<TermsKind | null>(null)
   const [message, setMessage] = useState(page === settings.screen ? settings.message || '' : '')
   const [pending, setPending] = useState(false)
   // Freelancer and client sign-up share this instance: drop the old role's message, keep what was typed.
   const [shownPage, setShownPage] = useState(page)
-  if (shownPage !== page) { setShownPage(page); setMessage('') }
+  if (shownPage !== page) {
+    setShownPage(page)
+    setMessage('')
+    if (!roleTransition) { setPassword(''); setPasswordEdited(false) }
+  }
   const names = useRef<Record<string, string>>({})
   const keep = (name: string) => ({ name, defaultValue: names.current[name], onChange: (event: ChangeEvent<HTMLInputElement>) => { names.current[name] = event.target.value } })
   const swap = roleTransition && registration ? `role-swap role-swap-${role}` : ''
@@ -48,7 +50,7 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
     setPending(true)
     try { await action() }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Please try again.') }
-    finally { setPending(false) }
+    finally { if (!leaving.current) setPending(false) }
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -67,7 +69,11 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
         setMessage('If the email is registered, a password reset link will be sent.')
       } else {
         const result = await api.signIn({ email: read('email'), password, remember: values.has('remember') })
-        if (result.redirectTo) window.location.assign(result.redirectTo)
+        if (result.redirectTo) {
+          // Keep the button busy until the next page takes over.
+          leaving.current = true
+          window.location.assign(result.redirectTo)
+        }
         else setMessage('Signed in.')
       }
     })
@@ -75,7 +81,7 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
 
   return (
     <AuthLayout variant={registration ? role : 'sign-in'} roleTransition={roleTransition}>
-      <form onSubmit={submit} className={`flex w-full flex-col rounded-3xl border border-[#efece7] bg-white px-5 shadow-[0_12px_36px_#0d0a1a12] sm:px-9 ${registration ? 'max-w-[460px] gap-[15px] pt-[30px] pb-7' : 'max-w-[444px] gap-[18px] pt-[34px] pb-8'}`}>
+      <form onSubmit={submit} aria-busy={pending} className={`auth-card flex w-full flex-col rounded-3xl border border-[#efece7] bg-white px-5 shadow-[0_12px_36px_#0d0a1a12] sm:px-9 ${registration ? 'max-w-[460px] gap-[15px] pt-[30px] pb-7' : 'max-w-[444px] gap-[18px] pt-[34px] pb-8'}`}>
         <div key={page} className={`${registration ? 'space-y-1' : 'space-y-1.5'} ${swap}`}>
           <h1 tabIndex={-1} className={`font-extra-face font-extrabold tracking-[-0.7px] ${registration ? 'text-[25px]' : 'text-[26px]'}`}>
             {reset ? 'Reset your password' : registration ? (client ? 'Create your Client account' : 'Create your VeriGig account') : 'Sign in to VeriGig'}
@@ -101,7 +107,7 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
         <Field type="email" label="Email address" name="email" icon="email" autoComplete="email" placeholder="juan@example.com" minLength={6} maxLength={254} value={enteredEmail} onChange={event => setEnteredEmail(event.target.value)} roomy={!registration} required />
         {!reset && (
           <div className="flex flex-col gap-[5px]">
-            <Field type="password" label="Password" name="password" icon="lock" autoComplete={registration ? 'new-password' : 'current-password'} placeholder={registration ? minimum + '-50: letter, digit, . ! @ ^ ~' : 'Enter your account password'} roomy={!registration} maxLength={50} minLength={registration ? minimum : 8} value={password} onChange={event => { setPasswordEdited(true); setPassword(event.target.value) }} required extra={!registration && <a href="#forgot-password" className={textLink}>Forgot password?</a>} />
+            <Field key={registration ? 'new' : 'current'} type="password" label="Password" name="password" icon="lock" autoComplete={registration ? 'new-password' : 'current-password'} placeholder={registration ? minimum + '-50: letter, digit, . ! @ ^ ~' : 'Enter your account password'} roomy={!registration} maxLength={50} minLength={registration ? minimum : 8} value={password} onChange={event => { setPasswordEdited(true); setPassword(event.target.value) }} required extra={!registration && <a href="#forgot-password" className={textLink}>Forgot password?</a>} />
             {registration && (
               <div className="space-y-[5px] pt-[3px]" aria-hidden={!passwordEdited || undefined}>
                 <div className="flex gap-[5px]" aria-hidden="true">{[1, 2, 3, 4].map(step => <span key={step} className={`h-1 flex-1 rounded-full ${strength >= step ? 'bg-[#10b981]' : 'bg-paper'}`} />)}</div>
@@ -112,7 +118,7 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
         )}
         {registration && <Field type="password" label="Repeat password" name="confirm" autoComplete="new-password" icon="lock" placeholder="Repeat your new password" maxLength={50} match={password} required />}
         {!reset && (
-          <Checkbox key={role /* each role has its own terms to accept */} name={registration ? 'terms' : 'remember'} required={registration}>
+          <Checkbox key={registration ? role : 'remember' /* each role has its own terms to accept */} name={registration ? 'terms' : 'remember'} required={registration}>
             <span className={swap}>{registration ? <>I agree to VeriGig&rsquo;s{' '}
               {/* A button inside the label: opening the terms doesn't tick the box. */}
               <button type="button" onClick={event => { event.preventDefault(); event.stopPropagation(); setTerms(client ? 'client' : 'freelancer') }}
@@ -121,27 +127,25 @@ export default function AccountPage({ page, api, onRegister, roleTransition, ema
           </Checkbox>
         )}
         {terms && <TermsDialog kind={terms} onClose={() => setTerms(null)} />}
-        <Submit dark={!registration && !reset} pending={pending}>
+        <Submit dark={!registration && !reset} pending={pending} waiting={reset ? 'Sending your code…' : registration ? 'Creating your account…' : 'Signing you in…'}>
           <span key={role} className={swap}>{reset ? 'Request password reset' : registration ? (client ? 'Create Client Account & Verify Email →' : 'Create Account & Verify Email →') : 'Sign In'}</span>
         </Submit>
         {!reset && (
-          <>
             <div className="flex items-center gap-3 font-semibold-face text-[10px] font-semibold tracking-[0.6px] text-[#8a8a9a] before:h-px before:flex-1 before:bg-[#ece8e2] after:h-px after:flex-1 after:bg-[#ece8e2]">{registration ? 'OR SIGN UP WITH' : 'OR CONTINUE WITH'}</div>
-            <GoogleButton registration={registration} onCredential={(credential, form) => {
-              const values = new FormData(form)
-              if (registration && !values.has('terms')) {
-                setMessage('Accept the terms before signing up with Google.')
-                form.querySelector<HTMLInputElement>('[name=terms]')?.focus()
-                return
-              }
-              if (api) void run(() => api.google({ credential, role: registration ? role : undefined,
-                terms: values.has('terms'), remember: values.has('remember'), business: String(values.get('business') || '') }))
-            }} />
-          </>
         )}
+        <GoogleButton hidden={reset} onCredential={(credential, form) => {
+          const values = new FormData(form)
+          if (registration && !values.has('terms')) {
+            setMessage('Accept the terms before signing up with Google.')
+            form.querySelector<HTMLInputElement>('[name=terms]')?.focus()
+            return
+          }
+          if (api) void run(() => api.google({ credential, role: registration ? role : undefined,
+            terms: values.has('terms'), remember: values.has('remember'), business: String(values.get('business') || '') }))
+        }} />
         <p className="flex flex-wrap justify-center gap-x-[5px] pt-0.5 text-center text-[12px] text-muted">
           {!reset && (registration ? (client ? 'Already have a client account?' : 'Already have an account?') : "Don't have a VeriGig account?")}
-          <a href={registration || reset ? '#sign-in' : api ? '/signup' : '#sign-up'} className={textLink}>{reset ? 'Back to sign in' : registration ? 'Sign in' : 'Sign up'}</a>
+          <a href={registration || reset ? '#sign-in' : api && !settings.roles ? '/signup' /* closed: the server explains */ : '#sign-up'} className={textLink}>{reset ? 'Back to sign in' : registration ? 'Sign in' : 'Sign up'}</a>
         </p>
         {settings.toast && message && message === settings.message ?
           <Notification error={settings.toast === 'error'}

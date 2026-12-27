@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { blockedPassword, cleanValue, warning } from '../lib/validation'
 import { art } from '../content/brand'
+import { useLoadingBar } from '../lib/motion'
 
 export function Icon({ name }: { name: keyof typeof art }) {
   const [failed, setFailed] = useState(false)
@@ -12,8 +13,9 @@ export function Icon({ name }: { name: keyof typeof art }) {
 
 const action = 'inline-flex w-full items-center justify-center text-center min-h-11 px-3 py-[13px] font-semibold-face font-semibold text-[14px] text-white disabled:cursor-wait disabled:opacity-70'
 
-export function Submit({ children, dark, square, pending }: { children: ReactNode; dark?: boolean; square?: boolean; pending?: boolean }) {
-  return <button type="submit" disabled={pending} className={`${action} ${dark ? 'bg-ink hover:bg-[#252533]' : 'bg-accent hover:bg-[#4138d1]'} ${square ? 'rounded-xl' : 'rounded-full'}`}>{pending ? 'Please wait…' : children}</button>
+export function Submit({ children, dark, square, pending, waiting = 'Please wait…' }: { waiting?: string; children: ReactNode; dark?: boolean; square?: boolean; pending?: boolean }) {
+  useLoadingBar(!!pending)
+  return <button type="submit" disabled={pending} className={`${action} ${dark ? 'bg-ink hover:bg-[#252533]' : 'bg-accent hover:bg-[#4138d1]'} ${square ? 'rounded-xl' : 'rounded-full'}`}>{pending ? <><span className="spinner" aria-hidden="true" />{waiting}</> : children}</button>
 }
 
 export const textLink = 'font-semibold-face font-semibold text-accent hover:underline'

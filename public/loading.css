@@ -50,6 +50,34 @@ main.sk-away { display:none }
 .sk-exact > .k-d { background:#111118 }
 .sk-exact > .k-n { --bone:#2a2a35; --shine:#3a3a47 }
 
+/* An immediate answer to a click: a bar along the top, a spinner in the button, a dimmed page or list. */
+.sk-progress { position:fixed; z-index:3000; top:0; left:0; width:100%; height:3px; pointer-events:none; transform-origin:left;
+  background:linear-gradient(90deg,#4f46e5,#8b5cf6); border-radius:0 3px 3px 0; animation:sk-creep 12s cubic-bezier(.08,.75,.2,1) both; transition:opacity .2s .12s }
+.sk-progress.is-done { opacity:0; animation:sk-finish .15s ease-out both }
+@keyframes sk-creep { from { transform:scaleX(.04) } to { transform:scaleX(.94) } }
+@keyframes sk-finish { from { transform:scaleX(.7) } to { transform:scaleX(1) } }
+/* The label keeps its room, so the button doesn't change size. */
+button[aria-busy=true] { position:relative; pointer-events:none; -webkit-text-fill-color:transparent }
+button[aria-busy=true] > * { visibility:hidden }
+button[aria-busy=true]::after { content:""; position:absolute; inset:0; width:15px; height:15px; margin:auto; box-sizing:border-box;
+  border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:sk-spin .7s linear infinite }
+@keyframes sk-spin { to { rotate:1turn } }
+/* Logging out: the page fades behind the logo until the login page opens. */
+.sk-bye { position:fixed; z-index:4000; inset:0; display:grid; place-content:center; justify-items:center; gap:22px; outline:none;
+  background:#faf9f7; color:#111118; animation:sk-in .25s ease-out both }
+.dark .sk-bye { background:var(--bg); color:var(--ink) }
+.sk-bye-mark { position:relative; display:grid; place-items:center; width:84px; height:84px }
+.sk-bye-mark::before { content:""; position:absolute; inset:0; box-sizing:border-box; border:3px solid #6d5ef233; border-top-color:#6d5ef2; border-radius:50%; animation:sk-spin .8s linear infinite }
+.sk-bye-mark b { display:grid; place-items:center; width:48px; height:48px; border-radius:14px; background:linear-gradient(135deg,#4f46e5,#8b5cf6); color:#fff;
+  font-size:23px; font-weight:800; line-height:1; animation:sk-pop .45s cubic-bezier(.3,1.5,.5,1) both }
+.sk-bye p { margin:0; font-size:15px; font-weight:600; animation:sk-rise .35s .08s ease-out both }
+@keyframes sk-pop { from { transform:scale(.6); opacity:0 } }
+@keyframes sk-rise { from { transform:translateY(8px); opacity:0 } }
+/* Everything leaves as one picture: a header with its own transition would show on top. */
+.is-logging-out body * { view-transition-name:none !important }
+main.sk-leaving, .vg-feed[aria-busy=true], .vg-chart[aria-busy=true] { opacity:.55; transition:opacity .15s }
+.vg-feed[aria-busy=true]:has(.sk) { opacity:1 }
+
 /* Whole page: covers everything until the page is ready. */
 .sk-cover { position:fixed; inset:0; z-index:2000; overflow:hidden; background:#faf9f7; transition:opacity .18s }
 .sk-cover.sk-done { opacity:0; pointer-events:none }
@@ -88,5 +116,11 @@ main.sk-away { display:none }
   .sk-chips > i { flex:none }
 }
 @media (max-width:560px) { .sk-card.sk-chat { grid-template-columns:minmax(0,1fr) } .sk-chat > * + * { display:none } .sk-row { max-width:100% } .sk-row > i { flex-shrink:1 } }
+@media (prefers-reduced-motion:reduce) {
+  .sk-progress { animation:none; transition:none } .sk-progress.is-done { animation:none }
+  button[aria-busy=true]::after { animation-duration:2.4s }
+  .sk-bye, .sk-bye-mark b, .sk-bye p { animation:none } .sk-bye-mark::before { animation-duration:2.4s }
+  main.sk-leaving, .vg-feed[aria-busy=true], .vg-chart[aria-busy=true] { transition:none }
+ }
 @media (prefers-reduced-motion:reduce) { .sk i, .sk-main, .sk-list, .sk-cover > * { animation:none } .sk-cover { transition:none } }
 @media (scripting:none) { .sk { display:none } }

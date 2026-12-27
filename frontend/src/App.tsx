@@ -1,11 +1,14 @@
 import { settings } from './lib/server'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import AccountPage from './pages/AccountPage'
 import CredentialsPage from './pages/CredentialsPage'
 import EmailPage from './pages/EmailPage'
+import ResetPasswordPage from './pages/ResetPasswordPage'
+import { morph } from './lib/motion'
 import { sampleEmail, type AccountApi, type Role } from './lib/account'
 
-const routes = ['sign-in', 'sign-up', 'client-sign-up', 'forgot-password', 'verify-email', 'credentials'] as const
+const routes = ['sign-in', 'sign-up', 'client-sign-up', 'forgot-password', 'verify-email', 'reset-password', 'credentials'] as const
 type Route = typeof routes[number]
 const titles: Record<Route, string> = {
   'sign-in': 'Sign in',
@@ -13,13 +16,14 @@ const titles: Record<Route, string> = {
   'client-sign-up': 'Client sign up',
   'forgot-password': 'Reset password',
   'verify-email': 'Verify email',
+  'reset-password': 'New password',
   credentials: 'Verify credentials',
 }
 
 function currentRoute(): Route {
   const hash = window.location.hash.slice(1)
   if (settings.csrf) {
-    if (settings.screen === 'credentials' || settings.screen === 'verify-email') return settings.screen
+    if (settings.screen === 'credentials' || settings.screen === 'verify-email' || settings.screen === 'reset-password') return settings.screen
     if (hash === 'sign-up' || hash === 'client-sign-up') {
       const roles = settings.roles?.split(',') ?? []
       if (roles.includes(hash)) return hash
@@ -39,12 +43,13 @@ export default function App({ api }: { api?: AccountApi }) {
 
   useEffect(() => {
     function updateRoute() {
-      const next = currentRoute()
-      setLocation(current => {
-        if (current.route === next) return current
-        const roleTransition = (current.route === 'sign-up' && next === 'client-sign-up') || (current.route === 'client-sign-up' && next === 'sign-up')
-        return { route: next, roleTransition }
-      })
+      const next = currentRoute(), current = previous.current
+      if (current === next) return
+      const roleTransition = (current === 'sign-up' && next === 'client-sign-up') || (current === 'client-sign-up' && next === 'sign-up')
+      const change = () => setLocation({ route: next, roleTransition })
+      // The role switch animates its own parts; between sign-in, sign-up and reset, the card changes shape.
+      if (roleTransition) change()
+      else morph(() => flushSync(change))
     }
     window.addEventListener('hashchange', updateRoute)
     return () => window.removeEventListener('hashchange', updateRoute)
@@ -60,10 +65,11 @@ export default function App({ api }: { api?: AccountApi }) {
   }, [route, roleTransition])
 
   if (route === 'credentials') return <CredentialsPage api={api} />
+  if (route === 'reset-password') return <ResetPasswordPage />
   if (route === 'verify-email') return <EmailPage api={api} email={settings.email || registration?.email || sampleEmail} role={settings.role === 'client' ? 'client' : registration?.role ?? 'freelancer'} />
 
-  // Both sign-up roles share a key so switching keeps the page mounted and only animates what differs.
-  return <AccountPage key={route === 'client-sign-up' ? 'sign-up' : route} page={route} api={api} roleTransition={roleTransition}
+  // One page for sign-in, sign-up and reset: what they share (email, Google button) stays in place.
+  return <AccountPage page={route} api={api} roleTransition={roleTransition}
     emailDraft={registration && ((route === 'sign-up' && registration.role === 'freelancer') || (route === 'client-sign-up' && registration.role === 'client')) ? registration.email : undefined}
     onRegister={(email, role) => { setRegistration({ email, role }); window.location.hash = 'verify-email' }}
   />

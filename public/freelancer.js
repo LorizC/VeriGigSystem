@@ -243,7 +243,7 @@
     };
     async function load(url, { push = true, top = false } = {}) {
       request?.abort();
-      const mine = request = new AbortController();
+      const mine = request = new AbortController(), finish = window.vgLoading?.start();
       const list = page.querySelector(".vg-feed");
       const settle = () => { const y = list.isConnected ? list : page.querySelector(".vg-feed"); if (top && y.getBoundingClientRect().top < 0) window.scrollTo(0, window.scrollY + y.getBoundingClientRect().top - 90); };
       list.setAttribute("aria-busy", "true");
@@ -270,7 +270,7 @@
         status.textContent = page.firstElementChild.querySelector(".vg-pill")?.textContent || "List updated";
       } catch (error) {
         if (error.name !== "AbortError") location.assign(url);
-      } finally { clearTimeout(wait); }
+      } finally { clearTimeout(wait); finish?.(); }
     }
     filters.addEventListener("submit", event => {
       event.preventDefault();

@@ -229,7 +229,7 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                   ))}
                 </ul>
               )}
-              <Submit square pending={pending}>{drafts.length > 1 ? `Submit ${drafts.length} documents for review` : 'Submit for review'}</Submit>
+              <Submit square pending={pending} waiting="Uploading…">{drafts.length > 1 ? `Submit ${drafts.length} documents for review` : 'Submit for review'}</Submit>
               <Feedback>{message}</Feedback>
             </form>
 

@@ -200,12 +200,87 @@
   window.addEventListener("load", later);
   if (!document.querySelector("#workspace")) window.addEventListener("hashchange", later);
 
+  // ---------- Answering a click at once ----------
+  // A thin bar along the top edge creeps forward while something is on its way. start() returns the
+  // function that finishes it, for scripts that fetch without leaving the page.
+  let bar, waiting = 0;
+  function start() {
+    let over = false;
+    waiting++;
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "sk-progress";
+      bar.setAttribute("aria-hidden", "true");
+      document.body.append(bar);
+    }
+    return () => {
+      if (over) return;
+      over = true;
+      if (--waiting) return;
+      const old = bar;
+      bar = null;
+      old.classList.add("is-done");
+      setTimeout(() => old.remove(), 350);
+    };
+  }
+  window.vgLoading = { start };
+
+  // A form on its way to the server: its button shows a spinner and it can't be sent twice.
+  const sent = new Map();
+  function release() {
+    for (const free of sent.values()) free();
+    sent.clear();
+  }
+  function sending(form, button) {
+    const finish = start(), waitingFor = document.createElement("span");
+    waitingFor.className = "sk-say";
+    waitingFor.setAttribute("role", "status");
+    form.append(waitingFor);
+    waitingFor.textContent = "Sending…";
+    button?.setAttribute("aria-busy", "true");
+    const late = setTimeout(() => { sent.delete(form); free(); }, 20000);
+    const free = () => { clearTimeout(late); finish(); waitingFor.remove(); button?.removeAttribute("aria-busy"); };
+    sent.set(form, free);
+  }
+
+  // ---------- Logging out ----------
+  // The page fades behind a short goodbye until the login page opens. It holds for a moment even when the
+  // server answers at once, so it reads as an animation and not a flash.
+  let stay;
+  function goodbye(form) {
+    if (stay) return;
+    clear();
+    for (const open of document.querySelectorAll("[popover]:popover-open")) open.hidePopover();
+    const cover = document.createElement("div");
+    cover.className = "sk-bye";
+    cover.tabIndex = -1;
+    cover.innerHTML = '<span class="sk-bye-mark" aria-hidden="true"><b>V</b></span><p role="status"></p>';
+    document.body.append(cover);
+    document.documentElement.classList.add("is-logging-out");
+    cover.querySelector("p").textContent = "Logging you out…";
+    cover.focus({ preventScroll: true });
+    // form.submit() sends it without another submit event.
+    const send = setTimeout(() => form.submit(), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 650);
+    // No answer: give the page back so it can be tried again.
+    const late = setTimeout(() => stay?.(), 20000);
+    stay = () => {
+      stay = null;
+      clearTimeout(send);
+      clearTimeout(late);
+      cover.remove();
+      document.documentElement.classList.remove("is-logging-out");
+    };
+  }
+
   // ---------- Following links ----------
   // Only pages: files, exports and anything unknown stay out, since those leave this page in place.
   const isPage = path => ["/", "/skills", "/login", "/signup", "/forgot-password", "/verify", "/credentials"].includes(path) || /^\/dashboard(?:\/[\w-]+)?\/?$/.test(path);
 
-  let timer, giveUp, restore;
+  let timer, giveUp, restore, arrived;
   function clear() {
+    arrived?.();
+    arrived = null;
+    document.querySelector("#workspace > main")?.classList.remove("sk-leaving");
     clearTimeout(timer);
     clearTimeout(giveUp);
     restore?.();
@@ -228,14 +303,16 @@
       element.remove();
       if (inside) { main.classList.remove("sk-away"); window.scrollTo(0, scroll); }
     };
-    // The request failed quietly or was stopped: give the page back.
-    giveUp = setTimeout(clear, 20000);
   }
   function leave(address) {
     const url = new URL(address, location.href);
     if (url.origin !== location.origin || !isPage(url.pathname)) return;
     if (url.hash && url.pathname + url.search === location.pathname + location.search) return;
     clear();
+    arrived = start();
+    // The request failed quietly or was stopped: give the page back.
+    giveUp = setTimeout(clear, 20000);
+    document.querySelector("#workspace > main")?.classList.add("sk-leaving");
     // Quick answers never flash a skeleton.
     timer = setTimeout(show, 180, url);
   }
@@ -249,11 +326,29 @@
   });
   window.addEventListener("submit", event => {
     const form = event.target;
-    if (event.defaultPrevented || (form.getAttribute("method") || "get").toLowerCase() !== "get" || form.getAttribute("target")) return;
+    if (event.defaultPrevented || form.getAttribute("target")) return;
+    const method = (event.submitter?.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase();
+    if (method === "post") {
+      if (form.getAttribute("action") === "/logout") {
+        event.preventDefault();
+        return goodbye(form);
+      }
+      if (sent.has(form)) return event.preventDefault();
+      // The backup is a download, which leaves this page as it is.
+      if (!form.getAttribute("action")?.endsWith("/backup")) sending(form, event.submitter || form.querySelector("button:not([type=button]):not([type=reset])"));
+      return;
+    }
+    if (method !== "get") return;
     const url = new URL(form.getAttribute("action") || location.pathname, location.href);
     url.hash = "";
     leave(url.href);
   });
-  window.addEventListener("keydown", event => { if (event.key === "Escape") clear(); });
-  window.addEventListener("pageshow", event => { if (event.persisted) clear(); });
+  window.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    // Stopping halfway would leave a page whose session may already be over.
+    if (stay) return event.preventDefault();
+    clear();
+    if (!document.querySelector("dialog[open]")) release();
+  });
+  window.addEventListener("pageshow", event => { if (event.persisted) { clear(); release(); stay?.(); } });
 })();

@@ -252,7 +252,7 @@ async function run() {
     return;
   }
   assert.equal(await request("/forgot-password", { email }), "/verify");
-  await request("/reset-password", null, 400);
+  await request("/reset-password", null, 403);
   const navigation = /href="\/forgot-password">Back<\/a>.*href="\/login">Back to login/;
   const recovery = await request("/verify");
   assert.match(recovery, /Verify your reset code/);
@@ -260,11 +260,23 @@ async function run() {
   const resetCode = logs.match(/reset code is (\d{6})/)[1];
   const digits = Object.fromEntries([...resetCode].map((d, i) => ["digit" + i, d]));
   assert.match(await request("/verify", { ...digits, digit0: (Number(digits.digit0) + 1) % 10 }), /Incorrect code/);
-  await request("/reset-password", null, 400);
+  await request("/reset-password", null, 403);
   assert.equal(await request("/verify", digits), "/reset-password");
   const resetForm = await request("/reset-password");
   assert.match(resetForm, navigation);
+  assert.match(resetForm, /data-screen="reset-password"/);
   assert.doesNotMatch(resetForm, /name="token"/);
+  // A mismatched password keeps the verified code; going back to Forgot password drops it.
+  assert.match(await request("/reset-password", { password: "Short.1", confirm: "Other.1" }), /data-screen="reset-password"/);
+  await request("/forgot-password");
+  // Without a verified code the new-password step answers 403 and shows the request-a-code screen.
+  await request("/reset-password", null, 403);
+  await request("/reset-password", { password: "ñ".repeat(48) + "7.", confirm: "ñ".repeat(48) + "7." }, 403);
+  assert.match(await (await fetch(base + "/reset-password", { headers: { cookie } })).text(), /data-screen="forgot-password"[\s\S]*verify the reset code/);
+  await new Promise(done => setTimeout(done, 31000)); // reset emails have a 30-second cooldown
+  assert.equal(await request("/forgot-password", { email }), "/verify");
+  const secondCode = [...logs.matchAll(/reset code is (\d{6})/g)].at(-1)[1];
+  assert.equal(await request("/verify", Object.fromEntries([...secondCode].map((d, i) => ["digit" + i, d]))), "/reset-password");
   assert.equal(
     await request("/reset-password", {
       password: "ñ".repeat(48) + "7.",
@@ -272,7 +284,7 @@ async function run() {
     }),
     "/login",
   );
-  await request("/reset-password", null, 400);
+  await request("/reset-password", null, 403);
   await request("/login");
   assert.match(await request("/login", { email, password }), /<dialog [^>]*class="error-toast"><span role="alert">Invalid email or password\./);
   await completeLogin(email, "ñ".repeat(48) + "7.");

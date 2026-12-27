@@ -134,7 +134,7 @@
     let request;
     async function load(link, push) {
       request?.abort();
-      const mine = request = new AbortController();
+      const mine = request = new AbortController(), finish = window.vgLoading?.start();
       mark(key(link));
       chart.setAttribute("aria-busy", "true");
       try {
@@ -163,6 +163,7 @@
       } catch (error) {
         if (error.name !== "AbortError") location.assign(link.href);
       } finally {
+        finish?.();
         if (mine === request) chart.removeAttribute("aria-busy");
       }
     }

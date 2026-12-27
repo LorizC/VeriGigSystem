@@ -124,3 +124,34 @@ span.role-swap { display:inline-block }
 @keyframes terms-out { to { opacity: 0; transform: translateY(10px) scale(.97) } }
 @keyframes terms-fade { from { opacity: 0 } }
 @media (prefers-reduced-motion: reduce) { .terms-card, .terms-card::backdrop { animation: none !important } }
+
+/* A submit button waiting for its answer. */
+.spinner { width:15px; height:15px; margin-right:9px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:spinner .7s linear infinite }
+@keyframes spinner { to { rotate:1turn } }
+@media (prefers-reduced-motion:reduce) { .spinner { animation-duration:2.4s } }
+
+/* Sign-in, sign-up, reset. Nothing blinks: the page behind never fades, the card stays solid while it changes
+   size, and what both forms have (email, password, button, Google) slides to its new place. Only the parts that
+   differ fade. */
+@media (min-width:768px) { .auth-moving .auth-copy { view-transition-name:auth-copy } }
+.auth-moving .auth-card { view-transition-name:auth-card }
+.auth-moving .auth-card > :has([name=email]) { view-transition-name:auth-email }
+.auth-moving .auth-card > :has([name=password]) { view-transition-name:auth-password }
+.auth-moving .auth-card > button[type=submit] { view-transition-name:auth-submit }
+.auth-moving .auth-card > .google-slot { view-transition-name:auth-google }
+.auth-moving::view-transition-group(*) { animation-duration:.32s; animation-timing-function:cubic-bezier(.2,.8,.3,1) }
+.auth-moving::view-transition-old(root) { display:none }
+.auth-moving::view-transition-new(root) { animation:none }
+.auth-moving::view-transition-group(auth-card) { border-radius:24px; background:#fff; box-shadow:0 12px 36px #0d0a1a12 }
+.auth-moving::view-transition-old(auth-card), .auth-moving::view-transition-new(auth-card) { width:100%; height:100%; object-fit:none; object-position:top; overflow:clip }
+.auth-moving::view-transition-old(auth-card), .auth-moving::view-transition-old(auth-copy) { animation-duration:.1s }
+.auth-moving::view-transition-new(auth-card), .auth-moving::view-transition-new(auth-copy) { animation-duration:.2s; animation-delay:.06s; animation-fill-mode:both }
+/* Focus moves to the new heading for screen readers; it isn't a control, so it shows no ring. */
+main h1[tabindex="-1"]:focus { outline:none }
+/* While the server answers, the rest of the form steps back. */
+.auth-card > * { transition:opacity .2s }
+.auth-card[aria-busy=true] > :not(button[type=submit], :has(h1), h1) { opacity:.45; pointer-events:none }
+/* Google's button arrives from its own site: a shape holds its place until then. */
+.google-slot:empty { border-radius:20px; background:linear-gradient(100deg,#efece7 35%,#f8f6f3 50%,#efece7 65%) 0 0/300% 100%; animation:slot-shine 1.5s linear infinite }
+@keyframes slot-shine { from { background-position:100% 0 } to { background-position:0 0 } }
+@media (prefers-reduced-motion:reduce) { .auth-card > * { transition:none } .google-slot:empty { animation:none } }

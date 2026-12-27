@@ -331,7 +331,7 @@ function designPage(req, res, title, fallback, options) {
   }
   const attributes = Object.entries(data).map(([key, value]) => `data-${key}="${esc(String(value || ""))}"`).join(" ");
   res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>${title} | VeriGig</title><link rel="icon" href="/assets/favicon.png">
+    <title>${title} | VeriGig</title><style>@media (prefers-reduced-motion:no-preference) { @view-transition { navigation:auto } }</style><link rel="icon" href="/assets/favicon.png">
     <link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/verigig/app.css"><link rel="stylesheet" href="/assets/loading.css"><link rel="stylesheet" href="/assets/motion.css"><script defer src="/assets/motion.js"></script>
     ${req.pageId ? `<script defer src="/assets/session.js" data-page="${req.pageId}" data-idle="${req.idleMs}"></script>` : ""}
     <script type="module" src="/assets/verigig/app.js"></script></head><body ${attributes}><script src="/assets/loading.js" data-boot="${["credentials", "verify-email"].includes(options.screen) ? "onboarding" : "auth"}"></script>${fallback}</body></html>`);
@@ -472,7 +472,7 @@ app.get("/", (req, res) => res.send(`<!doctype html>
 <html lang="en"><head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VeriGig | Find freelance skills and projects</title>
+  <title>VeriGig | Find freelance skills and projects</title><style>@media (prefers-reduced-motion:no-preference) { @view-transition { navigation:auto } }</style>
   <meta name="description" content="Explore freelance services, discover project matches and manage work with milestone escrow on VeriGig.">
   <link rel="icon" href="/assets/verigig/favicon.png">
   <link rel="stylesheet" href="/assets/verigig/app.css">
@@ -487,7 +487,11 @@ app.get("/login", (req, res) => {
   login(req, res, "", created);
 });
 app.get("/signup", (req, res) => signup(req, res));
-app.get("/forgot-password", (req, res) => forgot(req, res));
+// Starting over drops any verified reset: choosing a new password always needs a fresh code.
+app.get("/forgot-password", (req, res) => {
+  delete req.session.resetGrant;
+  forgot(req, res);
+});
 const Pending = mongoose.models.Pending || mongoose.model(
   "Pending",
   new mongoose.Schema({
@@ -944,40 +948,30 @@ app.post("/forgot-password", authLimit(), async (req, res) => {
   });
 });
 const validToken = (t) => typeof t === "string" && /^[a-f0-9]{64}$/.test(t);
-const resetPage = (req, res, msg = "") =>
-  page(
-    req,
-    res,
-    "Reset Password",
-    form(
-      req,
-      "/reset-password",
-      passField,
-      "Reset password",
-    ) + recoveryNav,
-    msg,
-  );
-app.get("/reset-password", async (req, res) => {
-  const t = req.session.resetGrant;
-  if (
-    !validToken(t) ||
-    !(await User.exists({
-      suspended: { $ne: true }, resetHash: hash(t),
-      resetExpires: { $gt: new Date() },
-    }))
-  )
-    return page(req, res.status(400), "Reset Password", recoveryNav, "Verify a new reset code to continue.");
-  resetPage(req, res);
-});
+// The new-password step, served only with a verified reset code (req.session.resetGrant, set by /verify).
+// Without one the visitor is sent back to request and verify a code first.
+const masked = e => { const [name, domain] = String(e || "").split("@"); return domain ? name.slice(0, 2) + "•••@" + domain : ""; };
+const grantHolder = t => validToken(t) ? User.findOne({ suspended: { $ne: true }, resetHash: hash(t), resetExpires: { $gt: new Date() } }).select("email") : null;
+const needCode = "Enter your email and verify the reset code we send before choosing a new password.";
+async function resetPage(req, res, msg = "") {
+  const holder = await grantHolder(req.session.resetGrant);
+  if (!holder) {
+    delete req.session.resetGrant;
+    return forgot(req, res.status(403), needCode);
+  }
+  const body = form(req, "/reset-password", passField, "Reset password") + recoveryNav;
+  designPage(req, res, "New password", authLayout("Reset Password", body, esc(msg)), { screen: "reset-password", message: msg, email: masked(holder.email) });
+}
+app.get("/reset-password", (req, res) => resetPage(req, res));
 app.post("/reset-password", authLimit(), async (req, res) => {
   const t = req.session.resetGrant;
   const { password: p, confirm } = req.body;
-  if (!validToken(t)) return res.sendStatus(400);
+  if (!validToken(t)) return forgot(req, res.status(403), needCode);
   if (!validPassword(p) || p.length < req.config.passwordMin || p !== confirm)
     return resetPage(
       req,
       res,
-      "Use 8–50 characters with a letter, digit and symbol (. ! @ ^ ~). Both passwords must match.",
+      `Use ${req.config.passwordMin}–50 characters with a letter, digit and symbol (. ! @ ^ ~). Both passwords must match.`,
     );
   const u = await User.findOneAndUpdate(
     { suspended: { $ne: true }, resetHash: hash(t), resetExpires: { $gt: new Date() } },
@@ -987,7 +981,10 @@ app.post("/reset-password", authLimit(), async (req, res) => {
       $inc: { sessionVersion: 1 },
     },
   );
-  if (!u) return page(req, res.status(400), "Reset Password", recoveryNav, "Verify a new reset code to continue.");
+  if (!u) {
+    delete req.session.resetGrant;
+    return forgot(req, res.status(403), "That reset code has expired. Request a new code to continue.");
+  }
   await recordAuth(u, "password", "Password reset completed");
   req.session.destroy(() => {
     res.clearCookie("auth.sid");

@@ -2,6 +2,7 @@ import { settings } from '../lib/server'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import OnboardingLayout, { Badge } from '../components/OnboardingLayout'
 import { Feedback, Submit, textLink } from '../components/Controls'
+import { useStopped } from '../lib/motion'
 import type { AccountApi, Role } from '../lib/account'
 
 export default function EmailPage({ email, role, api }: { email: string; role: Role; api?: AccountApi }) {
@@ -11,6 +12,7 @@ export default function EmailPage({ email, role, api }: { email: string; role: R
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState(settings.message || '')
   const [canPreviewCredentials, setCanPreviewCredentials] = useState(false)
+  useStopped(() => setPending(false))
   const fields = useRef<(HTMLInputElement | null)[]>([])
 
   useEffect(() => {
@@ -73,7 +75,7 @@ export default function EmailPage({ email, role, api }: { email: string; role: R
   return (
     <OnboardingLayout signup={!settings.purpose || settings.purpose === 'signup'}>
       <main className="flex justify-center px-4 pt-10 pb-16 sm:pt-20 sm:pb-24">
-        <form onSubmit={submit} className="flex w-full max-w-[480px] flex-col items-center gap-5 rounded-[26px] border border-line bg-white px-5 py-8 sm:p-10">
+        <form onSubmit={submit} aria-busy={pending} className="auth-card flex w-full max-w-[480px] flex-col items-center gap-5 rounded-[26px] border border-line bg-white px-5 py-8 sm:p-10">
           <div><Badge tone="green">Security Check</Badge></div>
           <h1 tabIndex={-1} className="text-center font-bold-face text-[26px] font-bold">{settings.linking ? 'Link your Google account' : settings.purpose === 'login' ? 'Verify your sign-in' : settings.purpose === 'reset' ? 'Verify your reset code' : 'Verify your email address'}</h1>
           {settings.linking && <p className="text-sm">Your VeriGig account already uses {email}. Confirm the code to allow Google sign-in for this account. Your password will still work.</p>}
@@ -102,7 +104,7 @@ export default function EmailPage({ email, role, api }: { email: string; role: R
               />
             })}
           </div>
-          <Submit square pending={pending}>{settings.linking ? 'Link Google and sign in' : 'Verify Email & Continue →'}</Submit>
+          <Submit square pending={pending} waiting="Checking your code…">{settings.linking ? 'Link Google and sign in' : settings.purpose === 'reset' ? 'Verify Code & Continue →' : 'Verify Email & Continue →'}</Submit>
           <div className="flex flex-wrap items-center justify-center gap-x-1.5 text-center font-medium-face text-[13px] font-medium text-muted">
             <span>Didn't receive the code?</span>
             <button type="button" onClick={() => void resend()} disabled={seconds > 0 || pending} className="enabled:text-accent enabled:hover:underline">{seconds > 0 ? `Resend in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : 'Resend code'}</button>
