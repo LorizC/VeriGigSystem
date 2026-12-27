@@ -753,3 +753,34 @@ dialog.vg-file-dialog.is-closing::backdrop { animation:vg-file-fade .16s ease-in
 /* Long text: inputs end in "…" and unbroken words wrap instead of widening the page. */
 input, select { text-overflow:ellipsis }
 main, dialog { overflow-wrap:anywhere }
+
+/* Activity log filters: Apply and Clear side by side; page links at both ends. */
+.auth-log .search-users .log-buttons { display:flex; gap:8px; align-items:end }
+.auth-log .search-users .log-buttons a { justify-content:center; border:1px solid var(--line); border-radius:10px; text-decoration:none; font-weight:600; background:var(--panel, #fff) }
+.auth-log .log-pages { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; border-top:1px solid var(--line); margin-top:4px }
+.auth-log .log-pages > :first-child { justify-self:start }
+.auth-log .log-pages > :last-child { justify-self:end }
+.auth-log .log-pages a { text-decoration:none; font-weight:600; padding:8px 12px; border:1px solid var(--line); border-radius:10px; color:inherit }
+.auth-log .log-pages > span:nth-child(2) { color:var(--muted); font-size:13px }
+
+/* My activity: events grouped by day. */
+.activity-list section + section { margin-top:18px }
+.activity-list h3 { margin:0 0 6px; font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted) }
+.activity-list ol { list-style:none; margin:0; padding:0; border:1px solid var(--line); border-radius:12px; overflow:hidden }
+.activity-list li { display:grid; grid-template-columns:auto minmax(0, 1fr) auto; gap:12px; align-items:start; padding:12px 14px }
+.activity-list li + li { border-top:1px solid var(--line) }
+.activity-list .activity-dot { width:9px; height:9px; margin-top:6px; border-radius:50%; background:#6366f1 }
+.activity-list li[data-event="failed"] .activity-dot { background:#d92d20 }
+.activity-list li[data-event="logout"] .activity-dot { background:#98a2b3 }
+.activity-list strong { display:block; font-size:14px }
+.activity-list p { margin:2px 0 0; color:var(--muted); font-size:13px; line-height:1.45; overflow-wrap:anywhere }
+.activity-list time { white-space:nowrap; color:var(--muted); font-size:13px; padding-top:1px }
+
+@media (max-width:640px) {
+  .auth-log .search-users label, .auth-log .search-users .log-query { flex:1 1 100% }
+  .auth-log .search-users label:has(input[type=date]) { flex:1 1 calc(50% - 6px) }
+  .auth-log .search-users :is(input,select) { font-size:16px }
+  .auth-log .search-users .log-buttons { flex:1 1 100% }
+  .auth-log .search-users .log-buttons > * { flex:1 }
+  .activity-list li { padding:11px 12px; gap:10px }
+}

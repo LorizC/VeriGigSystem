@@ -91,10 +91,22 @@
     }
   }
 
+  // Shapes from loading.css, in the outline of the result card.
+  function skeleton() {
+    const box = el("div", { class: "sk sk-stack cr-skeleton" });
+    box.append(el("span", { class: "sk-say", role: "status", text: "Loading…" }));
+    for (const [width, height] of [["45%", 22], ["70%", 12], ["100%", 90], ["90%", 12], ["80%", 12], ["60%", 12]]) {
+      const bone = document.createElement("i");
+      Object.assign(bone.style, { width, height: height + "px" });
+      box.append(bone);
+    }
+    return box;
+  }
+
   let opened = 0;
   async function open(id) {
     const ticket = ++opened;
-    card.replaceChildren(el("p", { class: "cr-loading", text: "Loading…" }));
+    card.replaceChildren(skeleton());
     dialog.showModal();
     try {
       const res = await fetch(`/dashboard/documents/${encodeURIComponent(id)}/result?from=${encodeURIComponent(dialog.dataset.from || "cases")}`);

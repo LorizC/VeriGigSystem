@@ -809,3 +809,25 @@ dialog.vg-mod-dispute { width:min(680px, calc(100vw - 32px)) }
   .vg-requests .vg-request-actions form { flex:2 }
   .vg-requests .vg-request-actions .vg-btn { flex:1; justify-content:center }
 }
+
+/* Drop by agreement on the Escrow page (drop.js): a quiet bar under the project, or the open request. */
+.vg-drop-bar { display:flex; align-items:center; justify-content:space-between; gap:14px; margin:12px 0; padding:12px 16px;
+  border:1px dashed var(--line, #e4e4ea); border-radius:12px; background:#fff }
+.vg-drop-bar p { margin:0; font-size:13px; color:var(--muted, #6b6b76); line-height:1.5 }
+.vg-drop-bar p b { color:var(--ink, #17171c) }
+.vg-drop-bar .vg-btn { flex:none }
+.vg-card.vg-drop { margin:12px 0; border:1px solid #f4d58d; background:#fffbeb }
+.vg-card.vg-drop h2 { font-size:16px; margin:0 }
+.vg-card.vg-drop > small { display:block; margin-top:4px; color:var(--muted, #6b6b76) }
+.vg-drop-reason { margin:10px 0 6px; padding:10px 12px; border-radius:10px; background:#fff; font-size:14px; line-height:1.55; overflow-wrap:anywhere }
+.vg-drop-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-top:10px }
+.vg-drop-actions form { display:flex; margin:0; padding:0; border:0; background:none; box-shadow:none }
+.vg-drop-actions .vg-btn { margin:0 }
+@media (max-width:560px) {
+  .vg-drop-bar { flex-direction:column; align-items:stretch }
+  .vg-drop-actions > form, .vg-drop-actions .vg-btn { flex:1 1 100%; width:100% }
+}
+
+/* A page opened from the account menu: the menu button shows where you are instead of a top tab. */
+.vg-top #menu[data-current] { background:#eef2ff; color:#463be6; border-radius:999px; padding:3px 8px 3px 3px; box-shadow:inset 0 0 0 1px #c7cbff }
+.vg-top button[popovertarget=notifications][data-current], .vg-top .vg-msg-link[aria-current=page] { background:#eef2ff; color:#463be6; border-radius:999px }

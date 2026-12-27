@@ -8,7 +8,8 @@ import { api, settings } from './lib/server'
 const live = Boolean(settings.csrf)
 if (live) {
   document.querySelector('link[href="/assets/style.css"]')?.remove()
-  document.body.replaceChildren(Object.assign(document.createElement('div'), { id: 'root' }))
+  // Keep the loading skeleton (public/loading.js) up until the app has drawn; it removes itself.
+  document.body.replaceChildren(...document.querySelectorAll('.sk-cover'), Object.assign(document.createElement('div'), { id: 'root' }))
 }
 
 ReactDOM.createRoot(document.getElementById('root')!).render(

@@ -1,0 +1,43 @@
+/* Skeleton screens (loading.js): grey shapes in the layout of the page that is on its way. */
+.sk { --bone:#e9e6e0; --shine:#f6f4f0; --sk-panel:#fff; --sk-line:#e4e2dc; box-sizing:border-box }
+.dark .sk { --bone:#2c3753; --shine:#3a4767; --sk-panel:var(--panel); --sk-line:var(--line) }
+.sk *, .sk *::before { box-sizing:border-box }
+.sk i { display:block; flex:none; max-width:100%; height:12px; border-radius:7px;
+  background:linear-gradient(100deg,var(--bone) 35%,var(--shine) 50%,var(--bone) 65%) 0 0/300% 100%; animation:sk-shine 1.5s linear infinite }
+@keyframes sk-shine { from { background-position:100% 0 } to { background-position:0 0 } }
+@keyframes sk-in { from { opacity:0 } }
+.sk-say { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+.sk-row { display:flex; align-items:center; gap:12px; min-width:0 }
+.sk-row.end { justify-content:space-between }
+.sk-stack { display:grid; gap:12px; align-content:start; min-width:0; flex:1 }
+.sk-card { display:grid; gap:14px; align-content:start; min-width:0; padding:20px; border:1px solid var(--sk-line); border-radius:20px; background:var(--sk-panel) }
+
+/* Dashboard: takes the place of <main> under the page's own header. */
+main.sk-away { display:none }
+.sk-main { display:grid; gap:20px; animation:sk-in .2s ease-out }
+.sk-metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:16px }
+.sk-columns { display:grid; grid-template-columns:minmax(0,2.13fr) minmax(0,1fr); gap:20px; align-items:start }
+.sk-columns.chat { grid-template-columns:minmax(0,300px) minmax(0,1fr) }
+
+/* Whole page: covers everything until the page is ready. */
+.sk-cover { position:fixed; inset:0; z-index:2000; overflow:hidden; background:#faf9f7; transition:opacity .18s }
+.sk-cover.sk-done { opacity:0; pointer-events:none }
+.sk-cover > * { animation:sk-in .2s .1s ease-out backwards }
+.sk-top { height:62px; padding:0 max(5.55vw,(100vw - 1180px)/2); border-bottom:1px solid var(--sk-line); background:#fff }
+.sk-auth { display:grid; grid-template-columns:44.444% minmax(0,1fr); height:100% }
+.sk-auth aside { --bone:#241f38; --shine:#332c4d; position:static; display:flex; flex-direction:column; justify-content:space-between; gap:40px; height:auto; padding:48px clamp(28px,3.889vw,56px); background:#120f1d }
+.sk-auth aside > .sk-stack { flex:none }
+.sk-middle { display:grid; place-items:center; padding:28px 16px }
+.sk-middle .sk-card { width:100%; max-width:460px; gap:18px; padding:32px clamp(20px,3vw,36px) }
+.sk-landing { display:grid; justify-items:center; gap:22px; padding:52px 16px 40px; background:linear-gradient(#fff6ee,#fffbf7 48%,#fff) }
+.sk-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:18px; width:min(1180px,calc(100% - 32px)); margin:auto }
+@media (max-width:767px) {
+  .sk-auth { grid-template-columns:1fr; grid-template-rows:auto 1fr }
+  .sk-auth aside { padding:22px 20px }
+  .sk-auth aside > :not(:first-child) { display:none }
+  .sk-middle { place-items:start center }
+}
+@media (max-width:890px) { .sk-columns, .sk-columns.chat { grid-template-columns:minmax(0,1fr) } }
+@media (max-width:560px) { .sk-metrics { grid-template-columns:1fr 1fr } }
+@media (prefers-reduced-motion:reduce) { .sk i, .sk-main, .sk-cover > * { animation:none } .sk-cover { transition:none } }
+@media (scripting:none) { .sk { display:none } }

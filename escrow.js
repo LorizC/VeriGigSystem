@@ -9,6 +9,7 @@ const outcomes = { fund: "In progress", deliver: "Submitted", revise: "Revision 
   accept: "Completed", dispute: "Disputed", resolve: "Resolved" };
 const labels = { fund: "Deposit", deliver: "Submission", revise: "Revision requested",
   accept: "Release", dispute: "Dispute opened", resolve: "Settlement", withdrawDispute: "Dispute withdrawn", dismiss: "Dispute closed without settlement",
+  dropFreeze: "Frozen to drop the project", dropRefund: "Refunded to the client (project dropped)",
   migrateClose: "Older escrow contract closed", migrateFund: "Deposit re-locked in current contract", migrateDeliver: "Submission carried over" };
 // Parties' own dispute actions: evidence, and the opener editing or withdrawing the dispute.
 const partyDispute = ["evidence", "removeEvidence", "editDispute", "withdrawDispute"];
@@ -152,6 +153,7 @@ async function transition(Job, req, res, note, done) {
     for (const party of [record.owner, record.worker]) if (party !== id)
       await req.notify(party, ["deliver", "revise"].includes(action) ? "milestoneAlerts" : "paymentAlerts", label + " recorded for " + record.title);
   }
+  if (action === "accept" && record.parent) return done("contracts", "Work accepted and payment released. You can rate the freelancer once every milestone is finished.");
   if (action === "accept") return done("contracts?stage=rate#rating-" + job, "Work accepted. Rate the freelancer to finish.");
   return done(review ? "disputes" : "contracts", label + " recorded.");
 }

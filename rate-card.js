@@ -5,18 +5,25 @@ const mongoose = require("mongoose");
 async function pending(user) {
   const Job = mongoose.model("Job");
   const client = user.role === "client";
-  const rows = await Job.find({ [client ? "owner" : "worker"]: user.id, state: "Completed", [client ? "rating" : "clientRating"]: null,
-    worker: { $exists: true } }).select("title owner worker parent budget currency updatedAt").sort({ updatedAt: -1 }).limit(20).lean();
-  // Milestones show with their project's name.
-  const parents = [...new Set(rows.filter(r => r.parent).map(r => r.parent))];
-  const heads = parents.length ? new Map((await Job.find({ _id: { $in: parents } }).select("title milestones._id milestones.title").lean()).map(h => [String(h._id), h])) : new Map();
-  for (const row of rows) {
-    const head = heads.get(row.parent);
-    if (!head) continue;
-    const index = head.milestones.findIndex(m => String(m._id) === String(row._id));
-    row.label = head.title + (index >= 0 ? ` · M${index + 1}` : "");
-  }
-  return rows;
+  const side = client ? "owner" : "worker", field = client ? "rating" : "clientRating";
+  // Single projects and bookings once completed or dropped, and multi-milestone projects once,
+  // after every milestone is finished or the project was dropped. Milestones aren't rated alone.
+  const [singles, heads] = await Promise.all([
+    Job.find({ [side]: user.id, parent: null, state: { $in: ["Completed", "Dropped"] }, [field]: null, worker: { $exists: true } })
+      .select("title owner worker budget currency state updatedAt").sort({ updatedAt: -1 }).limit(20).lean(),
+    Job.find({ [side]: user.id, parent: null, state: "Assigned", [field]: null, worker: { $exists: true } })
+      .select("title owner worker budget currency milestones drop updatedAt").sort({ updatedAt: -1 }).limit(60).lean()]);
+  const parts = heads.length ? await Job.find({ parent: { $in: heads.map(h => String(h._id)) } }).select("parent state budget updatedAt").lean() : [];
+  const ready = heads.flatMap(head => {
+    const own = parts.filter(p => p.parent === String(head._id));
+    if (!own.length || !own.every(p => ["Completed", "Resolved", "Dropped"].includes(p.state))) return [];
+    const done = own.filter(p => p.state !== "Dropped").length;
+    return [{ ...head, state: head.drop?.agreedAt ? "Dropped" : "Completed",
+      budget: own.reduce((sum, p) => sum + (p.budget || 0), 0),
+      updatedAt: new Date(Math.max(...own.map(p => +new Date(p.updatedAt)), +new Date(head.drop?.agreedAt || 0))),
+      label: head.title + (head.drop?.agreedAt ? ` · dropped after ${done} of ${own.length} milestones` : ` · ${own.length} milestones`) }];
+  });
+  return [...singles, ...ready].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20);
 }
 
 function card(rows, { esc, csrf, client, names, money, tab = "" }) {
@@ -25,12 +32,12 @@ function card(rows, { esc, csrf, client, names, money, tab = "" }) {
   const hidden = (name, value) => `<input type="hidden" name="${name}" value="${esc(String(value))}">`;
   return `<article class="vg-card vg-rate-card"${tab ? ` data-feed-only="${tab}"` : ""}><div class="vg-rowline vg-between"><h2>Rate your ${role}${rows.length > 1 ? "s" : ""}</h2>
       <span class="vg-pill gold">${rows.length >= 20 ? "20+" : rows.length} to rate</span></div>
-    <p class="vg-hint">Your rating appears on their public profile. You can rate each completed job once.</p>
+    <p class="vg-hint">Your rating appears on their public profile. You rate each project once, when it's completed or dropped.</p>
     ${rows.slice(0, 3).map(job => {
       const id = "dash-rate-" + job._id;
       const who = names.get(client ? job.worker : job.owner)?.name || (client ? "Private freelancer" : "Private client");
       return `<div class="vg-line"><div><b title="${esc(job.label || job.title)}">${esc(job.label || job.title)}</b>
-          <small>${esc(who)} · ${money(job.budget, job.currency)} · completed ${new Date(job.updatedAt).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium" })}</small></div>
+          <small>${esc(who)} · ${money(job.budget, job.currency)} · ${job.state === "Dropped" ? "dropped" : "completed"} ${new Date(job.updatedAt).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium" })}</small></div>
         <button type="button" class="vg-btn small" data-dialog="${id}">Rate ${role}</button></div>
       <dialog class="vg-modal vg-card-form" id="${id}" aria-labelledby="${id}-title">
         <div class="vg-form-head"><div><small>Rate the ${role}</small><h2 id="${id}-title">${esc(who)}</h2><p>${esc(job.label || job.title)}</p></div>

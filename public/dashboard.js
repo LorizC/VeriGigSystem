@@ -129,9 +129,6 @@ if (home) {
     for (const link of home.querySelectorAll("[data-feed-link]")) link.hidden = link.dataset.feedLink !== current;
     // Cards that belong to one tab only, such as the rating card.
     for (const card of home.querySelectorAll("[data-feed-only]")) card.hidden = card.dataset.feedOnly !== current;
-    if (feeds.includes("skills"))
-      for (const link of document.querySelectorAll(".vg-top [data-section]"))
-        link.setAttribute("aria-current", link.dataset.section === (current === "skills" ? "skills" : "overview") ? "page" : "false");
     if (!moved) return;
     placePill();
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches)

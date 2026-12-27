@@ -443,6 +443,44 @@ async function testDecisions(jobs, client, freelancer, other, tag, as, users) {
   } finally {
     await users.updateOne({ _id: before._id }, { $set: { role: before.role, permissions: before.permissions || [] } });
   }
+  // Dropping by agreement: one party asks, the other declines or agrees. Milestones aren't rated alone;
+  // the project is, once, after it was dropped. Wait out the 30-a-minute job action limit first.
+  await new Promise(resolve => setTimeout(resolve, 61000));
+  as(client);
+  await request("/dashboard/jobs", { action: "rate", job: m, rating: "5" }, 409);
+  await request("/dashboard/jobs", { action: "rate", job, rating: "5" }, 409);
+  as(freelancer);
+  await request("/dashboard/jobs", { action: "requestDrop", job, note: "short" }, 400);
+  await request("/dashboard/jobs", { action: "requestDrop", job, note: "The client's scope changed, so we should stop here" }, 303);
+  await request("/dashboard/jobs", { action: "requestDrop", job, note: "Asking a second time for no reason" }, 409);
+  let head = await jobs.findOne({ _id: insertedId });
+  assert.equal(head.drop.requestedBy, "freelancer");
+  await request("/dashboard/jobs", { action: "agreeDrop", job, at: head.drop.at.toISOString() }, 403);
+  as(client);
+  assert.match(await request("/dashboard/contracts?project=" + job), /The freelancer asked to drop this project[\s\S]*Agree &amp; drop project/);
+  await request("/dashboard/jobs", { action: "cancelDrop", job }, 403);
+  await request("/dashboard/jobs", { action: "declineDrop", job }, 303);
+  assert.equal((await jobs.findOne({ _id: insertedId })).drop, undefined);
+  await request("/dashboard/jobs", { action: "requestDrop", job, note: "We agreed to stop after the first milestone" }, 303);
+  head = await jobs.findOne({ _id: insertedId });
+  as(freelancer);
+  await request("/dashboard/jobs", { action: "agreeDrop", job, at: new Date(0).toISOString() }, 409);
+  await request("/dashboard/jobs", { action: "agreeDrop", job, at: head.drop.at.toISOString() }, 303);
+  d = await jobs.findOne({ _id: first._id });
+  assert.deepEqual([d.state, d.droppedFrom, d.chain.length, d.chain.at(-1).action, d.chain.at(-1).locked, d.chain.at(-1).refunded],
+    ["Dropped", "Submitted", 8, "dropRefund", 0, d.budget * 100]);
+  assert.ok((await jobs.find({ parent: job }).toArray()).every(row => row.state === "Dropped"));
+  assert.ok((await jobs.findOne({ _id: insertedId })).drop.agreedAt);
+  assert.match(await request("/dashboard/notifications"), /Drop requested/);
+  await request("/dashboard/jobs", { action: "requestDrop", job, note: "Trying to drop it a second time" }, 409);
+  await request("/dashboard/jobs", { action: "rate", job: m, rating: "4" }, 409);
+  await request("/dashboard/jobs", { action: "rate", job, rating: "4" }, 303);
+  as(client);
+  assert.match(await request("/dashboard/postings?status=closed"), /Dropped by agreement/);
+  await request("/dashboard/jobs", { action: "rate", job, rating: "5" }, 303);
+  await request("/dashboard/jobs", { action: "rate", job, rating: "3" }, 409);
+  head = await jobs.findOne({ _id: insertedId });
+  assert.deepEqual([head.rating, head.clientRating, head.state], [5, 4, "Assigned"]);
   await jobs.deleteMany({ $or: [{ _id: insertedId }, { parent: job }] });
 }
 

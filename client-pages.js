@@ -19,7 +19,7 @@ const groups = {
   open: ["Open", "Requested"],
   progress: ["Assigned", ...active],
   completed: ["Completed", "Resolved"],
-  closed: ["Closed", "Withdrawn", "Declined", "Expired"],
+  closed: ["Closed", "Withdrawn", "Declined", "Expired", "Dropped"],
 };
 const tabs = [["", "All"], ["open", "Open"], ["progress", "In progress"], ["completed", "Completed"], ["closed", "Closed"]];
 
@@ -113,7 +113,7 @@ async function escrowSums(Job, owner) {
 // Every top-level project the client owns, with its milestones and a derived status.
 async function projects(Job, user) {
   const rows = await Job.find({ owner: user.id, parent: null })
-    .select("title state skills currency budget category city brief milestones applications worker invited bookingType starts rating chain prefund createdAt updatedAt hiredAt offering")
+    .select("title state skills currency budget category city brief milestones applications worker invited bookingType starts rating chain prefund createdAt updatedAt hiredAt offering drop clientRating")
     .sort({ updatedAt: -1, _id: -1 }).limit(300).lean();
   const parents = rows.filter(row => row.state === "Assigned").map(row => String(row._id));
   const children = parents.length ? await Job.find({ parent: { $in: parents } })
@@ -128,7 +128,12 @@ async function projects(Job, user) {
       const done = row.steps.filter(step => groups.completed.includes(step.state)).length;
       group = row.steps.length && done === row.steps.length ? "completed" : "progress";
       label = group === "completed" ? "Completed" : `In progress · ${done}/${row.steps.length || row.milestones.length} milestones`;
+      if (row.drop?.agreedAt) { group = "closed"; label = `Dropped by agreement · ${done}/${row.steps.length} milestones done`; }
+      // Rated once as a whole project, when every milestone is finished or it was dropped.
+      row.rateable = row.steps.length > 0 && row.steps.every(step => [...groups.completed, "Dropped"].includes(step.state));
     }
+    if (row.state === "Dropped") { label = "Dropped by agreement"; row.rateable = true; }
+    if (row.state === "Completed") row.rateable = true;
     if (row.state === "Requested") label = "Booking requested";
     row.group = group;
     row.label = label;
@@ -338,7 +343,10 @@ const hidden = (esc, name, value) => `<input type="hidden" name="${name}" value=
 function header({ user, esc, section, notifications, dmUnread = 0 }, avatarHtml, icon, unread) {
   const links = [["overview", "Dashboard"], ["talent", "Find Talent"], ["job-posting", "Job Posting"],
     ["contracts", "Escrow"], ["spending", "Spending"]];
-  const current = ({ bookings: "contracts", member: "talent", applicants: "job-posting" })[section] || section;
+  // Pages opened from the account menu (Bookings, Proposals, My Projects…) aren't top menu pages:
+  // they mark the account menu button instead, and their own item inside the menu.
+  const current = ({ member: "talent" })[section] || section;
+  const fromMenu = !links.some(([id]) => id === current) && !["inbox", "notifications"].includes(section);
   const address = user.wallet?.address;
   return `<header class="vg-top">
     <a class="vg-logo" href="/dashboard"><b>V</b>VeriGig</a>
@@ -346,8 +354,8 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatarHtml,
       `<a href="${id === "overview" ? "/dashboard" : "/dashboard/" + id}" data-section="${id}" ${current === id ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/account#wallet" title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
     <a class="vg-msg-link" href="/dashboard/inbox" aria-label="Messages${dmUnread ? `, ${dmUnread} unread` : ""}" ${section === "inbox" ? 'aria-current="page"' : ""}>${icon("chat")}${dmUnread ? `<span class="vg-msg-count" aria-hidden="true">${dmUnread > 9 ? "9+" : dmUnread}</span>` : ""}</a>
-    <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}" ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
-    <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar">${avatarHtml}<span aria-hidden="true">▾</span></button>
+    <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"${section === "notifications" ? " data-current" : ""} ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
+    <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar"${fromMenu ? " data-current" : ""}>${avatarHtml}<span aria-hidden="true">▾</span></button>
   </header>`;
 }
 
@@ -696,8 +704,8 @@ function postings(ctx) {
   const person = id => { const view = extra.names.get(id); return view ? privacy.link(view, esc) : "Private freelancer"; };
   const steps = job => job.steps.length ? `<ol class="vg-steps">${job.steps.map((step, index) => `<li>
       <div><b>M${index + 1} · ${esc(step.title.split(" · ").slice(1).join(" · ") || step.title)}</b><small>${money(step.budget, job.currency || currency)}</small></div>
-      ${pill(esc(step.state), groups.completed.includes(step.state) ? "mint" : step.state === "Submitted" ? "gold" : step.state === "Disputed" ? "red" : "blue")}
-      ${step.state === "Completed" ? step.rating != null ? rated(step) : rateDialog({ ...step, title: job.title + " · M" + (index + 1) }, esc, csrf) : ""}
+      ${pill(esc(step.state), groups.completed.includes(step.state) ? "mint" : step.state === "Submitted" ? "gold" : step.state === "Disputed" ? "red" : step.state === "Dropped" ? "" : "blue")}
+      ${rated(step)}
     </li>`).join("")}</ol>` : "";
   const remove = job => `<form method="post" action="/dashboard/jobs">${hidden(esc, "csrf", csrf)}${hidden(esc, "action", "delete")}${hidden(esc, "job", job._id)}
       <button class="vg-btn light danger" data-confirm="Delete “${esc(job.title)}”? ${job.applications.length ? `The ${job.applications.length === 1 ? "freelancer who applied is" : job.applications.length + " freelancers who applied are"} notified and their proposals are removed. ` : ""}This can't be undone.">Delete</button></form>`;
@@ -709,9 +717,9 @@ function postings(ctx) {
   const action = job => {
     if (job.state === "Open") return listingTools(job) + (job.applications.length
       ? `<a class="vg-btn" href="/dashboard/applicants">Review ${job.applications.length} ${job.applications.length === 1 ? "proposal" : "proposals"}</a>` : "");
+    if (job.rateable && job.worker) return job.rating != null ? rated(job) : rateDialog(job, esc, csrf);
     if (job.group === "closed") return listingTools(job);
     if (job.group === "progress" && !job.steps.length) return '<a class="vg-btn" href="/dashboard/contracts">View in Escrow</a>';
-    if (job.state === "Completed") return job.rating != null ? rated(job) : rateDialog(job, esc, csrf);
     return "";
   };
   const card = job => {

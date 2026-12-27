@@ -13,7 +13,8 @@ const budget = job => Number(job.budget || 0).toLocaleString("en-PH", {
 });
 
 function summary(Job, worker) {
-  const scope = { worker, state: { $ne: "Assigned" } };
+  // Includes multi-milestone projects for their rating; they have no escrow chain of their own.
+  const scope = { worker };
   return Job.aggregate([
       { $match: scope },
       { $project: { state: 1, rating: 1, parent: 1, last: { $arrayElemAt: ["$chain", -1] } } },
@@ -93,7 +94,10 @@ async function load(Job, user, config, open) {
 function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, icon, unread) {
   const links = [["overview","Dashboard"],["board","Find Projects"],["skills","My Skills"],
     ["contracts","Escrow"],["earnings","Analytics"]];
-  const current = ({ gigs:"board", applications:"board", projects:"contracts", bookings:"contracts" })[section] || section;
+  // Pages opened from the account menu (My Applications, My Projects, Bookings…) aren't top menu
+  // pages: they mark the account menu button instead, and their own item inside the menu.
+  const current = ({ gigs:"board" })[section] || section;
+  const fromMenu = !links.some(([id]) => id === current) && !["inbox", "notifications"].includes(section);
   const address = user.wallet?.address;
   return `<header class="vg-top">
     <a class="vg-logo" href="/dashboard"><b>V</b>VeriGig</a>
@@ -101,8 +105,8 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, ico
       `<a href="${id === "overview" ? "/dashboard" : id === "credentials" ? "/credentials" : "/dashboard/" + id}" data-section="${id}" ${current === id ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/edit-profile#wallet" title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
     <a class="vg-msg-link" href="/dashboard/inbox" aria-label="Messages${dmUnread ? `, ${dmUnread} unread` : ""}" ${section === "inbox" ? 'aria-current="page"' : ""}>${icon("chat")}${dmUnread ? `<span class="vg-msg-count" aria-hidden="true">${dmUnread > 9 ? "9+" : dmUnread}</span>` : ""}</a>
-    <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}" ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
-    <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar">${avatar}<span aria-hidden="true">▾</span></button>
+    <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"${section === "notifications" ? " data-current" : ""} ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
+    <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar"${fromMenu ? " data-current" : ""}>${avatar}<span aria-hidden="true">▾</span></button>
   </header>`;
 }
 

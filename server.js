@@ -177,7 +177,7 @@ app.get("/api/marketplace-stats", async (req, res) => {
       { $count: "count" }
     ]),
     mongoose.model("Job").aggregate([
-      { $match: { state: "Completed" } },
+      { $match: { $or: [{ state: "Completed" }, { rating: { $gte: 1 } }, { clientRating: { $gte: 1 } }] } },
       { $facet: {
         clients: [
           { $match: { rating: { $gte: 1, $lte: 5 } } },
@@ -329,9 +329,9 @@ function designPage(req, res, title, fallback, options) {
   const attributes = Object.entries(data).map(([key, value]) => `data-${key}="${esc(String(value || ""))}"`).join(" ");
   res.send(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${title} | VeriGig</title><link rel="icon" href="/assets/favicon.png">
-    <link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/verigig/app.css">
+    <link rel="stylesheet" href="/assets/style.css"><link rel="stylesheet" href="/assets/verigig/app.css"><link rel="stylesheet" href="/assets/loading.css">
     ${req.pageId ? `<script defer src="/assets/session.js" data-page="${req.pageId}" data-idle="${req.idleMs}"></script>` : ""}
-    <script type="module" src="/assets/verigig/app.js"></script></head><body ${attributes}>${fallback}</body></html>`);
+    <script type="module" src="/assets/verigig/app.js"></script></head><body ${attributes}><script src="/assets/loading.js" data-boot="${["credentials", "verify-email"].includes(options.screen) ? "onboarding" : "auth"}"></script>${fallback}</body></html>`);
 }
 function page(req, res, title, body, msg = "") {
   body = body.replaceAll('autocomplete="new-password" minlength="8"', `autocomplete="new-password" minlength="${req.config.passwordMin}"`).replace(/8.50: letter/g, req.config.passwordMin + "-50: letter");
@@ -357,7 +357,7 @@ function page(req, res, title, body, msg = "") {
     }),
   });
   res.send(
-    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/favicon.png"><script defer src="/assets/forms.js"></script></head><body>${authLayout(title, body, esc(msg))}</body></html>`,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/assets/style.css"><link rel="icon" href="/assets/favicon.png"><link rel="stylesheet" href="/assets/loading.css"><script defer src="/assets/loading.js"></script><script defer src="/assets/forms.js"></script></head><body>${authLayout(title, body, esc(msg))}</body></html>`,
   );
 }
 const form = (req, action, fields, button) =>
@@ -473,8 +473,9 @@ app.get("/", (req, res) => res.send(`<!doctype html>
   <meta name="description" content="Explore freelance services, discover project matches and manage work with milestone escrow on VeriGig.">
   <link rel="icon" href="/assets/verigig/favicon.png">
   <link rel="stylesheet" href="/assets/verigig/app.css">
+  <link rel="stylesheet" href="/assets/loading.css">
   <script type="module" src="/assets/verigig/app.js"></script>
-</head><body><div id="root"></div></body></html>`));
+</head><body><script src="/assets/loading.js" data-boot="landing"></script><div id="root"></div></body></html>`));
 app.get("/skills", (req, res) => res.redirect("/#/skills" + new URL(req.originalUrl, BASE_URL).search));
 app.get("/login", (req, res) => {
   const created = req.session.accountCreated;

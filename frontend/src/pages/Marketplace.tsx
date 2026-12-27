@@ -12,6 +12,10 @@ function Search({ landing = false, initial = '', onSearch }: { landing?: boolean
   </form>
 }
 
+// Skeleton shapes shown while live figures and offerings load.
+const Bone = ({ className = '' }: { className?: string }) => <span className={`block animate-pulse bg-[#e9e6e0] ${className.includes('rounded') ? '' : 'rounded-md'} ${className}`} />
+const Loading = ({ children }: { children: string }) => <p role="status" className="sr-only">{children}</p>
+
 const heading = 'font-extra text-[clamp(30px,3.3vw,42px)] font-extrabold leading-[1.15] tracking-[-1.5px]'
 const tiles: { title: string; description: string; style: string; icon: IconName; iconStyle: string; tag?: string; tagStyle?: string; category: string[] }[] = [
   { title: 'Design & Creative', description: 'Logos, brand identities, social media kits, UI design, and pitch decks from verified creatives.', style: 'bg-accent text-white lg:row-span-2', icon: 'layers', iconStyle: 'size-14 rounded-2xl bg-white/16', tag: 'Verified Talent', tagStyle: 'bg-[#4338ca]', category: ['Design & Creative'] },
@@ -28,7 +32,7 @@ const steps = [
 type Stats = { registered: number; satisfaction: number | null; rating: number | null; verified: number }
 
 export default function Marketplace() {
-  const [data, setData] = useState<Stats | null>(null)
+  const [data, setData] = useState<Stats | null>()
   const catalog = useCatalog()
   const offerings = catalog?.offerings ?? []
   const count = (names: string[]) => names.reduce((sum, name) => sum + (catalog?.counts[name] ?? 0), 0)
@@ -42,7 +46,7 @@ export default function Marketplace() {
     fetch('/api/marketplace-stats', { signal: controller.signal, credentials: 'omit' })
       .then(response => response.ok ? response.json() : null)
       .then(setData)
-      .catch(() => {}) // Keep unavailable figures blank rather than inventing counts.
+      .catch(() => { if (!controller.signal.aborted) setData(null) }) // Keep unavailable figures blank rather than inventing counts.
     return () => controller.abort()
   }, [])
   const stats = [
@@ -91,7 +95,9 @@ export default function Marketplace() {
                 <span className="grid size-[34px] shrink-0 place-items-center rounded-full font-boldface text-[11px] font-bold text-white" style={{ background: colorOf(offer.owner) }}>{offer.initials}</span>
                 <div className="min-w-0 flex-1"><b className="block text-[13px]">{offer.name}</b><p className="text-[11px] text-muted">{offer.category} · ✓ {offer.credential}{offer.rating != null && ` · ${offer.rating.toFixed(1)}\u00a0★`}</p></div><Badge tone="green">✓ Verified</Badge><Action href={profileLink(offer)} className="px-3.5 text-[11px]">View</Action>
               </div>)}
-                {catalog === undefined && <p className="text-[13px] text-muted">Loading freelancers…</p>}
+                {catalog === undefined && <><Loading>Loading freelancers…</Loading>{[1, 2, 3].map(key => <div key={key} aria-hidden="true" className="flex items-center gap-2 rounded-[12px] border border-[#efece7] bg-[#faf9f7] px-3 py-2.5">
+                  <Bone className="size-[34px] shrink-0 rounded-full" /><div className="flex-1 space-y-2"><Bone className="h-3 w-2/5" /><Bone className="h-2.5 w-3/5" /></div><Bone className="h-6 w-16 rounded-full" />
+                </div>)}</>}
                 {catalog !== undefined && !top.length && <p className="text-[13px] text-muted">No live offerings yet. Verified freelancers will appear here once they publish one.</p>}
               </div>
             </article>
@@ -102,7 +108,7 @@ export default function Marketplace() {
         <h2 className={`${heading} sm:text-[44px]`}>How VeriGig works.</h2><p className="mt-2 text-[16px] text-muted">From posting verified skills and AI recommendations to milestone escrow and earnings analytics.</p>
         <div className="mt-8 grid gap-[18px] sm:grid-cols-2 lg:grid-cols-4">{steps.map(([title, description, label, status, bg, color]) => <article key={title} className={`flex min-h-[250px] flex-col justify-between gap-6 rounded-[24px] p-[22px] lg:min-h-[290px] ${bg}`}><div><h3 className="font-extra text-[26px] font-extrabold leading-tight">{title}</h3><p className="mt-2 text-[13px] text-muted">{description}</p></div><div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-[12px]"><b>{label}</b><b className={color}>{status}</b></div></article>)}</div>
       </section>
-      <section aria-label="VeriGig in numbers" className="bg-wash py-9"><div className={`${content} grid grid-cols-2 gap-y-6 text-center md:grid-cols-4`}>{stats.map(([number, label, color], index) => <div key={label} className={index ? 'md:border-l md:border-line' : ''}><strong className={`font-extra text-[36px] leading-tight font-extrabold sm:text-[40px] ${color}`}>{number}</strong><p className="mt-1 text-[14px] text-muted">{label}</p></div>)}</div></section>
+      <section aria-label="VeriGig in numbers" className="bg-wash py-9"><div className={`${content} grid grid-cols-2 gap-y-6 text-center md:grid-cols-4`}>{stats.map(([number, label, color], index) => <div key={label} className={index ? 'md:border-l md:border-line' : ''}><strong className={`font-extra text-[36px] leading-tight font-extrabold sm:text-[40px] ${color}`}>{data === undefined ? <Bone className="mx-auto my-1.5 h-9 w-24" /> : number}</strong><p className="mt-1 text-[14px] text-muted">{label}</p></div>)}</div></section>
     </main>
     <footer className="bg-night py-14 text-[#a4a2b5]">
       <div className={`${content} grid gap-10`}>
@@ -144,7 +150,10 @@ export function Browse({ query, category }: { query: string; category: string })
           ? <Action className="w-full text-[12px]" onClick={() => setBooking(offer)}>Book with Escrow &rarr;</Action>
           : <Action className="w-full text-[12px]" href={profileLink(offer)}>View profile &rarr;</Action>}
       </article>)}
-      {catalog === undefined && <p className="col-span-full text-muted">Loading skill offerings…</p>}
+      {catalog === undefined && <><Loading>Loading skill offerings…</Loading>{[1, 2, 3, 4, 5, 6].map(key => <div key={key} aria-hidden="true" className="flex min-w-0 flex-col gap-3.5 rounded-[22px] border border-[#efece7] bg-white px-[22px] pt-[22px] pb-5">
+        <div className="flex items-center gap-3"><Bone className="size-[42px] shrink-0 rounded-full" /><div className="flex-1 space-y-2"><Bone className="h-3 w-1/2" /><Bone className="h-2.5 w-1/3" /></div></div>
+        <Bone className="h-4 w-4/5" /><Bone className="h-2.5 w-2/5" /><div className="space-y-2"><Bone className="h-2.5 w-full" /><Bone className="h-2.5 w-3/4" /></div><Bone className="mt-2 h-11 w-full rounded-full" />
+      </div>)}</>}
       {catalog === null && <p className="col-span-full text-muted">Skill offerings couldn't be loaded. Refresh the page to try again.</p>}
       {catalog && !visible.length && <div className="col-span-full rounded-2xl border border-line p-6"><p>{query || category ? 'No skill offerings match your search.' : 'No live skill offerings yet.'}</p>{(query || category) && <Action kind="soft" href={skillLink()} className="mt-3">Clear filters</Action>}</div>}
     </section>

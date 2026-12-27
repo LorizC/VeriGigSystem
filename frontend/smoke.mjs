@@ -66,6 +66,8 @@ try {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.getByRole('link', {name:'Log in', exact:true}).click()
   assert.equal(await page.getAttribute('#root input[name=password]', 'placeholder'), 'Enter your account password')
+  // The start-up skeleton leaves once the app has drawn.
+  await page.locator('.sk-cover').waitFor({state:'detached'})
   await page.click('a[href="#forgot-password"]')
   await page.waitForSelector('a[href="#sign-in"]')
   await page.goto('/signup')
@@ -160,6 +162,19 @@ try {
     const [pill, tab] = ['.vg-tab-pill', '.vg-tabs [aria-current=true]'].map(s => document.querySelector(s).getBoundingClientRect())
     return ['x', 'y', 'width', 'height'].every(key => Math.abs(pill[key] - tab[key]) < 1)
   })
+  // A slow page shows its skeleton in place of the content; Escape gives the page back.
+  await page.route('**/dashboard/board', async route => { await new Promise(done => setTimeout(done, 1500)); await route.continue().catch(() => {}) })
+  await page.evaluate(() => {
+    setTimeout(() => document.querySelector('.vg-top nav a[href="/dashboard/board"]').click(), 0)
+    setTimeout(() => window.stop(), 500)
+  })
+  await page.waitForTimeout(700)
+  assert.equal(await page.locator('.sk-main').count(), 1)
+  assert(await page.locator('main').isHidden())
+  await page.keyboard.press('Escape')
+  assert(await page.locator('main').isVisible())
+  assert.equal(await page.locator('.sk').count(), 0)
+  await page.unroute('**/dashboard/board')
   await page.locator('.credential-reminder').click()
   await page.waitForURL('**/credentials')
   // Allow the previous dashboard page's close beacon and grace period to finish.

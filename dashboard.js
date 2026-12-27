@@ -57,7 +57,7 @@ const sidebarCategories = [
 const workspaceHidden = { freelancer: ["account", "preferences", "credentials", "earnings", "gigs", "skills"], client: ["account", "preferences", "spending", "preview", "edit-profile"] };
 function personalExtras(section, mode) {
   const item = (href, glyph, label, current) => `<a href="${href}" ${current ? 'aria-current="page"' : ""}>${icon(glyph)}${label}</a>`;
-  return item("/dashboard/account", "profile", "My Profile", section === "account") +
+  return item("/dashboard/account", "profile", "My Profile", ["account", "edit-profile", "preview"].includes(section)) +
     (mode === "client" ? item("/dashboard/account#wallet", "wallet", "MetaMask Wallet Settings", false) :
       item("/dashboard/edit-profile#wallet", "wallet", "MetaMask Wallet Settings", false) +
       item("/credentials", "shield", "Verified Documents", false));
@@ -215,6 +215,7 @@ function renderDashboard(context) {
 <link rel="icon" href="${logo}">
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} - ${esc(workspace)}</title><link rel="stylesheet" href="/assets/dashboard.css">
+<link rel="stylesheet" href="/assets/loading.css"><script defer src="/assets/loading.js"></script>
 ${["bookings","contracts"].includes(section) ? '<link rel="stylesheet" href="/assets/work.css">' : ""}
 ${["account","member","staff-profile","preview"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
 ${clientWs ? '<link rel="stylesheet" href="/assets/client.css">' : ""}

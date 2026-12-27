@@ -28,7 +28,7 @@ async function load(Job, user, section, query, config) {
 const projectGroups = {
   progress: ["Awaiting deposit", "In progress", "Revision requested", "Submitted", "Disputed"],
   completed: ["Completed", "Resolved"],
-  cancelled: ["Withdrawn", "Declined", "Expired", "Closed"],
+  cancelled: ["Withdrawn", "Declined", "Expired", "Closed", "Dropped"],
 };
 
 async function projects(Job, user, query, page) {
@@ -49,6 +49,16 @@ async function projects(Job, user, query, page) {
     if (group) counts[group] = (counts[group] || 0) + n;
   }
   const profiles = await require("../market-privacy").profiles(Job, user, rows.map(r => r.owner).filter(Boolean));
+  // Milestones are rated once, on their project, after every milestone finishes or it was dropped.
+  // The project's rating button appears on its most recent milestone in this list.
+  const parents = [...new Set(rows.slice(0, 10).map(r => r.parent).filter(Boolean))];
+  const drop = require("../drop");
+  const heads = parents.length ? await Job.find({ _id: { $in: parents }, worker: user.id }).select("title state parent clientRating drop").lean() : [];
+  for (const head of heads) {
+    const row = rows.find(r => r.parent === String(head._id));
+    row.project = { _id: head._id, title: head.title, clientRating: head.clientRating,
+      dropped: !!head.drop?.agreedAt, rateable: head.clientRating == null && await drop.rateable(Job, head) };
+  }
   return { page, rows: rows.slice(0, 10), more: rows.length > 10, status, search, counts, profiles };
 }
 

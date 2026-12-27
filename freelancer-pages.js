@@ -60,7 +60,7 @@ async function trust(Job, worker) {
 }
 
 async function reviews(Job, worker, count) {
-  return Job.find({ worker, state: "Completed", rating: { $gte: 1, $lte: 5 } })
+  return Job.find({ worker, rating: { $gte: 1, $lte: 5 } })
     .select("title rating review owner updatedAt").sort({ updatedAt: -1 }).limit(count).lean();
 }
 
@@ -206,7 +206,7 @@ async function escrowProjects(Job, user, rows, side = "worker") {
   const keys = [...new Set(rows.map(job => job.parent || String(job._id)))];
   const chain = "chain.action chain.role chain.at chain.hash chain.block chain.address chain.locked chain.released chain.refunded";
   const [heads, steps] = await Promise.all([
-    Job.find({ _id: { $in: keys.filter(id => /^[a-f0-9]{24}$/.test(id)) }, [side]: user.id }).select("title owner worker milestones budget currency bookingType parent").lean(),
+    Job.find({ _id: { $in: keys.filter(id => /^[a-f0-9]{24}$/.test(id)) }, [side]: user.id }).select("title owner worker milestones budget currency bookingType parent state drop").lean(),
     Job.find({ parent: { $in: keys }, [side]: user.id }).select("title owner worker state budget currency parent updatedAt " + chain).lean()]);
   const active = new Map(rows.map(job => [String(job._id), job]));
   return keys.map(key => {
@@ -219,7 +219,7 @@ async function escrowProjects(Job, user, rows, side = "worker") {
         ...(active.get(String(step._id)) || step), name: head.milestones?.[order.indexOf(String(step._id))]?.title || step.title, index }))
       : [{ ...(active.get(key) || head), name: head.bookingType ? "Booking" : "Full project", index: 0 }];
     return { key, title: head.title, owner: head.owner, worker: head.worker || milestones.find(m => m.worker)?.worker,
-      currency: head.currency, booking: !!head.bookingType, milestones };
+      currency: head.currency, booking: !!head.bookingType, milestones, head };
   }).filter(Boolean);
 }
 
@@ -759,7 +759,7 @@ function projects(ctx, groups) {
   const { status, search, counts } = work;
   const tone = state => groups.completed.includes(state) ? "mint" : groups.cancelled.includes(state) ? "" :
     ["Disputed", "Revision requested"].includes(state) ? "red" : state === "Submitted" ? "gold" : "blue";
-  const label = state => groups.cancelled.includes(state) ? "Cancelled · " + state : state;
+  const label = state => state === "Dropped" ? "Dropped by agreement" : groups.cancelled.includes(state) ? "Cancelled · " + state : state;
   const url = (key, page = 1) => {
     const q = new URLSearchParams();
     if (key) q.set("status", key);
@@ -768,7 +768,11 @@ function projects(ctx, groups) {
     return "/dashboard/projects" + (q.size ? "?" + esc(q.toString()) : "");
   };
   const tabs = [["", "All", counts.all], ["progress", "In progress", counts.progress], ["completed", "Completed", counts.completed], ["cancelled", "Cancelled", counts.cancelled]];
-  const rate = job => job.state !== "Completed" ? "" : job.clientRating != null ? `<small>Your rating · ★ ${esc(job.clientRating)}/5</small>` :
+  // A milestone isn't rated on its own: its project is, once (see drop.js).
+  const rate = job => job.parent ? (job.project?.clientRating != null ? `<small>Project rating · ★ ${esc(job.project.clientRating)}/5</small>`
+      : job.project?.rateable ? rateButton({ ...job.project, title: job.project.title + " · whole project" }) : "")
+    : !["Completed", "Dropped"].includes(job.state) ? "" : job.clientRating != null ? `<small>Your rating · ★ ${esc(job.clientRating)}/5</small>` : rateButton(job);
+  const rateButton = job =>
     `<button class="vg-btn light" data-open="rate-${job._id}">Rate client</button>
     <dialog class="vg-modal" id="rate-${job._id}" aria-labelledby="rate-${job._id}-title"><h2 id="rate-${job._id}-title">Rate the client</h2>
       <p>${esc(job.title)}</p>
@@ -920,7 +924,8 @@ function escrowBoard(ctx, controls, role = "freelancer") {
   const done = m => ["Completed", "Resolved"].includes(m.state);
   const names = { fund: "Deposit locked", accept: client ? "Released to freelancer" : "Released to you", resolve: "Settled by moderator", dispute: "Dispute opened",
     withdrawDispute: "Dispute withdrawn", dismiss: "Dispute closed by moderator", migrateClose: "Older escrow contract closed",
-    migrateFund: "Re-locked in current contract", migrateDeliver: "Submission carried over" };
+    migrateFund: "Re-locked in current contract", migrateDeliver: "Submission carried over",
+    dropFreeze: "Frozen to drop the project", dropRefund: client ? "Refunded to you (project dropped)" : "Refunded to the client (project dropped)" };
   const pay = m => money(m.budget, m.currency || currency);
   // An Etherscan-style transaction receipt for each escrow step of a milestone, in a popup.
   const roleName = { client: "Client", freelancer: "Freelancer", moderator: "Moderator" };
@@ -928,7 +933,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
   const receipt = m => {
     if (!m.chain?.length) return "";
     const id = `receipt-${m._id}`;
-    const value = tx => ["fund", "migrateFund"].includes(tx.action) ? credits(tx.locked, currency) : tx.released != null ? credits(tx.released, currency) : credits(0, currency);
+    const value = tx => ["fund", "migrateFund"].includes(tx.action) ? credits(tx.locked, currency) : tx.action === "dropRefund" ? credits(tx.refunded, currency) : tx.released != null ? credits(tx.released, currency) : credits(0, currency);
     const rows = m.chain.map(tx => `<section class="vg-txr-tx">
         <div class="vg-txr-title"><b>${esc(names[tx.action] || tx.action)}</b><span class="vg-txr-ok">✓ Success</span></div>
         <dl>
@@ -937,7 +942,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
           <dt>Timestamp</dt><dd>${esc(stamp(tx.at))}</dd>
           <dt>From</dt><dd>${esc(roleName[tx.role] || tx.role || "")} account</dd>
           <dt>To</dt><dd><code>${esc(tx.address || "")}</code> <small>Escrow contract</small></dd>
-          <dt>Value</dt><dd><b>${value(tx)}</b>${["fund", "migrateFund"].includes(tx.action) ? " <small>locked</small>" : tx.released != null ? " <small>released</small>" : ""}</dd>
+          <dt>Value</dt><dd><b>${value(tx)}</b>${["fund", "migrateFund"].includes(tx.action) ? " <small>locked</small>" : tx.action === "dropRefund" ? " <small>refunded</small>" : tx.released != null ? " <small>released</small>" : ""}</dd>
         </dl></section>`).join("");
     return `<button type="button" class="vg-btn light small" data-dialog="${id}">View Etherscan Receipt</button>
     <dialog class="vg-modal vg-card-form vg-txr" id="${id}" aria-labelledby="${id}-title">
@@ -1010,7 +1015,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
         <div><h2>${esc(project.title)}</h2><p>${other}${contract ? ` · Escrow contract: <code title="${esc(contract)}">${tail(contract)}</code>` : ""}</p></div>
         <div class="vg-escrow-total"><strong>${money(sums.total, project.currency || currency)} Total Escrow</strong>
           <small>${money(sums.paid, project.currency || currency)} ${client ? "Released" : "Paid"} · ${money(sums.locked, project.currency || currency)} Locked</small></div>
-      </article>${all.map(milestone).join("")}`;
+      </article>${require("./drop").panel(project, role, esc, ctx.csrf)}${all.map(milestone).join("")}${confirmDialog()}`;
     if (current && current.state !== "Awaiting deposit" && !done(current))
       help = `<a class="vg-btn light small gold" href="#ms-${current._id}" data-help="ms-${current._id}">Need Help / Report Issue</a>`;
   }

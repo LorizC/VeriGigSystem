@@ -99,6 +99,28 @@ async function authEvents(user, section, query) {
   return { ...events, rows: rows.slice(0, pageSize), more: rows.length > pageSize };
 }
 
+// Your own activity as a list grouped by day (Manila), which reads well on phones too.
+function activityList(rows, esc) {
+  const zone = "Asia/Manila";
+  const dayKey = d => d.toLocaleDateString("en-CA", { timeZone: zone });
+  const today = dayKey(new Date()), yesterday = dayKey(new Date(Date.now() - 86400000));
+  const groups = [];
+  for (const row of rows) {
+    const key = dayKey(row.at);
+    if (groups.at(-1)?.key !== key) groups.push({ key, rows: [] });
+    groups.at(-1).rows.push(row);
+  }
+  const title = (key, at) => key === today ? "Today" : key === yesterday ? "Yesterday"
+    : at.toLocaleDateString("en-PH", { timeZone: zone, weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  return `<div class="activity-list">${groups.map(group => `<section aria-label="${esc(title(group.key, group.rows[0].at))}">
+    <h3>${esc(title(group.key, group.rows[0].at))}</h3>
+    <ol>${group.rows.map(row => `<li data-event="${row.type}">
+      <span class="activity-dot" aria-hidden="true"></span>
+      <div><strong>${labels[row.type]}</strong>${row.detail ? `<p>${esc(row.detail)}</p>` : ""}${row.submittedEmail ? `<p>${esc(row.submittedEmail)}</p>` : ""}</div>
+      <time datetime="${row.at.toISOString()}">${row.at.toLocaleTimeString("en-PH", { timeZone: zone, hour: "numeric", minute: "2-digit" })}</time>
+    </li>`).join("")}</ol></section>`).join("")}</div>`;
+}
+
 function renderAuthLog(events, esc, role, icon) {
   const { personal, category, type, page, rows, more, q, from, to, error } = events;
   const path = personal ? "/dashboard/my-log" : "/dashboard/auth-logs";
@@ -120,16 +142,16 @@ function renderAuthLog(events, esc, role, icon) {
       </select></label>
       <label>From<input type="date" name="from" value="${from}"></label>
       <label>To<input type="date" name="to" value="${to}"></label>
-      <button>Apply filters</button><a href="${path}${category ? "?category=" + category : ""}">Clear</a>
+      <div class="log-buttons"><button>Apply filters</button><a href="${path}${category ? "?category=" + category : ""}">Clear</a></div>
     </form>
-    ${error ? `<p role="alert">${error}</p>` : rows.length ? `<div class="table-wrap"><table>
+    ${error ? `<p role="alert">${error}</p>` : rows.length && personal ? activityList(rows, esc) : rows.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Date and time</th>${personal ? "" : "<th>Account</th>"}<th>Event</th><th>Details</th></tr></thead>
       <tbody>${rows.map(row => `<tr data-event="${row.type}">
         <td><time datetime="${row.at.toISOString()}">${row.at.toLocaleString("en-PH", { timeZone: "Asia/Manila" })}</time></td>
         ${personal ? "" : `<td>${esc(row.displayEmail)}<p>${esc(row.role || "No matching account")}</p></td>`}
         <td><strong>${labels[row.type]}</strong></td><td>${esc(row.detail)}${personal && row.submittedEmail ? `<p>${esc(row.submittedEmail)}</p>` : ""}</td></tr>`).join("")}
       </tbody></table></div>` : "<p>No matching events.</p>"}
-    <div class="results">${page > 1 ? link(page - 1, "Previous") : ""} Page ${page} ${more ? link(page + 1, "Next") : ""}</div>
+    <div class="results log-pages">${page > 1 ? link(page - 1, "← Previous") : "<span></span>"}<span>Page ${page}</span>${more ? link(page + 1, "Next →") : "<span></span>"}</div>
   </article>`;
   return tabs ? `<section class="moderator-hub">${tabs}<div>${panel}</div></section>` : panel;
 }

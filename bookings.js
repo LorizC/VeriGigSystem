@@ -11,7 +11,8 @@ async function ratingRows(Job, ids, client) {
   const side = client ? "owner" : "worker";
   const field = client ? "clientRating" : "rating";
   return Job.aggregate([
-    { $match: { state: "Completed", [side]: { $in: ids }, [field]: { $gte: 1, $lte: 5 } } },
+    // Ratings sit on completed or dropped work, and on a multi-milestone project ("Assigned").
+    { $match: { state: { $in: ["Completed", "Dropped", "Assigned"] }, [side]: { $in: ids }, [field]: { $gte: 1, $lte: 5 } } },
     { $group: { _id: "$" + side, stars: { $avg: "$" + field }, count: { $sum: 1 } } },
   ]);
 }

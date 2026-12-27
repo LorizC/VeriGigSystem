@@ -33,6 +33,9 @@ const schema = new mongoose.Schema({
   // A milestone submission's work link, files and time, beside the summary in `delivery`.
   deliveryLink: String, deliveryFiles: [String], deliveredAt: Date,
   hiredAt: Date,
+  // Dropping accepted work by mutual agreement (see drop.js): who asked, why, and when both agreed.
+  // On a multi-milestone project it sits on the posting; each unfinished milestone becomes "Dropped".
+  drop: { _id: false, requestedBy: String, reason: String, at: Date, agreedAt: Date, agreedBy: String }, droppedFrom: String,
   chain: [{ _id: false, action: String, role: String, at: Date, hash: String, raw: String,
     blockHash: String, block: Number, address: String, locked: Number, released: Number, refunded: Number, feePaid: Number, feePercent: Number }],
   dispute: { reason: String, openedBy: String, openedAt: Date, editedAt: Date, from: String, closedBy: String, closedNote: String, closedAt: Date,
@@ -101,8 +104,8 @@ async function scoreList(user, config) {
   let scores;
   if (cache?.signature === signature && cache.at > Date.now() - config.refreshHours * 3600000) scores = cache.scores;
   else {
-    const [history] = await Job.aggregate([{ $match: { worker: user.id, state: "Completed" } },
-      { $group: { _id: null, count: { $sum: 1 }, rating: { $avg: "$rating" } } }]);
+    const [history] = await Job.aggregate([{ $match: { worker: user.id, $or: [{ state: "Completed" }, { rating: { $gte: 1 } }] } },
+      { $group: { _id: null, count: { $sum: { $cond: [{ $eq: ["$state", "Completed"] }, 1, 0] } }, rating: { $avg: "$rating" } } }]);
     const jobs = await Job.find({ state: "Open", owner: { $ne: user.id } }).sort({ createdAt: -1 }).limit(500).select("skills city").lean();
     const total = config.skillWeight + config.experienceWeight + config.ratingWeight;
     const listings = jobs.map(job => skillsOf(job.skills || ""));
@@ -251,6 +254,7 @@ async function submit(req, res) {
     return done("postings", wantsPrefund ? "Published and prefunded. Freelancers see it as Escrow Prefunded." : "Published on the freelancer job board.");
   }
   if (!validId(job)) return res.sendStatus(400);
+  if (require("./drop").actions.includes(action)) return require("./drop").submit(Job, req, res, done);
   if (action === "deliver" && role === "freelancer" && req.body.form === "submission") {
     // The submission popup: a summary under the listing rules, an optional https link and files.
     const problem = require("./public/listing-rules").descriptionProblem(req.body.note || "", { min: 20, max: 1000 });
@@ -381,8 +385,12 @@ async function submit(req, res) {
     message = accept ? "Offer accepted. If the client hires you, escrow uses the agreed amount." : "Offer declined. Your original proposal still stands.";
   } else if ((client || freelancer) && action === "rate" && /^[1-5]$/.test(req.body.rating) && typeof req.body.rating === "string") {
     const field = client ? "rating" : "clientRating";
+    // A multi-milestone project is rated once, on the project, after all its milestones finish or it
+    // was dropped; its milestones aren't rated on their own (see drop.js).
+    const target = await Job.findOne({ _id: job, [client ? "owner" : "worker"]: id, [field]: null }).select("state parent").lean();
+    if (!await require("./drop").rateable(Job, target)) return res.status(409).send("You can rate this project once it is completed or dropped.");
     // Check the sender's slot in the same write so simultaneous submissions cannot overwrite it.
-    Object.assign(filter, { [client ? "owner" : "worker"]: id, state: "Completed", [field]: null });
+    Object.assign(filter, { [client ? "owner" : "worker"]: id, state: target.state, parent: null, [field]: null });
     update = { $set: { [field]: +req.body.rating } };
     const review = client ? clean(req.body.review, 300) : "";
     if (review) update.$set.review = review;
@@ -763,7 +771,8 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
     let { filters, pagination } = work.toolbar(section, market, esc);
     if (market.escrowOnly) filters = "";
     const ratingStep = job => {
-      if (job.state !== "Completed") return "";
+      // Milestones of a multi-milestone project are rated once, on the project (see drop.js).
+      if (!["Completed", "Dropped"].includes(job.state) || job.parent) return "";
       const score = client ? job.rating : job.clientRating;
       const role = client ? "freelancer" : "client";
       return `<section class="rating-step" id="rating-${job._id}">${score != null ?
