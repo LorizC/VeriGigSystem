@@ -25,6 +25,7 @@ function revertReason(data) {
 // returns { ok: false, reason }. Network or configuration failures still throw.
 async function preview(tx) {
   const call = { from: tx.from, to: tx.to, data: tx.data || "0x", value: tx.value || "0x0" };
+  if (process.env.RPC_URL) await require("./chain-escrow").ready();   // refuses a wrong-network RPC_URL
   const [balance, gasPrice] = await Promise.all([
     send("eth_getBalance", [call.from, "latest"]), send("eth_gasPrice", []),
   ]);

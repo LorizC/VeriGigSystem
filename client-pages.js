@@ -84,11 +84,12 @@ async function monthly(Job, owner, months) {
     label: new Date(key + "-15T00:00:00Z").toLocaleDateString("en-PH", { month: "short", timeZone: "UTC" }) }));
 }
 
-async function releases(Job, owner, count) {
+// `onchain` keeps only releases sent by a real Sepolia transaction (entries carry `network`).
+async function releases(Job, owner, count, onchain = false) {
   return Job.aggregate([
     { $match: { owner, "chain.0": { $exists: true } } },
     { $project: { title: 1, worker: 1, category: 1, last: { $arrayElemAt: ["$chain", -1] } } },
-    { $match: { "last.released": { $gt: 0 } } },
+    { $match: { "last.released": { $gt: 0 }, ...(onchain ? { "last.network": { $exists: true, $ne: null } } : {}) } },
     { $sort: { "last.at": -1, _id: -1 } },
     ...(count ? [{ $limit: count }] : []),
   ]);
@@ -224,7 +225,7 @@ async function load({ Job, user, section, query, config, market }) {
     return { ...base, stats: await freelancerStats(Job, ids), views, files, wallets };
   }
   if (section === "contracts") {
-    const [sums, recent, groups] = await Promise.all([escrowSums(Job, user.id), releases(Job, user.id, 4),
+    const [sums, recent, groups] = await Promise.all([escrowSums(Job, user.id), releases(Job, user.id, 4, true),
       fp.escrowProjects(Job, user, market?.rows || [], "owner")]);
     const names = await privacy.profiles(Job, user, [...recent.map(row => row.worker), ...groups.map(g => g.worker)].filter(Boolean));
     const project = groups.find(g => g.key === query.project) || groups[0] || null;
@@ -892,11 +893,7 @@ function contracts(ctx, controls) {
       <div class="vg-escrow-list">${main}</div>
       <div class="vg-side">
         ${walletCard(user, csrf, esc, { title: "MetaMask Funding Wallet", client: true, actions: help })}
-        <article class="vg-card"><h2>Recent Releases</h2>${extra.releases.map(row => `<div class="vg-line">
-          <div><b>${esc(extra.names.get(row.worker)?.name || "Freelancer")} · ${esc(row.title)}</b>
-          <small>${shortDate(row.last.at)} · Tx ${esc(String(row.last.hash || "").slice(0, 8))}…</small></div>
-          <strong>−${credits(row.last.released, currency)}</strong></div>`).join("") ||
-          '<p class="vg-empty">No released payments yet. Payments appear here when you approve a milestone.</p>'}</article>
+        <article class="vg-card"><h2>On-chain Releases</h2>${require("./freelancer-pages").onchainRows(extra.releases, extra.names, esc, { client: true })}</article>
         <article class="vg-card"><h2>How escrow works</h2><ol class="vg-how">
           <li><b>Fund</b> each milestone with test credits.</li><li><b>Review</b> the delivery the freelancer submits.</li>
           <li><b>Approve</b> to release payment, or request changes.</li><li><b>Rate</b> the freelancer in My Projects.</li></ol></article>

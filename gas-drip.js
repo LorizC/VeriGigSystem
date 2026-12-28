@@ -36,7 +36,9 @@ async function offer(user, address, activity) {
 async function send(user, address) {
   if (!enabled()) throw new DripError("Free gas isn't set up on this server. Use a Sepolia faucet instead.", 503);
   if (!address) throw new DripError("Link a MetaMask wallet first.", 404);
-  const { provider } = chain.chain();
+  let provider;
+  try { ({ provider } = await chain.ready()); }
+  catch (error) { throw new DripError(error instanceof chain.ChainError ? error.message : "Couldn't reach the Sepolia network. Try again in a minute.", 503); }
   const gasWallet = new Wallet(process.env.GAS_DRIP_KEY, provider);
   const to = getAddress(address);
   if (to === gasWallet.address) throw new DripError("That wallet is VeriGig's gas wallet.", 400);

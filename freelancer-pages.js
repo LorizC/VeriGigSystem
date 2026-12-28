@@ -83,11 +83,12 @@ async function monthly(Job, worker, months) {
     label: new Date(key + "-15T00:00:00Z").toLocaleDateString("en-PH", { month: "short", timeZone: "UTC" }) }));
 }
 
-async function payouts(Job, worker, count) {
+// `onchain` keeps only payouts sent by a real Sepolia transaction (entries carry `network`).
+async function payouts(Job, worker, count, onchain = false) {
   return Job.aggregate([
     { $match: { worker, "chain.0": { $exists: true } } },
     { $project: { title: 1, owner: 1, last: { $arrayElemAt: ["$chain", -1] } } },
-    { $match: { "last.released": { $gt: 0 } } },
+    { $match: { "last.released": { $gt: 0 }, ...(onchain ? { "last.network": { $exists: true, $ne: null } } : {}) } },
     { $sort: { "last.at": -1, _id: -1 } },
     ...(count ? [{ $limit: count }] : []),
   ]);
@@ -178,7 +179,7 @@ async function load({ Job, user, section, query, config, market, session }) {
   if (section === "earnings") {
     const months = query.months === "12" ? 12 : 6;
     const [series, recent, items, stats, latest, reputation] = await Promise.all([
-      monthly(Job, user.id, Math.max(months, 2)), payouts(Job, user.id, 5), liveOfferings(Job, user.id),
+      monthly(Job, user.id, Math.max(months, 2)), payouts(Job, user.id, 5, true), liveOfferings(Job, user.id),
       trust(Job, user.id), reviews(Job, user.id, 1), require("./bookings").reputation(Job, user.id, false)]);
     const names = await privacy.profiles(Job, user, [...recent.map(row => row.owner), ...latest.map(row => row.owner)]);
     return { ...base, months, series: series.slice(-months), allSeries: series, payouts: recent, offerings: items, trust: stats, latest: latest[0], reputation, names };
@@ -191,7 +192,7 @@ async function load({ Job, user, section, query, config, market, session }) {
           waiting: { $sum: { $cond: [{ $eq: ["$state", "Submitted"] }, "$budget", 0] } },
           submitted: { $sum: { $cond: [{ $eq: ["$state", "Submitted"] }, 1, 0] } },
           projects: { $addToSet: { $cond: [{ $gt: ["$last.locked", 0] }, { $ifNull: ["$parent", "$_id"] }, null] } } } }]),
-      payouts(Job, user.id, 3), trust(Job, user.id)]);
+      payouts(Job, user.id, 3, true), trust(Job, user.id)]);
     const groups = await escrowProjects(Job, user, market?.rows || []);
     const names = await privacy.profiles(Job, user, [...recent.map(row => row.owner), ...groups.map(g => g.owner)]);
     const project = groups.find(g => g.key === query.project) || groups[0] || null;
@@ -290,7 +291,9 @@ const metric = (label, value, detail, tone, href) => `<${href ? `a href="${href}
   ${label}<strong>${value}</strong>${pill(detail, tone)}</${href ? "a" : "div"}>`;
 const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 
-function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false, actions = "", activity = true, transfers = !client } = {}) {
+// Freelancer cards show no balances or recent activity (those live on the Wallet page); `link`
+// adds a pointer there. Client cards keep their balance line.
+function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false, actions = "", activity = client, transfers = false, link = true } = {}) {
   const address = user.wallet?.address;
   const escrowChain = require("./chain-escrow");
   const onchain = escrowChain.enabled();
@@ -310,23 +313,40 @@ function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = ""
       "Escrow on VeriGig is simulated. Approved milestones release test credits recorded against this address, and no real funds or gas are used."}</p>
     ${setup}
     ${address && activity ? `<div class="vg-wallet-activity" data-wallet-activity${transfers ? "" : " data-balances-only"} hidden></div>` : ""}
-    ${address && activity && !transfers ? '<p class="vg-hint"><a class="vg-link" href="/dashboard/wallet">View wallet transactions →</a></p>' : ""}
-    <div class="vg-rowline">
+    ${address && link ? `<a class="vg-wallet-link" href="/dashboard/wallet">
+      <span class="vg-wallet-link-icon" aria-hidden="true">⇄</span>
+      <span><b>Wallet balances &amp; transactions</b><small>${onchain ? "Sepolia ETH, vCRD test credits and escrow history" : "Escrow deposits, payouts and refunds"}</small></span>
+      <span class="vg-wallet-link-go" aria-hidden="true">→</span></a>` : ""}
+    <div class="vg-wallet-actions">
       <button type="button" class="vg-btn ${address ? "light" : ""}" data-wallet="connect">${address ? "Switch Wallet" : "Connect MetaMask"}</button>
-      ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}${actions}
-      <button type="button" class="vg-btn light" data-handoff-qr hidden>Continue on your phone</button>
+      ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}
+    </div>
+    <div class="vg-wallet-more">${actions}
+      <button type="button" class="vg-btn light vg-wallet-phone" data-handoff-qr hidden><span aria-hidden="true">📱</span> Continue on your phone</button>
     </div>
     <p class="vg-hint" role="status" data-wallet-status></p>
   </article>`;
 }
 
-function payoutRows(rows, names, esc, currency) {
-  return rows.map(row => `<div class="vg-line">
-      <div><b>${esc(names?.get(row.owner)?.name || "Client")} · ${esc(row.title)}</b>
-      <small>${shortDate(row.last.at)} · Tx ${esc(String(row.last.hash || "").slice(0, 8))}…</small></div>
-      <strong class="vg-gain">+${credits(row.last.released, currency)}</strong></div>`).join("") ||
-    '<p class="vg-empty">No released payouts yet. Payouts appear here when a client accepts your work.</p>';
+// On-chain escrow movements: only Sepolia transactions, each linking to Etherscan.
+// `client` lists the client's releases (to freelancers) instead of the freelancer's payouts.
+function onchainRows(rows, names, esc, { client = false } = {}) {
+  const chain = require("./chain-escrow");
+  const amount = cents => ((cents || 0) / 100).toLocaleString("en-PH", { maximumFractionDigits: 2 }) + " vCRD";
+  return rows.map(row => {
+    const hash = String(row.last.hash || "");
+    const link = chain.explorerTx(hash);
+    const tx = `${esc(hash.slice(0, 10))}…`;
+    const who = client ? names?.get(row.worker)?.name || "Freelancer" : names?.get(row.owner)?.name || "Client";
+    return `<div class="vg-line vg-onchain-row">
+      <div><b title="${esc(row.title)}">${esc(who)} · ${esc(row.title)}</b>
+      <small>${shortDate(row.last.at)} · Sepolia · ${link ? `<a class="vg-link" href="${esc(link)}" target="_blank" rel="noopener">Tx ${tx} ↗</a>` : `Tx ${tx}`}</small></div>
+      <strong${client ? "" : ' class="vg-gain"'}>${client ? "−" : "+"}${amount(row.last.released)}</strong></div>`;
+  }).join("") || `<p class="vg-empty">${client
+    ? "No on-chain releases yet. They appear here once you approve a milestone funded on Sepolia."
+    : "No on-chain payouts yet. They appear here once a client releases a Sepolia-funded milestone to your wallet."}</p>`;
 }
+const payoutRows = (rows, names, esc) => onchainRows(rows, names, esc);
 
 function reviewRows(rows, names, esc, anonymous) {
   return rows.map(row => `<blockquote class="vg-line vg-review">
@@ -1072,7 +1092,7 @@ function contracts(ctx, controls) {
       <div class="vg-escrow-list">${main}</div>
       <div class="vg-side">
         ${walletCard(user, csrf, esc, { actions: help })}
-        <article class="vg-card"><h2>Recent Payouts</h2>${payoutRows(extra.payouts, extra.names, esc, currency)}</article>
+        <article class="vg-card"><h2>On-chain Payouts</h2>${payoutRows(extra.payouts, extra.names, esc, currency)}</article>
       </div>
     </div>
   </section>`;
@@ -1133,7 +1153,7 @@ function analytics(ctx) {
         </article>
       </div>
       <div class="vg-side">
-        <article class="vg-card"><h2>Recent Verified Payouts</h2>${payoutRows(extra.payouts, extra.names, esc, currency)}</article>
+        <article class="vg-card"><h2>On-chain Verified Payouts</h2>${payoutRows(extra.payouts, extra.names, esc, currency)}</article>
         ${latest ? `<article class="vg-card vg-dark">${pill(`Latest Client Review · ${latest.rating.toFixed(1)} ★`, "gold")}
           <p class="vg-quote">${latest.review ? "“" + esc(latest.review) + "”" : "Rated without a written review."}</p>
           <small>— ${esc(extra.names.get(latest.owner)?.name || "Client")} · ${esc(latest.title)}</small></article>` : ""}
@@ -1157,4 +1177,4 @@ function member(ctx, icon) {
 }
 
 module.exports = { applyCard, bookingCard, escrowBoard, offerDetails, offerButton, escrowProjects, load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
-  walletCard, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };
+  walletCard, onchainRows, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };

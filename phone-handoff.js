@@ -25,6 +25,15 @@ function site(base) {
   return { host: url.host, local: url.protocol !== "https:" || /^(localhost|127\.|\[::1\]|0\.0\.0\.0)/.test(url.hostname) };
 }
 
+// BASE_URL wins when it's a public HTTPS address. When it's still local (a copied .env), the link
+// follows the site the user is on: Vercel (and other HTTPS proxies) serve it over HTTPS.
+function origin(req, base) {
+  if (!site(base).local) return base;
+  const host = req.get("host") || "";
+  const secure = !!process.env.VERCEL || req.get("x-forwarded-proto") === "https";
+  return secure && /^[\w.-]+(:\d+)?$/.test(host) && !site("https://" + host).local ? "https://" + host : base;
+}
+
 async function create(user, next) {
   const code = crypto.randomBytes(32).toString("base64url");
   // One live code per account: a new one cancels the last.
@@ -43,13 +52,14 @@ function install(app, authenticated, limit, { base, returnPath }) {
       return res.status(403).json({ message: "Only client and freelancer accounts can continue on a phone." });
     const next = returnPath(req.body.next) || "/dashboard/account";
     const code = await create(req.user, next);
-    const { host, local } = site(base);
+    const from = origin(req, base);
+    const { host, local } = site(from);
     const path = "/auth/handoff?code=" + code;
     const deepLink = "https://metamask.app.link/dapp/" + host + path;
     const svg = await QRCode.toString(deepLink, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
-    res.json({ deepLink, url: new URL(path, base).href, local, expiresIn: LIFETIME / 1000,
+    res.json({ deepLink, url: new URL(path, from).href, local, expiresIn: LIFETIME / 1000,
       qr: "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64") });
   });
 }
 
-module.exports = { install, find, consume, validCode, site, LIFETIME };
+module.exports = { install, find, consume, validCode, site, origin, LIFETIME };

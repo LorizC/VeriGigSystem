@@ -30,6 +30,25 @@ function chain() {
   return cached;
 }
 
+// chain() trusts CHAIN_ID without asking the node (staticNetwork), so a wrong RPC_URL (say, Ethereum
+// Mainnet) would read zero balances and missing transactions, and the arbiter would sign on the wrong
+// network. ready() asks the node once and refuses to go on unless it is the escrow's chain.
+const CHAIN_NAMES = { 1: "Ethereum Mainnet", 11155111: "Sepolia", 31337: "a local Hardhat chain" };
+let checked = null;
+function ready() {
+  const connection = chain();
+  checked ||= connection.provider.send("eth_chainId", []).then(answer => {
+    const actual = Number(answer);
+    if (actual !== CHAIN_ID) {
+      checked = null;
+      console.error(`RPC_URL is on chain ${actual} (${CHAIN_NAMES[actual] || "unknown"}); the escrow needs chain ${CHAIN_ID} (${CHAIN_NAMES[CHAIN_ID] || "unknown"}).`);
+      fail(`VeriGig's blockchain connection is set to ${CHAIN_NAMES[actual] || "chain " + actual} instead of ${CHAIN_NAMES[CHAIN_ID] || "chain " + CHAIN_ID}. An admin needs to fix RPC_URL.`);
+    }
+    return connection;
+  }, error => { checked = null; throw error; });
+  return checked;
+}
+
 // App action → contract function, and the events that prove it happened.
 const calls = { create: "create", fund: "fund", deliver: "deliver", revise: "revise", accept: "accept",
   dispute: "dispute", withdrawDispute: "withdrawDispute", dismiss: "withdrawDispute", resolve: "resolve",
@@ -75,7 +94,7 @@ function dropParams(parts, action, role) {
 // transaction doesn't prove the action: wrong sender, contract, call, job, terms, or a reused hash.
 // A `reviewDue` on the result is the contract's review deadline: save it on the job, not in the record.
 async function verify(job, action, role, hash, wallet, { sentAt } = {}) {
-  const { provider, address, escrow } = chain();
+  const { provider, address, escrow } = await ready();
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash)) fail("Bad transaction hash");
   hash = hash.toLowerCase();
   if (job.chain?.some(r => String(r.hash).toLowerCase() === hash)) fail("Transaction already used");
@@ -119,7 +138,7 @@ async function verify(job, action, role, hash, wallet, { sentAt } = {}) {
 // Whether an earlier agreeToCancel transaction (a drop request's consent) covers every given milestone.
 // Unlike verify, later activity on a milestone doesn't matter: the contract keeps the consent until withdrawn.
 async function consentCovers(parts, hash, wallet) {
-  const { provider, address, escrow } = chain();
+  const { provider, address, escrow } = await ready();
   if (typeof hash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(hash) || !wallet) return false;
   const [tx, receipt] = await Promise.all([provider.getTransaction(hash), provider.getTransactionReceipt(hash)]);
   if (!tx || receipt?.status !== 1 || getAddress(receipt.to || "0x" + "0".repeat(40)) !== address || getAddress(tx.from) !== getAddress(wallet)) return false;
@@ -131,7 +150,7 @@ async function consentCovers(parts, hash, wallet) {
 
 // The server signs only as arbiter, after escrow.js's own checks (dual approval, claiming) pass.
 async function arbiterCall(job, action, release) {
-  const { escrow, arbiter } = chain();
+  const { escrow, arbiter } = await ready();
   if (!arbiter) fail("Arbiter key missing");
   if (!job.dealId) fail("This milestone has no escrow contract yet");
   const contract = escrow.connect(arbiter);
@@ -167,5 +186,5 @@ async function linked(ids) {
   return new Set(users.map(u => String(u._id)));
 }
 
-module.exports = { ChainError, enabled, hireWallets, linked, actions, calls, events, params, dropParams, verify, consentCovers, arbiterCall, walletOf, explorerTx,
+module.exports = { ChainError, ready, enabled, hireWallets, linked, actions, calls, events, params, dropParams, verify, consentCovers, arbiterCall, walletOf, explorerTx,
   dealIdOf, jobKey, amountOf, cents, chain, NETWORK, CHAIN_ID };

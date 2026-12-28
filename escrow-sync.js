@@ -84,7 +84,7 @@ async function jobFor(Job, event) {
 
 // Applies one mined transaction to the jobs it touched. Returns counts; throws only on network errors.
 async function apply(Job, hash, { arbiter, config }) {
-  const { provider, address, escrow } = chain.chain();
+  const { provider, address, escrow } = await chain.ready();
   const result = { applied: 0, known: 0, problems: [] };
   const [tx, receipt] = await Promise.all([provider.getTransaction(hash), provider.getTransactionReceipt(hash)]);
   if (!tx || !receipt) throw Error("Transaction not found yet");
@@ -133,7 +133,7 @@ async function apply(Job, hash, { arbiter, config }) {
 // One sync run. Safe to run often and concurrently: every save is a compare-and-set.
 async function run({ Job = mongoose.model("Job") } = {}) {
   if (!chain.enabled()) return { skipped: "Sepolia escrow is off (ESCROW_MODE / ESCROW_ADDRESS)" };
-  const { address, escrow, provider } = chain.chain();
+  const { address, escrow, provider } = await chain.ready();
   const key = `${chain.NETWORK}:${address}`;
   const ChainEvent = require("./alchemy-webhook").ChainEvent;
   const settings = await mongoose.model("Settings").findById("dashboard").select("options").lean();

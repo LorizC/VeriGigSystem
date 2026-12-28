@@ -178,7 +178,7 @@
         body: JSON.stringify({ csrf: panel.closest("[data-csrf]").dataset.csrf }) });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw Error(data.message || "Couldn't send gas right now. Try again in a minute.");
-      status(`Sent ${data.amount} Sepolia ETH. It usually arrives within 30 seconds; this page refreshes then.`, { link: data.url });
+      status(`Sent ${data.amount} Sepolia ETH. It usually arrives within 30 seconds; this page refreshes then.`);
       setTimeout(() => location.reload(), 30000);
     } catch (error) {
       status(explain(error), { error: true });
@@ -194,7 +194,10 @@
     if (!ethereum?.request) {
       list.push(mobile
         ? { label: "Open VeriGig in the MetaMask app", detail: "Phone browsers can't reach MetaMask. Open this page in the MetaMask app's own browser and sign in to VeriGig there.", link: { href: inMetaMaskApp(), text: "Open in MetaMask app" } }
-        : { label: "Install MetaMask", detail: "Add the MetaMask extension to this browser, create an account, then reload this page.", link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } });
+        : linked
+          // Linked earlier (another browser, profile or phone), but this browser has no MetaMask turned on here.
+          ? { label: "MetaMask isn't available in this browser", detail: `Your wallet ${short(linked)} is linked, but this browser isn't showing MetaMask to VeriGig. Use the browser where MetaMask is installed, or check that the extension is turned on and allowed on this site, then reload.`, link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } }
+          : { label: "Install MetaMask", detail: "Add the MetaMask extension to this browser, create an account, then reload this page.", link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } });
     } else list.push({ label: "MetaMask is installed", done: true });
     list.push(linked ? { label: "Wallet linked: " + short(linked), done: true }
       : { label: "Link your wallet", detail: "Use Connect MetaMask below and sign the message. It costs nothing." });
@@ -267,8 +270,21 @@
   }
 
   for (const panel of document.querySelectorAll("[data-wallet-setup]")) {
+    let watching = false;
+    const watch = () => {
+      if (watching || !window.ethereum?.on) return;
+      watching = true;
+      window.ethereum.on("chainChanged", () => showSetup(panel));
+      window.ethereum.on("accountsChanged", () => showSetup(panel));
+    };
     showSetup(panel);
-    window.ethereum?.on?.("chainChanged", () => showSetup(panel));
-    window.ethereum?.on?.("accountsChanged", () => showSetup(panel));
+    watch();
+    // MetaMask can inject after this script runs; it then fires "ethereum#initialized". Check again then,
+    // and once more shortly after, so the list doesn't keep saying MetaMask is missing.
+    if (!window.ethereum) {
+      const again = () => { if (window.ethereum && !watching) { watch(); showSetup(panel); } };
+      window.addEventListener("ethereum#initialized", again, { once: true });
+      setTimeout(again, 3000);
+    }
   }
 })();

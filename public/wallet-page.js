@@ -51,7 +51,7 @@
   // ---------- Transaction filters, search and pages ----------
   const list = page.querySelector("[data-tx-list]");
   if (list) {
-    const size = 8;
+    const size = 5;
     const items = [...list.querySelectorAll(".vg-tx-item")];
     const none = list.querySelector("[data-tx-none]");
     const pager = list.querySelector("[data-tx-pager]");

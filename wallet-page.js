@@ -87,7 +87,7 @@ function render(ctx) {
     const party = other(row);
     const fromWallet = client ? row.job.clientWallet : row.job.workerWallet;
     const search = [label, row.job.title, party, row.hash].join(" ").toLowerCase();
-    return `<li class="vg-tx-item" data-kind="${row.kind}" data-search="${esc(search)}" ${i >= 8 ? "data-later hidden" : ""}>
+    return `<li class="vg-tx-item" data-kind="${row.kind}" data-search="${esc(search)}" ${i >= 5 ? "data-later hidden" : ""}>
       <details class="vg-tx">
         <summary>
           <span class="vg-tx-icon" data-dir="${direction}" aria-hidden="true">${glyph}</span>
@@ -128,7 +128,7 @@ function render(ctx) {
     </div>
     <ol class="vg-tx-list" aria-live="polite">${rows.map(tx).join("")}</ol>
     <p class="vg-empty vg-tx-none" data-tx-none hidden>No transactions match this filter.</p>
-    ${rows.length > 8 ? `<nav class="vg-tx-pager" aria-label="Transaction pages" data-tx-pager>
+    ${rows.length > 5 ? `<nav class="vg-tx-pager" aria-label="Transaction pages" data-tx-pager>
       <button type="button" class="vg-btn light small" data-tx-page="prev" aria-label="Previous page">‹ Previous</button>
       <span class="vg-tx-pages" data-tx-pages></span>
       <button type="button" class="vg-btn light small" data-tx-page="next" aria-label="Next page">Next ›</button>
@@ -200,7 +200,7 @@ function render(ctx) {
       ${onchain ? step("network", "Switch to the Sepolia test network", "VeriGig's escrow runs on Sepolia, a free Ethereum test network. Test ETH and credits have no cash value.",
         '<button type="button" class="vg-btn light small" data-cs-network>Switch to Sepolia</button>') : ""}
       ${step("connect", "Connect MetaMask to VeriGig", "Press the button and choose the account to use. MetaMask asks you to approve the connection.",
-        '<button type="button" class="vg-btn small" data-wallet="connect">Connect MetaMask</button>')}
+        '<div class="vg-cs-actions"><button type="button" class="vg-btn small" data-wallet="connect">Connect MetaMask</button><button type="button" class="vg-btn light small vg-wallet-phone" data-handoff-qr hidden><span aria-hidden="true">📱</span> Continue on your phone</button></div>')}
       ${step("sign", "Sign the link message", "MetaMask shows a message naming your VeriGig account. Signing it proves the wallet is yours. It never sends a transaction or costs gas.")}
     </ol>
     <p class="vg-hint vg-cs-status" role="status" data-wallet-status></p>
@@ -237,7 +237,7 @@ function render(ctx) {
         ${live}
       </div>
       <div class="vg-side">
-        <div class="vg-wp-rise" style="--i:7">${address ? walletCard(user, csrf, esc, { title: "Manage wallet", client, activity: false }) : connectSteps}</div>
+        <div class="vg-wp-rise" style="--i:7">${address ? walletCard(user, csrf, esc, { title: "Manage wallet", client, activity: false, link: false }) : connectSteps}</div>
         ${network}${how}${safety}
       </div>
     </div>
