@@ -36,11 +36,20 @@
   function attach(field, rules) {
     const form = field.form;
     field.removeAttribute("maxlength");
+    // The counter sits inside the field's bottom-right corner; the error message stays under it.
+    const wrap = document.createElement("span");
+    wrap.className = "vg-field-wrap" + (field.tagName === "TEXTAREA" ? " is-area" : "");
+    field.before(wrap);
+    wrap.append(field);
+    const count = document.createElement("span");
+    count.className = "vg-count";
+    count.setAttribute("aria-live", "polite");
+    wrap.append(count);
     const meta = document.createElement("div");
     meta.className = "vg-field-meta";
-    meta.innerHTML = '<span class="vg-field-error" role="alert" hidden></span><span class="vg-count" aria-live="polite"></span>';
-    field.after(meta);
-    const [error, count] = meta.children;
+    meta.innerHTML = '<span class="vg-field-error" role="alert" hidden></span>';
+    wrap.after(meta);
+    const error = meta.firstElementChild;
     error.id = (form.id || "form" + [...document.forms].indexOf(form)) + "-" + field.name + "-error";
     field.setAttribute("aria-describedby", error.id);
     let touched = !!field.value.trim();

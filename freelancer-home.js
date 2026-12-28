@@ -214,7 +214,9 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
       ${walletCard(user, csrf, esc, { title: "Payout Wallet (MetaMask)" })}
     </div></div>
     ${modal("edit-skills", "Manage my skill tags", hidden("action","skills") + hidden("source","overview") +
-      `<label>Skills, separated by commas<textarea name="skills" rows="4" maxlength="250" placeholder="Web design, React, Figma">${esc(user.jobSkills || "")}</textarea></label>
+      `<label>Your skill tags<input type="text" name="skills" maxlength="250" value="${esc(user.jobSkills || "")}" placeholder="Web design, React, Figma"
+        data-skill-options="${esc(JSON.stringify(require("./skill-catalog").skillOptions(config).options))}" ${require("./skill-catalog").skillOptions(config).free ? "data-skill-free" : ""}
+        data-skill-optional data-skill-placeholder="Choose your skills"></label>
       <p>Used for AI recommendations. Your profile privacy settings control who can see them.</p>`, "Save skills")}
   </section>`;
 }

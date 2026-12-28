@@ -70,13 +70,14 @@ async function load(config, { q = "", category = "", projects = [] } = {}) {
     const rating = prefs.rating ? stars.get(row.owner) : null;
     const shown = categories.includes(row.category) ? row.category : "Other";
     counts[shown] = (counts[shown] || 0) + 1;
-    const have = [...new Set([...tags(person.jobSkills), ...skillsIn(row.title + " " + (row.description || ""))])];
+    // The offering's own skill tags (offerings.js), plus profile skills and skills named in its text.
+    const have = [...new Set([...tags(row.skills), ...tags(person.jobSkills), ...skillsIn(row.title + " " + (row.description || ""))])];
     const match = wanted.length ? (q ? score(wanted.flat(), have) : Math.max(...wanted.map(need => score(need, have)))) : null;
     offerings.push({
       id: String(row._id), owner: row.owner, name, initials: initials(prefs.name ? person.name : ""),
       city: prefs.city ? person.city || "" : "", title: row.title, description: row.description,
       price: row.price, delivery: row.delivery, days: days[row.delivery] || null, milestones: row.milestones,
-      category: shown,
+      category: shown, skills: list(row.skills || ""),
       credential: doc.badge || doc.title || "Verified credential",
       rating: rating ? Math.round(rating.stars * 10) / 10 : null, reviews: rating?.count || 0,
       bookable: !!person.bookable, match,

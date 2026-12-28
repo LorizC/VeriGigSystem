@@ -6,6 +6,7 @@ const { list } = require("./system-settings");
 const Offering = mongoose.models.Offering || mongoose.model("Offering", new mongoose.Schema({
   owner: { type: String, index: true }, title: String, category: String, price: Number,
   delivery: String, milestones: Number, description: String, credential: String,
+  skills: String,   // comma list of skill tags; Find Projects matches on these (marketplace.js scoreList)
   state: { type: String, enum: ["Live", "Paused"], default: "Live" }, views: { type: Number, default: 0 },
 }, { timestamps: true }));
 
@@ -63,12 +64,20 @@ async function submit(req, res) {
       !Object.hasOwn(plans, milestones) || !Number.isInteger(price) ||
       price < Math.max(1, config.minBudget) || price > config.maxBudget)
     return done(`Check the offering details. Prices must be whole ${config.currency} amounts from ${Math.max(1, config.minBudget).toLocaleString("en-PH")} to ${config.maxBudget.toLocaleString("en-PH")}.`, "/dashboard/skills" + (validId(id) ? "?edit=" + id : "") + "#offering-form");
+  // Skill tags: the same rules as a project's required skills (the admin's allowed list, when set).
+  const skills = typeof body.skills === "string" && body.skills.length <= 250
+    ? list(body.skills).filter((skill, i, all) => all.findIndex(other => other.toLowerCase() === skill.toLowerCase()) === i) : null;
+  const allowed = list(config.skills || "").map(skill => skill.toLowerCase());
+  if (!skills?.length || skills.length > 12 || (allowed.length && skills.some(skill => !allowed.includes(skill.toLowerCase()))))
+    return done("Add 1 to 12 skill tags to the offering" + (allowed.length ? ", chosen from the allowed skills." : "."),
+      "/dashboard/skills" + (validId(id) ? "?edit=" + id : "") + "#offering-form");
   // Only verified freelancers can publish, and each offering points to one of their verified credentials.
   const { Credential } = require("./credentials");
   if (!validId(body.credential) || !await Credential.exists({ _id: body.credential, owner: user.id, status: "Verified",
       $or: [{ expires: null }, { expires: { $gt: new Date() } }] }))
     return done("Attach one of your verified credentials before publishing.", "/dashboard/skills#offering-form");
-  const fields = { title, description, price, milestones, category: body.category, delivery: body.delivery, credential: body.credential };
+  const fields = { title, description, price, milestones, category: body.category, delivery: body.delivery, credential: body.credential,
+    skills: skills.join(", ") };
   if (validId(id)) {
     const result = await Offering.updateOne({ _id: id, owner: user.id }, { $set: fields });
     if (!result.matchedCount) return res.sendStatus(404);

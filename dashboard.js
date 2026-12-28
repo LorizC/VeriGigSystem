@@ -165,6 +165,21 @@ const staffSubtitles = {
   "staff-profile": "View this team member’s role and contact information."
 };
 
+// Client and freelancer page titles, with a one-line subtitle where the page has one.
+const userSubtitles = {
+  "my-log": "Review your recent sign-ins, password changes and other account events.",
+  preferences: "Manage your password, appearance, notifications and other account preferences.",
+  notifications: client => client
+    ? "Catch up on proposals, bookings, escrow updates and messages from freelancers."
+    : "Catch up on project invites, bookings, escrow payouts and messages from clients.",
+};
+function pageTitle(section, title, client) {
+  const entry = userSubtitles[section];
+  const subtitle = typeof entry === "function" ? entry(client) : entry;
+  return subtitle ? `<div class="vg-page-head"><h1 class="vg-page-title">${title}</h1><p>${subtitle}</p></div>`
+    : `<h1 class="vg-page-title">${title}</h1>`;
+}
+
 function staffHeading(section, title, role, owner) {
   const home = section === "overview";
   const trail = home ? '<span aria-current="page">Dashboard</span>' :
@@ -221,6 +236,7 @@ function renderDashboard(context) {
 ${["bookings","contracts"].includes(section) ? '<link rel="stylesheet" href="/assets/work.css">' : ""}
 ${["account","member","staff-profile","preview"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
 ${clientWs ? '<link rel="stylesheet" href="/assets/client.css">' : ""}
+${vg ? '<link rel="stylesheet" href="/assets/skill-picker.css">' : ""}
 ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : ""}
 ${section === "account" || section === "edit-profile" ? '<script defer src="/assets/profile-rules.js"></script>' : ""}
 <script defer src="/assets/session.js" data-page="${context.pageId || ""}" data-idle="${context.idleMs || ""}"></script>
@@ -281,7 +297,7 @@ ${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
   ${staffChat ? staffHeading(section, title, heading, user.role === "systemadmin") :
     (freelancer && !["overview", "account", "skills", "edit-profile", "preview", "earnings", "contracts", "board", "applications", "projects", "inbox", "bookings", "wallet"].includes(section) ||
       clientWs && !["overview", "account", "job-posting", "postings", "applicants", "talent", "contracts", "bookings", "spending", "inbox", "preview", "edit-profile", "wallet"].includes(section)) &&
-      !(section === "member" && (context.market?.member?.side === "freelancer" || context.market?.member?.public)) ? `<h1 class="vg-page-title">${title}</h1>` : ""}
+      !(section === "member" && (context.market?.member?.side === "freelancer" || context.market?.member?.public)) ? pageTitle(section, title, clientWs) : ""}
   ${config.maintenance ? '<p class="notice">Maintenance mode is active.</p>' : ""}
   ${config.announcement ? `<p class="notice">${esc(config.announcement)}</p>` : ""}
   ${config.support ? `<p>Support · ${esc(config.support)}</p>` : ""}

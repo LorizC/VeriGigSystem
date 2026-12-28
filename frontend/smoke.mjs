@@ -160,8 +160,15 @@ try {
   // Skill tags sit on the dashboard's My Skill Offerings tab.
   await page.click('[data-feed="skills"]')
   await page.click('[data-open="edit-skills"] >> nth=0')
-  await page.fill('#edit-skills textarea', 'Illustration, Design')
-  await page.click('#edit-skills button:not([data-close])')
+  // The tags field is the searchable skill picker: search, press Enter to add, then save.
+  await page.click('#edit-skills .vg-skill-toggle')
+  for (const skill of ['Illustration', 'Design']) {
+    await page.fill('#edit-skills .vg-skill-search', skill)
+    await page.press('#edit-skills .vg-skill-search', 'Enter')
+  }
+  assert((await page.inputValue('#edit-skills input[name=skills]')).includes('Illustration'))
+  await page.click('#edit-skills [data-skill-done]')
+  await page.locator('#edit-skills').getByRole('button', { name: 'Save skills' }).click()
   await page.locator('.vg-skill-tag').first().waitFor()
   // Saving shows the result popup; it closes on Continue.
   await page.locator('#flash.success').getByText('Matching skills saved.').waitFor()

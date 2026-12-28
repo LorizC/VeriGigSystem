@@ -106,11 +106,22 @@ async function applyPrefund(posting, config) {
 const releasePrefunds = filter => Job.updateMany({ ...filter, "prefund.state": "Held" },
   { $set: { "prefund.state": "Refunded", "prefund.settledAt": new Date() } });
 
+// The skills Find Projects matches on: the profile's skill tags plus the tags of the freelancer's
+// live skill offerings (offerings.js). Paused offerings don't count.
+async function matchSkills(user) {
+  const offerings = await require("./offerings").Offering.find({ owner: user.id, state: "Live", skills: { $nin: [null, ""] } })
+    .sort({ createdAt: 1 }).select("title skills").lean();
+  const fromOfferings = [...new Set(offerings.flatMap(o => skillsOf(o.skills)))];
+  const skills = [...new Set([...skillsOf(user.jobSkills || ""), ...fromOfferings])];
+  return { skills, fromOfferings, offerings: offerings.map(o => ({ title: o.title, skills: skillsOf(o.skills) })) };
+}
+
 // Every open job that clears the minimum score, best first. Cached per skill set and settings.
+// Each row also names the live offering whose tags fit the job best (fit), when one fits at all.
 async function scoreList(user, config) {
-  const skills = skillsOf(user.jobSkills || "");
+  const { skills, offerings } = await matchSkills(user);
   if ((!skills.length && !user.city) || !config.recommendations) return [];
-  const signature = JSON.stringify([version, skills, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
+  const signature = JSON.stringify([version, skills, offerings, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
   const cache = user.matchCache;
   let scores;
   if (cache?.signature === signature && cache.at > Date.now() - config.refreshHours * 3600000) scores = cache.scores;
@@ -122,13 +133,16 @@ async function scoreList(user, config) {
     const listings = jobs.map(job => skillsOf(job.skills || ""));
     // TESTING ONLY, NOT FINAL: related skills earn partial credit (see skill-match.js).
     const similarity = skillMatcher(skills, listings, { related: true });
+    const perOffering = offerings.map(o => ({ title: o.title, score: skillMatcher(o.skills, listings, { related: true }) }));
     scores = jobs.map((job, index) => {
       const match = similarity(listings[index]);
+      let fit = null, best = 0;
+      for (const o of perOffering) { const value = o.score(listings[index]); if (value > best) { best = value; fit = o.title; } }
       const score = Math.round(100 * (match * config.skillWeight +
         Math.min((history?.count || 0) / 10, 1) * config.experienceWeight +
         (history?.rating || 0) / 5 * config.ratingWeight) / total);
       const local = !!user.city && bookings.cityKey(user.city) === bookings.cityKey(job.city);
-      return { id: String(job._id), local, score: Math.min(100, score + (local ? 15 : 0)) };
+      return { id: String(job._id), local, score: Math.min(100, score + (local ? 15 : 0)), ...(fit && best >= 0.25 && { fit }) };
     }).filter(row => (skills.length || row.local) && row.score > 0 && row.score >= config.minScore).sort((a,b) => b.score - a.score || Number(b.local) - Number(a.local));
     if (config.refreshHours) await mongoose.model("User").updateOne({ _id: user.id },
       { $set: { matchCache: { signature, at: Date.now(), scores } } });
@@ -539,7 +553,9 @@ async function boardFilters(filter, user, query, config) {
   if (match) ids.push(scores.filter(s => s.score >= +match).map(s => s.id));
   if (saved) ids.push((user.savedGigs || []).filter(validId));
   if (ids.length) filter._id = { $in: ids.reduce((a, b) => a.filter(id => b.includes(id))) };
-  return { category, match, ranges, saved, prefunded, milestoned, scores: scoreMap, local: new Set(scores.filter(s => s.local).map(s => s.id)), matched: scores.length };
+  const { fromOfferings } = await matchSkills(user);
+  return { category, match, ranges, saved, prefunded, milestoned, scores: scoreMap, local: new Set(scores.filter(s => s.local).map(s => s.id)), matched: scores.length,
+    fits: new Map(scores.filter(s => s.fit).map(s => [s.id, s.fit])), fromOfferings };
 }
 
 const { greetingName } = require("./dashboard-pages");
@@ -860,4 +876,4 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
     <div class="results">${page > 1 ? link(page - 1, "Previous") : ""}${more ? link(page + 1, "Next") : ""}</div></section>`;
 }
 
-module.exports = { rejectReasons, submit, load, render, matches, scoreList, budgets, activeStates };
+module.exports = { rejectReasons, submit, load, render, matches, scoreList, matchSkills, budgets, activeStates };

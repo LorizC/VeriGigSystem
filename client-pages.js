@@ -426,7 +426,7 @@ function listingForm(ctx, job = null) {
     </div>
     ${locked ? `${hidden(esc, "budget", job.budget)}<p class="vg-notice">Budget and milestones are locked because ${job.applications.length} ${job.applications.length === 1 ? "freelancer has" : "freelancers have"} already sent a proposal.</p>` : ""}
     <label>Required Skills<input type="text" name="skills" required maxlength="250" value="${value("skills")}" placeholder="Separate skills with commas, e.g. React, Tailwind CSS"
-      data-skill-options="${esc(JSON.stringify(skillPicker.options))}" ${skillPicker.free ? "data-skill-free" : ""} data-skill-suggest></label>
+      data-skill-options="${esc(JSON.stringify(skillPicker.options))}" ${skillPicker.free ? "data-skill-free" : ""} data-skill-suggest data-skill-placeholder="Select required skills"></label>
     <label>City (optional)<input type="text" name="city" maxlength="80" value="${value("city")}" placeholder="Leave blank for remote work"></label>
     ${many ? milestoneFields(ctx, job, locked) : ""}
     ${(config.pauseEscrow || require("./chain-escrow").enabled()) && !job?.prefund ? "" : `<fieldset class="vg-prefund"><legend>Escrow Prefunding (optional)</legend>

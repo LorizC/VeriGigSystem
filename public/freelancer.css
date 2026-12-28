@@ -1145,3 +1145,55 @@ strong[data-dir=out] { color:#b42318 }
 .vg-wallet-link-go { flex:none; color:#5b4cf0; font-weight:700; transition:transform .2s ease }
 .vg-wallet-link:hover .vg-wallet-link-go { transform:translateX(3px) }
 @media (prefers-reduced-motion: reduce) { .vg-wallet-link, .vg-wallet-link-go { transition:none } .vg-wallet-link:hover { transform:none } }
+
+/* Page title with a subtitle (My activity, Settings, Notifications) */
+.vg-page-head { margin:0 0 20px }
+.vg-page-head .vg-page-title { margin:0 }
+.vg-page-head p { margin:6px 0 0; color:var(--muted, #6b6b76); font-size:14px; line-height:1.5; max-width:640px }
+
+/* Public profiles (freelancer and client, and their previews): long text ends in "…" or stops after a
+   few lines (Show more) instead of stretching cards. Full text shows on hover (public/freelancer.js). */
+:is(.vg-public, .vg-client-public) .vg-hero-text { min-width:0 }
+:is(.vg-public, .vg-client-public) .vg-hero .vg-rowline { flex-wrap:wrap; min-width:0 }
+:is(.vg-public, .vg-client-public) .vg-hero .vg-rowline > h1 { flex:0 1 auto; -webkit-line-clamp:1; overflow-wrap:normal; word-break:break-all }
+:is(.vg-public, .vg-client-public) .vg-hero-text > :is(.vg-sub, .vg-hint, p:not(.vg-bio), small) {
+  display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-public .vg-hero .vg-bio { -webkit-line-clamp:3 }
+:is(.vg-public, .vg-client-public) .vg-pill { max-width:100%; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+:is(.vg-public, .vg-client-public) .vg-card > .vg-rowline > .vg-pill { max-width:260px }
+:is(.vg-public, .vg-client-public) .work-history li > div { min-width:0; flex:1 }
+:is(.vg-public, .vg-client-public) .work-history li :is(strong, small) { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+:is(.vg-public, .vg-client-public) .work-history li > span { flex:none }
+.vg-public .vg-review p { display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere }
+.vg-public .vg-review small { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+:is(.vg-public, .vg-client-public) .profile-contact .vg-line b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+:is(.vg-public, .vg-client-public) .profile-contact .vg-line > div { min-width:0 }
+.vg-client-public .vg-open-projects :is(h3, b, strong):first-child { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+
+/* Find Projects: which live skill offering a project fits (marketplace.js scoreList) */
+.vg-fit { margin: 4px 0 0; font-size: .85rem; color: #5b21b6; }
+
+/* Skill tags inside each skill offering (public profile and offering details) */
+.vg-offer-tags { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 }
+.vg-offer-card .vg-offer-tags { margin:0 0 12px }
+
+/* My Profile: a document's title opens it in a popup (public/freelancer.js) */
+.vg-doc-title { padding:0; border:0; background:none; font:inherit; font-weight:700; color:var(--ink); text-align:left; cursor:pointer }
+.vg-doc-title:hover, .vg-doc-title:focus-visible { color:var(--accent); text-decoration:underline }
+.vg-doc-modal { width:min(860px, 94vw); max-height:92vh; padding:18px 20px; border:0; border-radius:16px }
+.vg-doc-modal::backdrop { background:rgb(15 23 42 / .5) }
+.vg-doc-modal h2 { margin:0; font-size:1.05rem }
+.vg-doc-close { border:0; background:none; font-size:24px; line-height:1; color:var(--muted); cursor:pointer }
+.vg-doc-body { margin-top:12px }
+.vg-doc-body iframe { width:100%; height:70vh; border:1px solid var(--line); border-radius:10px; background:#fff }
+.vg-doc-body img { display:block; max-width:100%; max-height:70vh; margin:0 auto; border-radius:10px }
+
+/* Character counter inside the field (public/listing-rules.js) */
+.vg-field-wrap { position:relative; display:block; width:100% }
+.vg-field-wrap > :is(input, textarea) { width:100%; box-sizing:border-box }
+.vg-field-wrap.is-area > textarea { padding-bottom:28px }
+.vg-field-wrap:not(.is-area) > input { padding-right:76px }
+.vg-field-wrap > .vg-count { position:absolute; right:12px; bottom:8px; margin:0; font-size:11.5px; line-height:1.5; pointer-events:none }
+.vg-field-wrap.is-area > .vg-count { right:22px }
+.vg-field-wrap:not(.is-area) > .vg-count { top:50%; bottom:auto; transform:translateY(-50%) }
+.vg-field-meta:has(> .vg-field-error[hidden]:only-child) { display:none }

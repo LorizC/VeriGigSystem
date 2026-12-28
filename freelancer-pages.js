@@ -3,6 +3,7 @@
 // shown wherever payouts appear but never receives funds.
 const mongoose = require("mongoose");
 const { list } = require("./system-settings");
+const { pretty } = require("./skill-catalog");
 const offerings = require("./offerings");
 const privacy = require("./market-privacy");
 const profile = require("./profile");
@@ -370,6 +371,7 @@ function offerDetails(item, { esc, currency, by = "", book = "", profile = "", c
     <div class="vg-offer-body">
       <div class="vg-offer-price"><small>From</small><strong>${money(item.price, currency)}</strong><span>${esc(item.delivery || "")}</span></div>
       <p class="vg-offer-text">${esc(item.description || "")}</p>
+      ${skillTags(item, esc)}
       <dl class="vg-offer-facts">${facts.map(([term, value]) => `<div><dt>${term}</dt><dd>${value}</dd></div>`).join("")}</dl>
       ${item.linked?.status === "Verified" ? `<div class="vg-offer-cred">
         <span class="vg-offer-cred-mark" aria-hidden="true">✓</span>
@@ -384,6 +386,12 @@ function offerDetails(item, { esc, currency, by = "", book = "", profile = "", c
   </article></template>`;
 }
 const offerButton = (item, esc, label) => `<button type="button" class="vg-offer-open" data-offer-view="offer-${String(item.id || item._id)}">${label || esc(item.title)}</button>`;
+
+// An offering's skill tags (offerings.js), shown on the public profile and in the offering details.
+function skillTags(item, esc) {
+  const tags = list(item.skills || "");
+  return tags.length ? `<div class="vg-tags vg-offer-tags" aria-label="Skill tags">${tags.map(skill => pill(esc(skill), "blue")).join("")}</div>` : "";
+}
 
 function offeringMeta(item, esc, currency) {
   return [esc(item.delivery), `${item.milestones} Escrow Milestone${item.milestones === 1 ? "" : "s"}`,
@@ -418,10 +426,15 @@ function account(ctx, icon) {
       <div class="vg-feed">
         <article class="vg-card"><div class="vg-rowline vg-between"><h2>Verified Documents &amp; Credentials</h2>
           <a class="vg-pill blue" href="/credentials">+ Upload Document (${extra.docCount})</a></div>
-          ${docs.map(doc => `<div class="vg-line"><div><b>${esc(doc.title)}</b><small>${doc.title !== doc.submitted ? "Your file: " + esc(doc.submitted) + " · " : ""}${esc(doc.format || "Document")} · Uploaded ${date(doc.createdAt)}</small></div>
+          ${docs.map(doc => `<div class="vg-line"><div><button type="button" class="vg-doc-title" data-doc-view="/dashboard/documents/${doc.id}?view=1"
+              data-format="${esc(doc.format || "")}" title="Open ${esc(doc.title)}">${esc(doc.title)}</button>
+              <small>${doc.title !== doc.submitted ? "Your file: " + esc(doc.submitted) + " · " : ""}${esc(doc.format || "Document")} · Uploaded ${date(doc.createdAt)}</small></div>
             ${pill(statusText[doc.status] || esc(doc.status), statusTone[doc.status])}</div>`).join("") ||
             '<p class="vg-empty">No documents yet. Upload a diploma or certificate to earn a Verified badge.</p>'}
         </article>
+        <dialog class="vg-modal vg-doc-modal" id="vg-doc-viewer" aria-labelledby="vg-doc-viewer-title">
+          <div class="vg-rowline vg-between"><h2 id="vg-doc-viewer-title">Document</h2><button type="button" class="vg-doc-close" data-doc-close aria-label="Close">×</button></div>
+          <div class="vg-doc-body" data-doc-body></div></dialog>
         <article class="vg-card"><div class="vg-rowline vg-between"><h2>Published Skill Offerings (${extra.offerings.length})</h2>
           <a class="vg-link" href="/dashboard/skills">Manage in My Skills →</a></div>
           ${extra.offerings.map(item => `<div class="vg-line"><div><b>${esc(item.title)}</b>
@@ -554,7 +567,7 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
       <div class="vg-feed">
         <article class="vg-card"><h2>Skill Offerings by ${esc(first)}</h2>
           ${pub.offerings.map(item => `<div class="vg-offer">
-            <div><b>${offerButton(item, esc)}</b><p>${esc(item.description)}</p><small>${offeringMeta(item, esc, currency)}</small></div>
+            <div><b>${offerButton(item, esc)}</b><p>${esc(item.description)}</p>${skillTags(item, esc)}<small>${offeringMeta(item, esc, currency)}</small></div>
             <div class="vg-offer-side"><strong class="vg-price">From ${money(item.price, currency)}</strong>
               <div class="vg-rowline">${offerButton(item, esc, '<span class="vg-btn light small">View details</span>')}${book(item)}</div></div></div>
             ${offerDetails(item, { esc, currency, by: `by ${esc(view.name)}${pub.verified ? " · ✓ Verified freelancer" : ""}`,
@@ -567,7 +580,6 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
         ${view.showCredentials ? `<article class="vg-card"><h2>Verified Credentials (Public Badge Summary)</h2>
           <div class="vg-rowline">${pub.credentials.map(doc => `<a class="vg-pill mint vg-badge-link" href="/dashboard/documents/${doc.id}?view=1" target="_blank" rel="noopener" title="Open the verified document">✓ ${esc(doc.title)}</a>`).join("") || '<p class="vg-empty">No verified credentials yet.</p>'}</div>
         </article>` : ""}
-        ${view.jobSkills ? `<article class="vg-card"><h2>Skills</h2><div class="vg-rowline">${list(view.jobSkills).map(skill => pill(esc(skill), "blue")).join("")}</div></article>` : ""}
         ${details.length || social ? `<article class="vg-card profile-contact"><h2>Shared details</h2>
           ${details.map(([glyph, title, value]) => `<div class="vg-line"><div><small>${title}</small><b>${esc(value)}</b></div>${icon(glyph)}</div>`).join("")}
           ${social}</article>` : ""}
@@ -600,12 +612,15 @@ function skills(ctx) {
   const currency = config.currency;
   const live = extra.offerings.filter(item => item.state === "Live").length;
   const canPublish = extra.credentials.length > 0;
+  const picker = require("./skill-catalog").skillOptions(config);
   const select = (name, options, current) => `<select name="${name}" required>${options.map(([key, label]) =>
     `<option value="${esc(String(key))}" ${String(current) === String(key) ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`;
   const card = item => `<article class="vg-card vg-offering">
     <div class="vg-rowline vg-between">${item.state === "Live" ? pill("Live &amp; Searchable", "mint") : pill("Paused", "gold")}
       <b>${money(item.price, currency)} starting · ${item.milestones} Milestone${item.milestones === 1 ? "" : "s"}</b></div>
     <h3>${esc(item.title)}</h3>
+    ${item.skills ? `<div class="vg-tags">${list(item.skills).map(skill => pill(esc(skill), "blue")).join("")}</div>` :
+      '<span class="vg-hint">No skill tags yet. Edit to add them so Find Projects can match on this offering.</span>'}
     ${item.linked ? `<a class="vg-link" href="/credentials">Linked: ${esc(item.linked.title)} (${esc(item.linked.status)})</a>` : '<span class="vg-hint">Linked credential no longer verified. Edit to attach another.</span>'}
     <small>${item.views} client ${item.views === 1 ? "view" : "views"} · ${item.hires} ${item.hires === 1 ? "booking" : "bookings"} · ${esc(item.category)} · ${esc(item.delivery)}</small>
     <div class="vg-rowline">
@@ -631,6 +646,9 @@ function skills(ctx) {
           <label>Default Escrow Milestones${select("milestones", Object.entries(offerings.plans), editing?.milestones || 2)}</label>
         </div>
         <label>Service Description<textarea name="description" rows="3" required maxlength="600" data-listing-rules data-min="10" data-max="600" placeholder="What’s included, what you need from the client, and what they receive.">${value("description")}</textarea></label>
+        <label>Skill Tags<input type="text" name="skills" required maxlength="250" value="${value("skills")}" placeholder="Separate skills with commas, e.g. React, Tailwind CSS"
+          data-skill-options="${esc(JSON.stringify(picker.options))}" ${picker.free ? "data-skill-free" : ""} data-skill-suggest data-skill-placeholder="Choose skill tags for this service"></label>
+        <p class="vg-hint">AI suggests tags from your title and description. Find Projects matches client projects to the tags of your live offerings.</p>
         <fieldset class="vg-choices"><legend>Attach Verified Credential (Shown to Clients)</legend>
           ${canPublish ? extra.credentials.map((doc, index) => `<label class="vg-choice"><input type="radio" name="credential" value="${doc.id}" required
             ${(editing ? editing.credential === doc.id : index === 0) ? "checked" : ""}><span>✓ ${esc(doc.title)}</span></label>`).join("") :
@@ -691,6 +709,7 @@ function board(ctx, icon) {
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
         ${score ? pill(score + "% AI Match", "violet") : ""}${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div>
       <p class="vg-brief">${esc(job.brief || "")}</p>
+      ${b.fits.has(id) ? `<p class="vg-fit">Fits your offering: <b>${esc(b.fits.get(id))}</b></p>` : ""}
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}
         <small>· ${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
@@ -724,8 +743,10 @@ function board(ctx, icon) {
           <label class="vg-check" title="The client has already deposited the first milestone into escrow."><input type="checkbox" form="board-filters" name="prefunded" value="1" ${b.prefunded ? "checked" : ""}>Escrow prefunded</label>
           <label class="vg-check" title="The budget is split into milestones, each funded and released on its own."><input type="checkbox" form="board-filters" name="milestones" value="1" ${b.milestoned ? "checked" : ""}>Milestone protected</label></fieldset>
         <fieldset><legend>Shortlist</legend><label class="vg-check"><input type="checkbox" form="board-filters" name="saved" value="1" ${b.saved ? "checked" : ""}>Saved projects only</label></fieldset>
-        <div class="vg-match-skills"><small>Matching on</small><p>${user.jobSkills ? esc(user.jobSkills) : "No skill tags yet."}</p>
+        <div class="vg-match-skills"><small>Matching on</small><p>${user.jobSkills ? esc(user.jobSkills) : b.fromOfferings.length ? "No profile skill tags." : "No skill tags yet."}</p>
           <a class="vg-link" href="/dashboard/edit-profile#skills">Edit skill tags →</a>
+          ${b.fromOfferings.length ? `<small>From your live skill offerings</small><p>${esc(b.fromOfferings.map(pretty).join(", "))}</p>` : ""}
+          <a class="vg-link" href="/dashboard/skills">${b.fromOfferings.length ? "Edit offering tags →" : "Add tags to your skill offerings →"}</a>
           <p class="vg-related-note">Related skills count partly toward your AI Match, so React helps on a JavaScript project. <span title="Experimental test model. Scores may be off.">Test · not final</span></p></div>
         ${config.requireCredential ? '<p class="vg-hint">A verified credential is required to apply.</p>' : ""}
         <button class="vg-btn light wide" form="board-filters" data-filter-submit>Apply filters</button>

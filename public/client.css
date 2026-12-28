@@ -80,43 +80,6 @@
 .vg-dark>div b { white-space:nowrap }
 .vg-modal input:disabled,.vg-modal textarea:disabled { background:var(--bg); color:var(--muted); cursor:not-allowed }
 
-/* Required skills: searchable dropdown checklist (public/freelancer.js) */
-.vg-skill-field { display:grid; gap:8px; font-weight:600; position:relative }
-.vg-skill-picker { position:relative; font-weight:400 }
-.vg-skill-toggle { width:100%; display:flex; align-items:center; gap:8px; min-height:42px; padding:6px 12px; border:1px solid var(--line); border-radius:11px; background:var(--panel); color:var(--ink); font:inherit; font-size:13px; text-align:left; cursor:pointer }
-.vg-skill-toggle[aria-expanded=true],.vg-skill-toggle:focus-visible { outline:2px solid var(--vg); outline-offset:-1px }
-.vg-skill-chosen { flex:1; display:flex; flex-wrap:wrap; gap:6px; min-width:0 }
-.vg-skill-chosen.empty { color:var(--muted) }
-.vg-skill-chip { display:inline-flex; align-items:center; gap:6px; padding:3px 6px 3px 10px; border-radius:20px; background:#eef2ff; color:#453ae0; font-size:11.5px; font-weight:550 }
-.vg-skill-chip i { font-style:normal; font-size:14px; line-height:1; padding:0 3px; border-radius:50%; cursor:pointer }
-.vg-skill-chip i:hover { background:#dcd8ff }
-.vg-skill-caret { color:var(--muted); font-size:13px }
-.vg-skill-panel { position:absolute; z-index:20; left:0; right:0; top:calc(100% + 6px); padding:10px; background:var(--panel); border:1px solid var(--line); border-radius:14px; box-shadow:0 16px 40px #11111826; display:grid; gap:8px }
-.vg-skill-panel[hidden] { display:none }
-.vg-skill-search { width:100%; box-sizing:border-box; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); font:inherit; font-size:12.5px; color:var(--ink) }
-.vg-skill-list { max-height:220px; overflow-y:auto; display:grid; gap:1px }
-.vg-modal .vg-skill-option,.vg-skill-option { display:flex; align-items:center; gap:10px; padding:7px 8px; border-radius:8px; font-size:12.5px; font-weight:450; cursor:pointer }
-.vg-skill-option:hover { background:var(--bg) }
-.vg-skill-option input { width:15px; height:15px; margin:0; accent-color:var(--accent) }
-.vg-skill-add { text-align:left; background:none; border:0; padding:8px; border-radius:8px; color:var(--vg); font:inherit; font-size:12.5px; font-weight:600; cursor:pointer }
-.vg-skill-add:hover { background:#eef2ff }
-.vg-skill-empty { margin:6px 8px; font-size:12px; color:var(--muted) }
-.vg-skill-note { margin:0; font-size:11.5px; color:#b91c1c }
-.vg-skill-note:empty { display:none }
-.vg-skill-foot { display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-top:8px }
-.vg-shell.dark .vg-skill-chip { background:#26244a; color:#c9c6ff }
-/* TESTING ONLY, NOT FINAL: suggested skills from the experimental ML tagger */
-.vg-skill-suggest { display:grid; gap:6px; font-weight:400 }
-.vg-skill-suggest[hidden] { display:none }
-.vg-skill-suggest-label { font-size:11.5px; font-weight:600; color:var(--muted) }
-.vg-skill-suggest-label small { margin-left:6px; padding:1px 7px; border-radius:20px; background:#fef3c7; color:#92400e; font-size:10.5px; font-weight:600 }
-.vg-skill-suggest-list { display:flex; flex-wrap:wrap; gap:6px }
-.vg-skill-suggestion { padding:3px 10px; border:1px dashed var(--vg); border-radius:20px; background:none; color:var(--vg); font:inherit; font-size:11.5px; font-weight:550; cursor:pointer }
-.vg-skill-suggestion:hover,.vg-skill-suggestion:focus-visible { background:#eef2ff }
-.vg-shell.dark .vg-skill-suggest-label small { background:#3b2f0b; color:#fcd34d }
-.vg-shell.dark .vg-skill-suggestion:hover,.vg-shell.dark .vg-skill-suggestion:focus-visible { background:#26244a }
-.vg-modal form>div.vg-skill-field { display:grid; grid-template-columns:minmax(0,1fr); justify-content:stretch; align-items:stretch; gap:8px; margin:0 }
-
 /* Client profile as freelancers see it */
 .vg-client-public .vg-hero .vg-actions .vg-btn svg { width:15px; height:15px; margin-right:6px; vertical-align:-3px }
 .vg-open-projects { display:grid; gap:12px }
