@@ -1654,6 +1654,8 @@ const ready = (async () => {
   const maintenance = () => operations.cleanup(Settings, preview ? null : transport).catch(err => console.error("Retention update failed", err.name));
   setInterval(maintenance, 60000).unref();
   require("./escrow-sync").schedule();
+  // Older credential records keep their files inline; move them to file storage in the background.
+  (async () => { while (await credentials.migrateFiles(25)); })().catch(err => console.error("Credential file migration failed", err.name));
   await maintenance();
   dummyHash = await bcrypt.hash(token(), 12);
   if (!process.env.VERCEL && require.main === module) {

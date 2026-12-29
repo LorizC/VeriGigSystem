@@ -55,14 +55,29 @@
     const rows = data.info || [];
     const t = data.fileData;
     const box = el("section", {}, el("h3", { text: "Information from the file" }));
-    const hint = data.format === "PDF"
-      ? t ? "" : "This PDF has no readable text (it may be a scanned image). Read the details from the file on the left."
-      : data.format === "VC" ? "Read from the credential's data." : "Text can't be scanned from images yet. Read the details from the file on the left.";
-    if (hint) box.append(el("p", { class: "cr-hint", text: hint }));
+    const scan = data.scan;
+    const hint = data.format === "VC" ? "Read from the credential's data."
+      : scan?.error ? "The text reader couldn't run on this file. Read the details from the file on the left."
+      : scan && !scan.read ? "No text could be read from this file. Read the details from the file on the left."
+      : scan ? `Read from the picture with OCR (${scan.confidence}% confidence). Check each detail against the file.`
+      : t ? "" : "This file has no readable text. Read the details from the file on the left.";
+    if (hint) box.append(el("p", { class: "cr-hint" + (scan?.read ? " is-ocr" : ""), text: hint }));
     if (rows.length) box.append(el("dl", { class: "cr-list" }, rows.map(r => el("div", { class: "cr-row" },
       el("dt", {}, el("span", { text: r.label }), r.source ? el("small", { class: "cr-source-tag", text: r.source }) : null),
       el("dd", {}, el("span", { text: r.value }))))));
     return box;
+  }
+
+  // Skills the certificate shows: named in its text, or suggested by the trained skill tagger.
+  function skillList(data) {
+    const list = data.skills || [];
+    if (data.format === "VC" && !list.length) return null;
+    if (!list.length) return el("section", {}, el("h3", { text: "Skills found" }),
+      el("p", { class: "cr-hint", text: data.fileData ? "No known skills are named in the file, and the AI skill model wasn't confident enough to suggest any." : "No text could be read, so no skills were found." }));
+    return el("section", {}, el("h3", { text: "Skills found" }),
+      el("ul", { class: "cr-skills" }, list.map(s => el("li", { class: s.source === "AI suggested" ? "is-ai" : "", title: s.source === "AI suggested" ? `AI suggested · ${Math.round(s.score * 100)}% likely` : "Named in the file" },
+        el("span", { text: s.skill }), s.source === "AI suggested" ? el("small", { text: "AI" }) : null))),
+      el("p", { class: "cr-hint", text: "Named in the file, or AI-suggested from its wording (marked AI). Use them to check the credential fits the skills the freelancer offers." }));
   }
 
   function duplicate(data) {
@@ -85,7 +100,7 @@
       const res = await fetch(`/dashboard/documents/${encodeURIComponent(id)}/check`, { headers: { Accept: "application/json" } });
       if (!res.ok) throw Error(res.status === 403 ? "You don't have access to this credential." : "The checks couldn't run. Try again.");
       const data = await res.json();
-      show(...[verdict(data), duplicate(data), comparison(data), information(data), ...details(data)].filter(Boolean));
+      show(...[verdict(data), duplicate(data), comparison(data), information(data), skillList(data), ...details(data)].filter(Boolean));
     } catch (err) {
       show(el("p", { class: "cr-error", text: err.message || "The checks couldn't run. Try again." }));
     }

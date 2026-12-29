@@ -298,6 +298,8 @@ const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 // model (skill-match.js: IDF-weighted skill similarity, plus the learned related-skills model, which is
 // TESTING ONLY, NOT FINAL, hence the Test label). Tags: ✓ exact match, ≈ covered by a related skill
 // (named in the tooltip), plain: not covered.
+// How the score is made, in the words the site uses wherever it explains AI Match.
+const howScored = "Skill-based matching with a learned related-skills model: skills are compared tag by tag, rarer skills count more, and a related skill (learned from real freelance job listings) earns up to half the credit of an exact match.";
 function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI match", whose = "your" }) {
   const { relatedTo } = require("./skill-match");
   const key = s => s.trim().toLowerCase();
@@ -310,8 +312,8 @@ function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI matc
     : `<span class="vg-ai-tag">${esc(pretty(s))}</span>`;
   const order = [...exact, ...wanted.filter(s => near.has(s)), ...wanted.filter(s => !exact.includes(s) && !near.has(s))];
   return `<div class="vg-ai">
-    <div class="vg-ai-head"><span class="vg-ai-score"><span aria-hidden="true">✦</span> ${score}% ${label}</span>
-      <span class="vg-pill gold vg-ai-test" title="The AI skill model is still being tested: scores may change.">Test</span>
+    <div class="vg-ai-head"><span class="vg-ai-score" title="${howScored}"><span aria-hidden="true">✦</span> ${score}% ${label}</span>
+      <span class="vg-pill gold vg-ai-test" title="${howScored} The related-skills model is still being tested: scores may change.">Test</span>
       <small class="vg-ai-note">${exact.length} of ${wanted.length} skills matched${near.size ? ` · ${near.size} related` : ""}</small></div>
     ${line ? `<p class="vg-ai-line">${line}</p>` : ""}
     ${order.length ? `<div class="vg-ai-tags">${order.map(tag).join("")}</div>` : ""}
@@ -792,7 +794,7 @@ function board(ctx, icon) {
   };
   const radio = (name, val, label, current) => `<label class="vg-check"><input type="radio" form="board-filters" name="${name}" value="${val}" ${current === val ? "checked" : ""}>${label}</label>`;
   return `<section class="vg-home vg-page">
-    ${intro("Find Client Projects", "Projects posted by clients, ranked by AI to match your verified skills &amp; credentials.", "",
+    ${intro("Find Client Projects", "Projects posted by clients, ranked by skill-based matching with a learned related-skills model against your skill offering tags.", "",
       b.matched ? "" : `<a class="vg-pill gold" href="/dashboard/skills">Add skill tags to your skill offerings to get AI matches →</a>`)}
     <form class="vg-card vg-search" id="board-filters" action="/dashboard/board" role="search">
       <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search projects by skill, keyword, or title (e.g. website, React, Figma)…" value="${esc(market.search)}">

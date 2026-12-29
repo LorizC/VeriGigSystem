@@ -1,16 +1,16 @@
 """TESTING ONLY, NOT FINAL: trains the experimental skill tagger.
 
 This is a test version of the ML skill tagger. It is not a finished, production model.
-It was trained on one small public snapshot (about 600 listings, 53 skills), the labels
-were dictionary-generated, and the results have not been checked on VeriGig's own data.
+It is trained on two public Kaggle datasets merged by prepare_skill_data.py (about 55,000
+listings, mostly Upwork 2023), and the results have not been checked on VeriGig's own data.
 Use it to try the feature out. Don't rely on its accuracy.
 
 What it does: it learns to suggest skill tags from a job title and description. It only
 suggests tags. The person posting always picks the tags, and nothing is applied automatically.
 
-Data (hammadfarooq-ai/freelance-job-market-dataset, kaggle/ folder). The listing text
+Data: the jobs.csv and skills.csv that prepare_skill_data.py writes. The listing text
 belongs to its original authors and platforms, so keep the CSVs out of this repository:
-    python train_skill_tagger.py freelance_job_market_2026.csv freelance_job_skills_2026.csv
+    python train_skill_tagger.py <data>/jobs.csv <data>/skills.csv
 
 It writes skill-tagger.json next to this script. skill-tagger.js reads that file in Node.
 """
@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from scipy.sparse import csr_matrix
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import train_test_split
@@ -32,6 +33,7 @@ from sklearn.preprocessing import MultiLabelBinarizer
 MIN_LISTINGS = 10   # Skills with fewer labelled listings are left out: too few to learn from.
 KEEP_WEIGHTS = 300  # Strongest word weights kept per skill, to keep the JSON small.
 TOP_K = 5           # The most suggestions shown at once.
+MAX_TERMS = 40000   # Vocabulary cap (most frequent words and word pairs), to keep the JSON small.
 SEED = 0
 
 csv.field_size_limit(10**9)
@@ -68,8 +70,8 @@ train_x, test_x, train_y, test_y = train_test_split(texts, y, test_size=0.2, ran
 
 def fit(x, y):
     # skill-tagger.js reproduces this exact text pipeline. Change both files together.
-    vectorizer = TfidfVectorizer(ngram_range=(1, 2), min_df=2, sublinear_tf=True, stop_words="english")
-    model = OneVsRestClassifier(LogisticRegression(alpha=0.1, max_iter=2000, class_weight="balanced"))
+    vectorizer = TfidfVectorizer(ngram_range=(1, 2), min_df=2, max_features=MAX_TERMS, sublinear_tf=True, stop_words="english")
+    model = OneVsRestClassifier(LogisticRegression(alpha=0.1, max_iter=2000, class_weight="balanced"), n_jobs=-1)
     model.fit(vectorizer.fit_transform(x), y)
     return vectorizer, model
 
@@ -102,8 +104,28 @@ def predict(data, text):
     return out
 
 
+def predict_all(data, texts):
+    """predict() for many texts at once: the same arithmetic, as sparse matrix products."""
+    terms = {t: i for i, t in enumerate(data["idf"])}
+    rows, cols, vals = [], [], []
+    for r, text in enumerate(texts):
+        tokens = [t for t in TOKEN.findall(text.lower()) if t not in ENGLISH_STOP_WORDS]
+        counts = collections.Counter(tokens + [a + " " + b for a, b in zip(tokens, tokens[1:])])
+        vector = {t: (1 + math.log(n)) * data["idf"][t] for t, n in counts.items() if t in terms}
+        norm = math.sqrt(sum(v * v for v in vector.values())) or 1
+        for t, v in vector.items():
+            rows.append(r); cols.append(terms[t]); vals.append(v / norm)
+    x = csr_matrix((vals, (rows, cols)), shape=(len(texts), len(terms)))
+    w = np.zeros((len(terms), len(data["skills"])))
+    for k, skill in enumerate(data["skills"]):
+        for t, v in skill["weights"].items():
+            w[terms[t], k] = v
+    z = x @ w + np.array([skill["bias"] for skill in data["skills"]])
+    return 1 / (1 + np.exp(-z))
+
+
 def evaluate(data, x, y):
-    scores = np.array([predict(data, text) for text in x])
+    scores = predict_all(data, x)
     report = {}
     for k in (1, 3, TOP_K):
         top = np.argsort(-scores, 1)[:, :k]
@@ -135,7 +157,7 @@ samples = ["Build a responsive WordPress website with PHP and HTML",
            "Write SEO blog articles for our marketing site"]
 data = {
     "status": "TESTING ONLY, NOT FINAL: experimental model, do not rely on its accuracy",
-    "source": "hammadfarooq-ai/freelance-job-market-dataset, snapshot 2026-09-16",
+    "source": "hammadfarooq-ai/freelance-job-market-dataset (snapshot 2026-09-16) + ahmedmyalo/upwork-freelance-jobs-60k (Upwork, Feb-Mar 2023), merged by prepare_skill_data.py",
     "listings": len(texts), "minListings": MIN_LISTINGS, "topK": TOP_K,
     "threshold": held_out["threshold"], "heldOut": held_out,
     "stopWords": sorted(ENGLISH_STOP_WORDS),

@@ -3,7 +3,7 @@
 const { list } = require("./system-settings");
 
 const special = {
-  "3d modeling": "3D Modeling", "adobe xd": "Adobe XD", "ai agents": "AI Agents", "asp.net": "ASP.NET", aws: "AWS",
+  "3d modeling": "3D Modeling", "3d rendering": "3D Rendering", "3d animation": "3D Animation", woocommerce: "WooCommerce", "adobe xd": "Adobe XD", "ai agents": "AI Agents", "asp.net": "ASP.NET", aws: "AWS",
   bigquery: "BigQuery", "c#": "C#", "c++": "C++", cad: "CAD", "ci/cd": "CI/CD", crm: "CRM", css: "CSS", dbt: "dbt",
   digitalocean: "DigitalOcean", etl: "ETL", "express.js": "Express.js", fastapi: "FastAPI", "generative ai": "Generative AI",
   github: "GitHub", "github actions": "GitHub Actions", graphql: "GraphQL", html: "HTML", ios: "iOS", javascript: "JavaScript",

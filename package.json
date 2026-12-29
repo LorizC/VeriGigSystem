@@ -17,6 +17,7 @@
     "@ethereumjs/tx": "^10.2.0",
     "@ethereumjs/util": "^10.2.0",
     "@ethereumjs/vm": "^10.2.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "bcrypt": "^6.0.0",
     "connect-mongo": "^5.1.0",
     "dotenv": "^16.0.0",
@@ -29,6 +30,7 @@
     "mongoose": "^8.0.0",
     "nodemailer": "^7.0.0",
     "qrcode": "^1.5.4",
-    "solc": "^0.8.30"
+    "solc": "^0.8.30",
+    "tesseract.js": "^7.0.0"
   }
 }

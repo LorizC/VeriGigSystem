@@ -1,8 +1,8 @@
 // Reads the visible text of a credential PDF and compares it with the account that submitted it.
 // Used by the moderator Result page (credentials.js). A best-effort reader with no dependencies:
 // it inflates FlateDecode streams (including compressed object streams), maps fonts through their
-// ToUnicode tables and reads the text-showing operators. Scanned PDFs and images hold no text, so
-// for those the reviewer compares the file by eye.
+// ToUnicode tables and reads the text-showing operators. Scanned PDFs and images hold no text: those
+// are read with OCR by credential-ocr.js, and the result goes through the same field reader here.
 const zlib = require("node:zlib");
 
 const MAX_FILE = 12 * 1024 * 1024, MAX_STREAMS = 400, MAX_TEXT = 20000;
@@ -33,6 +33,7 @@ function objects(file) {
       const dataEnd = src.lastIndexOf("endstream", end);
       if (dataEnd > dataStart && found.size < MAX_STREAMS) {
         const raw = file.subarray(dataStart, dataEnd);
+        entry.raw = raw; // Kept for embedded images, which credential-ocr.js reads from scanned PDFs.
         entry.stream = /\/FlateDecode/.test(entry.dict) ? inflate(raw) : /\/Filter/.test(entry.dict) ? null : raw;
       }
     }
@@ -203,7 +204,7 @@ function findTitle(text, title) {
   for (const line of text.split("\n")) {
     const have = new Set(words(line));
     const score = need.filter(w => have.has(w)).length / need.length;
-    if (score > best.score) best = { score, line: line.trim().slice(0, 120) };
+    if (score > best.score) best = { score, line: line.trim().replace(/^[‘’“”"'`]+|[‘’“”"'`]+$/g, "").slice(0, 120) };
   }
   const all = new Set(words(text));
   return { score: need.filter(w => all.has(w)).length / need.length, line: best.line };
@@ -225,14 +226,16 @@ const issuedRe = new RegExp(`\\b(issued|awarded|given|dated?|completed|conferred
 function extractFields(text, { accountName }) {
   const lines = text.split("\n").map(l => l.trim()).filter(Boolean);
   const fields = [];
-  const add = (label, value) => { value = String(value || "").replace(/\s+/g, " ").trim().replace(/[.,;:]$/, ""); if (value && !fields.some(f => f.label === label)) fields.push({ label, value: value.slice(0, 160) }); };
+  // Quote marks around a value (and stray ones OCR reads from decorative type) are dropped.
+  const add = (label, value) => { value = String(value || "").replace(/\s+/g, " ").trim().replace(/^[‘’“”"'`]+|[‘’“”"'`]+$/g, "").replace(/[.,;:]$/, "").trim(); if (value && !fields.some(f => f.label === label)) fields.push({ label, value: value.slice(0, 160) }); };
   const after = re => { const i = lines.findIndex(l => re.test(l)); if (i < 0) return ""; const rest = lines[i].split(re).pop().replace(/^[\s:,-]+/, ""); return rest.length > 2 ? rest : lines[i + 1] || ""; };
   add("Document type", lines.find(l => l.length <= 80 && typeRe.test(l) && !/\b(no\.|number|#|https?:|www\.)/i.test(l)));
   add("Name", findName(text, accountName) || after(forRe));
   const what = after(whatRe).replace(new RegExp(`[\\s,]*(?:on|dated?)?\\s*(?:${dateRe.source}).*$`, "i"), "").replace(/^(?:the\s+)?(?:course|program(?:me)?)\s*/i, "");
   add("Credential / course", what.length > 2 ? what : "");
   const issuerLine = lines.find(l => l.length <= 120 && issuerRe.test(l));
-  add("Issued by", issuerLine && (/\bby\s+(?:the\s+)?(.{4,90})$/i.exec(issuerLine)?.[1] || issuerLine));
+  add("Issued by", issuerLine && (/\bby\s+(?:the\s+)?(.{4,90})$/i.exec(issuerLine)?.[1] || issuerLine)
+    .replace(new RegExp(`[\\s,]*(?:on|dated?)?\\s*(?:${dateRe.source}).*$`, "i"), ""));
   const issued = issuedRe.exec(text); add("Date issued", issued?.[2]);
   const expiry = expiryRe.exec(text); add("Valid until", expiry?.[2]);
   const ids = [];
@@ -273,7 +276,7 @@ function fileData(text, { accountName, title }) {
 
 // Submitter (account and form) against what the file itself says. Each row: what was compared, the
 // value from the file, the submitted value, and ok (true match, false mismatch, null unknown).
-function compare({ format, accountName, title, vc, pdf, data }) {
+function compare({ format, accountName, title, vc, pdf, data, source = "Document text" }) {
   const rows = [];
   const f = vc?.fields;
   const titleScore = (a, b) => { const hit = findTitle(a, b); return hit ? hit.score : 0; };
@@ -288,17 +291,17 @@ function compare({ format, accountName, title, vc, pdf, data }) {
       ok: f.title ? titleState(Math.max(titleScore(f.title, title), titleScore(title, f.title))) : null, source: "Credential" });
   } else if (data) {
     rows.push({ label: "Name on document", file: data.name || "Account name not found in the text", submitted: accountName,
-      ok: data.name ? true : false, source: "Document text" });
+      ok: data.name ? true : false, source });
     const metaTitle = pdf?.title ? titleScore(pdf.title, title) : 0;
     const best = Math.max(data.title?.score || 0, metaTitle);
     rows.push({ label: "Credential title", file: (data.title?.score >= metaTitle ? data.title?.line : pdf?.title) || "No matching words found", submitted: title,
-      ok: titleState(best), source: data.title?.score >= metaTitle ? "Document text" : "PDF metadata" });
+      ok: titleState(best), source: data.title?.score >= metaTitle ? source : "PDF metadata" });
   } else {
-    const why = format === "PDF" ? "This PDF has no readable text (it may be a scan)." : "Text can't be read from images automatically.";
+    const why = format === "PDF" ? "No text could be read from this PDF, even with OCR." : "No text could be read from this image.";
     rows.push({ label: "Name on document", file: why + " Compare the file by eye.", submitted: accountName, ok: null, source: "" });
     rows.push({ label: "Credential title", file: pdf?.title || "Compare by eye", submitted: title, ok: pdf?.title ? titleState(titleScore(pdf.title, title)) : null, source: pdf?.title ? "PDF metadata" : "" });
   }
   return rows;
 }
 
-module.exports = { pdfText, fileData, findName, findTitle, compare, extractFields, imageSize };
+module.exports = { objects, pdfText, fileData, findName, findTitle, compare, extractFields, imageSize };

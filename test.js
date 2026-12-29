@@ -1587,6 +1587,23 @@ async function testAccess(email, password) {
         assert.equal(read.compare.find(row => row.label === "Name on document").ok, true);
         assert.equal(read.compare.find(row => row.label === "Credential title").ok, true);
         assert.match(await card(textDoc), /<iframe class="cr-frame" src="\/dashboard\/documents\/[a-f0-9]{24}\?view=1#view=FitH"/);
+        assert.ok(Array.isArray(read.skills) && read.scan === null);
+        // An image certificate is read with OCR; the text, its fields and its skills come back, and the
+        // result is cached on the record.
+        const certificatePng = require("node:fs").readFileSync(require("node:path").join(__dirname, "test-fixtures", "ocr-certificate.png"));
+        const { insertedId: imageDoc } = await credentialRows.insertOne({ owner: String(insertedId), title: "Full-Stack Web Development", format: "PNG", file: certificatePng,
+          status: "Pending", createdAt: new Date(400), updatedAt: new Date(400) });
+        vcDocs.insertedIds[3] = imageDoc;
+        const seen = await checkJson(imageDoc);
+        assert.ok(seen.scan.ocr && seen.scan.read && seen.scan.confidence > 60, JSON.stringify(seen.scan));
+        assert.match(seen.fileData.text, /CERTIFICATE OF COMPLETION/);
+        const ocrFields = Object.fromEntries(seen.info.map(row => [row.label, row.value]));
+        assert.equal(ocrFields["Credential / course"], "Full-Stack Web Development with React and Node.js");
+        assert.equal(ocrFields["Issued by"], "Code Academy Philippines");
+        assert.ok(seen.info.every(row => row.source === "Read by OCR"));
+        assert.equal(seen.compare.find(row => row.label === "Credential title").ok, true);
+        for (const skill of ["React", "Node.js", "MongoDB", "REST API"]) assert.ok(seen.skills.some(s => s.skill === skill && s.source === "Named in the file"), skill);
+        assert.match((await credentialRows.findOne({ _id: imageDoc })).scan.text, /Code Academy/);
         // Deciding from the Result page returns to the queue; a second decision is refused there.
         assert.equal(await request("/dashboard/document-review", { id: String(textDoc), decision: "Rejected", from: "cases" }), "/dashboard/cases#credential-review");
         assert.equal((await credentialRows.findOne({ _id: textDoc })).status, "Rejected");

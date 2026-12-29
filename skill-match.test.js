@@ -5,7 +5,7 @@ const { skillMatcher } = require("./skill-match");
 
 test("cosine similarity matches the scikit-learn snapshot", () => {
   const match = skillMatcher(["python", "machine learning", "sql"], []);
-  assert.ok(Math.abs(match(["machine learning", "python"]) - 0.79964273) < 1e-7);
+  assert.ok(Math.abs(match(["machine learning", "python"]) - 0.76608557) < 1e-7);
   assert.equal(match([]), 0);
 });
 
@@ -66,7 +66,7 @@ test("related credit is capped and the exact snapshot is unchanged", () => {
   for (const neighbours of Object.values(data.related))
     for (const value of Object.values(neighbours)) assert.ok(value > 0 && value <= data.maxCredit);
   const match = skillMatcher(["python", "machine learning", "sql"], [], { related: true });
-  assert.ok(Math.abs(match(["machine learning", "python"]) - 0.79964273) < 1e-7);
+  assert.ok(Math.abs(match(["machine learning", "python"]) - 0.76608557) < 1e-7);
 });
 
 test("relatedTo explains which of the freelancer's skills covers a missing one", () => {

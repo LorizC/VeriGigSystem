@@ -2,15 +2,56 @@ const mongoose = require("mongoose");
 const { list, day } = require("./system-settings");
 const Credential = mongoose.model("Credential", new mongoose.Schema({
   owner: { type: String, index: true }, kind: String, title: String, format: String,
+  // The file itself sits off-chain in GridFS (credential-files.js); the record keeps only its
+  // reference and size. `file` holds the bytes inline only for records saved before that change.
+  fileId: { type: mongoose.Schema.Types.ObjectId, select: false }, size: Number,
   file: { type: Buffer, select: false }, status: { type: String, default: "Pending" },
   expires: Date, reviewer: String,
   // Public badge title the moderator chose when verifying; shown to clients instead of `title`.
   badge: String,
   // SHA-256 of the file, so reviewers can see when another account uploaded the same file.
   sha256: { type: String, index: true },
+  // OCR result for image certificates and scanned PDFs (credential-ocr.js), cached per file hash.
+  scan: { type: new mongoose.Schema({ version: Number, sha256: String, text: String, confidence: Number, pages: Number,
+    error: String, at: Date }, { _id: false }), select: false },
 }, { timestamps: true }));
 const check = require("./credential-check");
+const store = require("./credential-files");
+// A credential's bytes, from file storage (or inline on records not yet migrated).
+const bytes = doc => store.read(doc);
 const fileText = require("./credential-text");
+const ocr = require("./credential-ocr");
+// The readable text of a credential and where it came from: a text PDF's own text, or OCR of an
+// image or scanned PDF (read once per file and cached on the record). Null for VCs or unreadable files.
+async function readText(doc, file) {
+  if (doc.format === "VC" || !file.length) return null;
+  if (doc.format === "PDF") {
+    const text = fileText.pdfText(file);
+    if (text.trim()) return { text, source: "Document text" };
+  }
+  const sha256 = doc.sha256 || check.sha256(file).toString("hex");
+  let scan = doc.scan;
+  if (!scan || scan.version !== ocr.VERSION || scan.sha256 !== sha256) {
+    try {
+      const read = await ocr.read(file, doc.format);
+      scan = { version: ocr.VERSION, sha256, text: read?.text || "", confidence: read?.confidence || 0, pages: read?.pages || 0, at: new Date() };
+    } catch (err) {
+      console.error("Credential OCR failed", err.message);
+      return { text: "", source: "OCR", error: true };
+    }
+    await Credential.updateOne({ _id: doc._id, sha256 }, { $set: { scan } }).catch(() => {});
+  }
+  return scan.text.trim() ? { text: scan.text, source: "Read by OCR", confidence: scan.confidence } : { text: "", source: "OCR" };
+}
+// Uploads are read in the background, so the moderator's Result card opens with the text ready.
+function scanLater(id) {
+  setImmediate(async () => {
+    try {
+      const doc = await Credential.findById(id).select("+file +fileId +scan").lean();
+      if (doc && doc.format !== "VC") await readText(doc, await bytes(doc));
+    } catch (err) { console.error("Background credential OCR failed", err.message); }
+  });
+}
 const badges = require("./credential-badges");
 // VC is a W3C Verifiable Credential: JSON with an embedded proof, or a VC-JWT.
 const types = { PDF: "application/pdf", JPEG: "image/jpeg", PNG: "image/png", VC: "text/plain; charset=utf-8" };
@@ -62,41 +103,53 @@ function install(app, authenticated, limit) {
     if (replace !== undefined) {
       // A replaced file is a new submission: earlier review results no longer apply to it.
       if (!mongoose.isObjectIdOrHexString(replace)) return res.status(400).json({ message: "Choose a credential to replace." });
-      const current = await Credential.findOne({ _id: replace, owner: user.id }).select("status expires").lean();
+      const current = await Credential.findOne({ _id: replace, owner: user.id }).select("status expires +fileId").lean();
       if (current && current.status !== "Pending")
         return res.status(409).json({ message: "Only credentials waiting for review can be replaced. Remove this one and upload the new file instead." });
-      const doc = await Credential.findOneAndUpdate({ _id: replace, owner: user.id, status: "Pending" },
-        { $set: { title: title.trim(), format, file: buffer, sha256, status: "Pending", expires: null }, $unset: { reviewer: 1 } },
+      if (!current) return res.status(404).json({ message: "That credential no longer exists. Reload the page." });
+      // Store the new file first, then point the record at it; the old file is removed only once the
+      // record no longer refers to it, and the new one is removed if the record changed meanwhile.
+      const fileId = await store.put(buffer, { owner: user.id, format, sha256 });
+      const doc = await Credential.findOneAndUpdate({ _id: replace, owner: user.id, status: "Pending", fileId: current.fileId ?? null },
+        { $set: { title: title.trim(), format, fileId, size: buffer.length, sha256, status: "Pending", expires: null }, $unset: { reviewer: 1, file: 1 } },
         { new: true, projection: "title kind format status expires createdAt updatedAt" }).lean();
-      if (!doc) return res.status(404).json({ message: "That credential no longer exists. Reload the page." });
+      if (!doc) { await store.remove(fileId); return res.status(409).json({ message: "That credential changed. Reload the page and try again." }); }
+      await store.remove(current.fileId).catch(err => console.error("Old credential file cleanup failed", err.name));
+      scanLater(doc._id);
       return res.status(200).json(summary(doc));
     }
     if (await Credential.countDocuments({ owner: user.id }) >= 20) return res.status(409).send("Remove an older credential first.");
-    const doc = await Credential.create({ owner: user.id, title: title.trim(), format, file: buffer, sha256 });
+    const fileId = await store.put(buffer, { owner: user.id, format, sha256 });
+    let doc;
+    try { doc = await Credential.create({ owner: user.id, title: title.trim(), format, fileId, size: buffer.length, sha256 }); }
+    catch (err) { await store.remove(fileId).catch(() => {}); throw err; }
+    scanLater(doc._id);
     res.status(201).json(summary(doc));
   });
   app.get("/dashboard/documents/:id", authenticated, async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.sendStatus(400);
-    const doc = await Credential.findById(req.params.id).select("+file");
+    const doc = await Credential.findById(req.params.id).select("+file +fileId").lean();
     const preview = req.query.view === "1";
     if (!doc || (doc.owner !== req.user.id && !(preview ? canPreview(req.user) || await publicDoc(req.user, doc) : canReview(req.user)))) return res.sendStatus(403);
-    if (!doc.file?.length || !Object.hasOwn(types, doc.format)) return res.sendStatus(404);
+    const file = Object.hasOwn(types, doc.format) ? await bytes(doc) : Buffer.alloc(0);
+    if (!file.length) return res.sendStatus(404);
     res.set("Cache-Control", "private, no-store");
     if (preview) {
-      if (!matches(doc.file, doc.format)) return res.sendStatus(415);
+      if (!matches(file, doc.format)) return res.sendStatus(415);
       return res.set("Content-Disposition", 'inline; filename="credential.' + extension(doc.format) + '"')
-        .set("X-Content-Type-Options", "nosniff").type(types[doc.format]).send(doc.file);
+        .set("X-Content-Type-Options", "nosniff").type(types[doc.format]).send(file);
     }
-    res.attachment("credential." + extension(doc.format)).type("application/octet-stream").send(doc.file);
+    res.attachment("credential." + extension(doc.format)).type("application/octet-stream").send(file);
   });
   // Assisted verification for reviewers: file facts, IPFS identifiers, duplicate uploads, PDF
   // metadata and, for Verifiable Credentials, the decoded fields and signature check.
   app.get("/dashboard/documents/:id/check", authenticated, async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(req.params.id) || !canPreview(req.user)) return res.sendStatus(403);
-    const doc = await Credential.findById(req.params.id).select("+file").lean();
-    if (!doc?.file?.length) return res.sendStatus(404);
-    const file = Buffer.from(doc.file.buffer || doc.file);
+    const doc = await Credential.findById(req.params.id).select("+file +fileId +scan").lean();
+    const file = doc ? await bytes(doc) : Buffer.alloc(0);
+    if (!file.length) return res.sendStatus(404);
     const sha256 = check.sha256(file).toString("hex");
+    doc.sha256 = sha256;
     if (doc.sha256 !== sha256) await Credential.updateOne({ _id: doc._id }, { $set: { sha256 } });
     await backfillHashes();
     const [owner, duplicates] = await Promise.all([
@@ -107,26 +160,33 @@ function install(app, authenticated, limit) {
     const accountName = owner?.name || [owner?.firstName, owner?.lastName].filter(Boolean).join(" ") || "Unknown";
     const title = doc.title || doc.kind || "Document";
     const pdf = doc.format === "PDF" ? check.pdfInfo(file) : null;
-    const data = doc.format === "PDF" ? fileText.fileData(fileText.pdfText(file), { accountName, title }) : null;
+    const read = await readText(doc, file);
+    const data = read?.text ? fileText.fileData(read.text, { accountName, title }) : null;
+    const source = read?.source || "Document text";
+    // Skills the certificate shows, from its text (or a VC's title and description).
+    const skills = ocr.skills(read?.text || [vc?.fields?.title, vc?.fields?.description].filter(Boolean).join(". "));
     res.set("Cache-Control", "private, no-store").json({
       id: String(doc._id), title, format: doc.format, status: doc.status,
       size: file.length, submitted: doc.createdAt, updated: doc.updatedAt, accountName,
-      duplicates: duplicates.length, info: info(vc, pdf, data),
-      pdf, fileData: data, compare: fileText.compare({ format: doc.format, accountName, title, vc, pdf, data }),
+      duplicates: duplicates.length, info: info(vc, pdf, data, source),
+      scan: read && read.source !== "Document text" ? { ocr: true, read: !!read.text, confidence: read.confidence || 0, error: !!read.error } : null,
+      skills,
+      pdf, fileData: data, compare: fileText.compare({ format: doc.format, accountName, title, vc, pdf, data, source }),
       vc, nameMatch: vc?.fields ? check.nameMatch(vc.fields.holder, accountName) : null,
     });
   });
   app.get("/dashboard/documents/:id/result", authenticated, async (req, res) => {
     if (!mongoose.isObjectIdOrHexString(req.params.id) || !canPreview(req.user)) return res.sendStatus(403);
-    const doc = await Credential.findById(req.params.id).select("+file").lean();
+    const doc = await Credential.findById(req.params.id).select("+file +fileId").lean();
     if (!doc) return res.sendStatus(404);
-    res.set("Cache-Control", "private, no-store").type("html").send(await resultCard(req, doc));
+    res.set("Cache-Control", "private, no-store").type("html").send(await resultCard(req, doc, await bytes(doc)));
   });
   app.post("/dashboard/document-review", authenticated, async (req, res) => {
     const { decision, id } = req.body;
     if (!mongoose.isObjectIdOrHexString(id)) return res.sendStatus(400);
     if (decision === "remove" && req.user.role === "freelancer") {
-      await Credential.deleteOne({ owner: req.user.id, _id: id });
+      const gone = await Credential.findOneAndDelete({ owner: req.user.id, _id: id }).select("+fileId").lean();
+      if (gone?.fileId) await store.remove(gone.fileId).catch(err => console.error("Credential file cleanup failed", err.name));
       if (req.body.respond === "json") return res.sendStatus(204);
       return res.redirect(303, "/dashboard/credentials");
     }
@@ -157,14 +217,16 @@ function install(app, authenticated, limit) {
 // Files uploaded before hashes were stored get one now, a batch per check, so duplicate
 // detection covers older uploads too.
 async function backfillHashes() {
-  const missing = await Credential.find({ sha256: { $exists: false } }).select("+file").limit(50).lean();
-  for (const doc of missing) if (doc.file)
-    await Credential.updateOne({ _id: doc._id, sha256: { $exists: false } }, { $set: { sha256: check.sha256(Buffer.from(doc.file.buffer || doc.file)).toString("hex") } });
+  const missing = await Credential.find({ sha256: { $exists: false } }).select("+file +fileId").limit(50).lean();
+  for (const doc of missing) {
+    const file = await bytes(doc);
+    if (file.length) await Credential.updateOne({ _id: doc._id, sha256: { $exists: false } }, { $set: { sha256: check.sha256(file).toString("hex") } });
+  }
 }
 // What the file says about itself: document type, name, credential, issuer and issue date, read from
 // a Verifiable Credential's data or scanned from a PDF's text (the issuer falls back to the PDF author).
 const infoLabels = ["Document type", "Name", "Credential / course", "Issued by", "Date issued"];
-function info(vc, pdf, data) {
+function info(vc, pdf, data, source = "Document text") {
   const rows = [];
   const add = (label, value, source) => value && rows.push({ label, value: String(value), source });
   const f = vc?.fields;
@@ -177,7 +239,7 @@ function info(vc, pdf, data) {
     return rows;
   }
   const found = Object.fromEntries((data?.fields || []).map(field => [field.label, field.value]));
-  for (const label of infoLabels) add(label, found[label], "Document text");
+  for (const label of infoLabels) add(label, found[label], source);
   if (!found["Issued by"]) add("Issued by", pdf?.author, "PDF metadata");
   return rows.sort((x, y) => infoLabels.indexOf(x.label) - infoLabels.indexOf(y.label));
 }
@@ -277,7 +339,7 @@ async function reviewPanel(req, esc) {
 // The moderator Result card (a popup on the review queue): the file itself, what the assisted checks
 // read from it, how it compares with the account that submitted it, and the Verify / Reject decision.
 const escape = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-async function resultCard(req, doc) {
+async function resultCard(req, doc, file) {
   const { user, config } = req;
   const esc = escape;
   const section = reviewSections.includes(req.query.from) ? req.query.from : "cases";
@@ -286,7 +348,6 @@ async function resultCard(req, doc) {
   const when = value => value ? new Date(value).toLocaleString(config.language, { dateStyle: "medium", timeStyle: "short", timeZone: config.zone }) : "";
   const title = doc.title || doc.kind || "Document";
   const fileUrl = `/dashboard/documents/${doc._id}?view=1`;
-  const file = doc.file ? Buffer.from(doc.file.buffer || doc.file) : Buffer.alloc(0);
   let viewer;
   if (!file.length || !matches(file, doc.format)) viewer = `<p class="cr-viewer-empty">This file can't be shown: its contents don't match the ${esc(doc.format)} format.</p>`;
   else if (doc.format === "PDF") viewer = `<iframe class="cr-frame" src="${fileUrl}#view=FitH" title="${esc(title)} (PDF)"></iframe>`;
@@ -369,4 +430,11 @@ async function panel(req, section, esc) {
         <button name="decision" value="remove">Remove credential</button>
       </form></details>`).join("") || "<p>No submitted documents.</p>"}</article>`;
 }
-module.exports = { Credential, install, verified, panel, own, locked };
+// Deletes an account's credential records and their stored files (account deletion).
+async function removeOwner(owner) {
+  const docs = await Credential.find({ owner }).select("+fileId").lean();
+  await Credential.deleteMany({ owner });
+  await store.remove(docs.map(doc => doc.fileId));
+}
+const migrateFiles = limit => store.migrate(Credential, limit);
+module.exports = { Credential, install, verified, panel, own, locked, removeOwner, migrateFiles };

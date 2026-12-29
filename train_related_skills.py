@@ -1,8 +1,8 @@
 """TESTING ONLY, NOT FINAL: learns which skills are related, for Find Projects matching.
 
 This is a test version of related-skill matching. It is not a finished, production model.
-It was learned from one small public snapshot of about 600 listings, and the results have not
-been checked on VeriGig's own hires. Use it to try the feature out. Don't rely on its accuracy.
+It is learned from two public Kaggle datasets merged by prepare_skill_data.py (about 55,000
+listings, mostly Upwork 2023), and the results have not been checked on VeriGig's own hires. Use it to try the feature out. Don't rely on its accuracy.
 
 What it does: a freelancer with React should partly match a job that asks for JavaScript.
 This script learns how related each pair of skills is from real job listings, in two ways:
@@ -12,9 +12,9 @@ It keeps whichever works better on held-out jobs (or a blend), and saves the str
 neighbours of each skill to skill-related.json. skill-match.js gives a related skill partial
 credit, capped at MAX_CREDIT, so an exact skill always counts for more.
 
-Data (hammadfarooq-ai/freelance-job-market-dataset, kaggle/ folder). The listing text
+Data: the jobs.csv and skills.csv that prepare_skill_data.py writes. The listing text
 belongs to its original authors and platforms, so keep the CSVs out of this repository:
-    python train_related_skills.py freelance_job_market_2026.csv freelance_job_skills_2026.csv
+    python train_related_skills.py <data>/jobs.csv <data>/skills.csv
 """
 import collections
 import csv
@@ -118,7 +118,7 @@ for i, skill in enumerate(skills):
 
 data = {
     "status": "TESTING ONLY, NOT FINAL: experimental related-skill data, do not rely on its accuracy",
-    "source": "hammadfarooq-ai/freelance-job-market-dataset, snapshot 2026-09-16",
+    "source": "hammadfarooq-ai/freelance-job-market-dataset (snapshot 2026-09-16) + ahmedmyalo/upwork-freelance-jobs-60k (Upwork, Feb-Mar 2023), merged by prepare_skill_data.py",
     "method": best, "listings": len(ids), "maxCredit": MAX_CREDIT,
     "heldOut": {"metric": f"recall@{NEIGHBOURS} of a hidden skill from the job's other skills", **results},
     "related": related,

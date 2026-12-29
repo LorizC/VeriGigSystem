@@ -683,7 +683,7 @@ function talent(ctx) {
   const link = (page, label) => { const q = new URLSearchParams(query); q.set("page", page); return `<a class="vg-btn light small" href="/dashboard/talent?${esc(q.toString())}">${label}</a>`; };
   const symbol = money(0, config.currency).replace(/[\d.,\s]/g, "") || config.currency + " ";
   return `<section class="vg-home vg-page">
-    ${intro("Find Verified Talent", "Freelancers who accept direct bookings, ranked by how well their skills match your open projects.", "",
+    ${intro("Find Verified Talent", "Freelancers who accept direct bookings, ranked by skill-based matching with a learned related-skills model against your open projects' required skills.", "",
       pill(`${extra.total} ${extra.total === 1 ? "freelancer" : "freelancers"} available`, "violet"))}
     <form class="vg-card vg-search" id="talent-filters" action="/dashboard/talent" role="search">
       <input type="search" name="q" maxlength="60" aria-label="Search talent" placeholder="Search by skill, service or name (e.g. React, logo design, Figma)…" value="${esc(f.q)}">

@@ -167,7 +167,7 @@ function activeEscrow(account) {
 }
 
 async function cleanDeletedAccount(account) {
-  await mongoose.model("Credential").deleteMany({ owner: account });
+  await require("./credentials").removeOwner(account);
   await mongoose.model("Job").updateMany({ owner: account, state: "Open" }, { $set: { state: "Closed" } });
   await Removal.deleteOne({ account });
 }
