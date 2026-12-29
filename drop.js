@@ -205,12 +205,15 @@ function panel(group, role, esc, csrf) {
 
 // Rating rule: a multi-milestone project is rated once, on the project, after every milestone is
 // finished or the project was dropped. Single projects and bookings are rated when completed or dropped.
+const ended = ["Expired", "Declined", "Withdrawn"];
 async function rateable(Job, head) {
   if (!head || head.parent) return false;
   if (["Completed", "Dropped"].includes(head.state)) return true;
+  // A booking that ended without work (it expired, was declined or withdrawn) can still be rated.
+  if (head.bookingType && ended.includes(head.state)) return true;
   if (head.state !== "Assigned") return false;
   const parts = await Job.find({ parent: String(head._id) }).select("state").lean();
   return parts.length > 0 && parts.every(p => finished.includes(p.state));
 }
 
-module.exports = { actions, submit, panel, rateable, finished };
+module.exports = { actions, submit, panel, rateable, finished, ended };

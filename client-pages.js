@@ -30,17 +30,24 @@ const tabs = [["", "All"], ["open", "Open"], ["progress", "In progress"], ["comp
 // skills count for more than common ones. Skill names must match exactly.
 const { skillMatcher } = require("./skill-match");
 const tags = text => [...new Set(list(text || "").map(tag => tag.toLowerCase()))];
+// The related-skills model (TESTING ONLY, NOT FINAL) gives partial credit for close skills, the same
+// as Find Client Projects, so React partly matches a JavaScript project.
 function skillScore(need, have) {
   const wanted = tags(need), owned = tags(have);
   if (!wanted.length || !owned.length) return 0;
-  return Math.round(skillMatcher(owned, [wanted])(wanted) * 100);
+  return Math.round(skillMatcher(owned, [wanted], { related: true })(wanted) * 100);
 }
-// The freelancer's best match among the client's open projects.
-function bestMatch(projects, have) {
-  let best = { match: 0, project: null };
+// The freelancer's best match among the client's open projects, and which of their live offerings
+// fits that project best (via), when one covers at least a quarter of it.
+function bestMatch(projects, have, offerings = []) {
+  let best = { match: 0, project: null, need: "", via: "" };
   for (const project of projects) {
     const match = skillScore(project.skills, have);
-    if (match > best.match) best = { match, project: { id: String(project._id), title: project.title } };
+    if (match > best.match) best = { match, project: { id: String(project._id), title: project.title }, need: project.skills || "", via: "" };
+  }
+  if (best.project) {
+    let top = 24;
+    for (const o of offerings) { const value = skillScore(best.need, o.skills || ""); if (value > top) { top = value; best.via = o.title; } }
   }
   return best;
 }
@@ -202,7 +209,8 @@ async function load({ Job, user, section, query, config, market }) {
     const page = /^[1-9]\d{0,4}$/.test(String(query.page)) ? Number(query.page) : 1;
     const rows = shown.slice((page - 1) * 10, page * 10);
     const names = await privacy.profiles(Job, user, rows.flatMap(row => [row.worker, row.invited]).filter(Boolean));
-    return { ...base, status, search: text, counts, rows, page, more: shown.length > page * 10, names };
+    const history = await require("./project-history").load(Job, rows.filter(row => row.state !== "Open" || row.chain?.length));
+    return { ...base, status, search: text, counts, rows, page, more: shown.length > page * 10, names, history };
   }
   if (section === "job-posting") {
     // Listings the client can still manage: open ones, and closed or expired ones nobody was hired for.
@@ -308,8 +316,8 @@ async function talentList(Job, user, { projects = [], q = "", category = "", ver
     const own = byOwner.get(view.id) || [];
     const stat = stats.get(view.id);
     const from = own.length ? own[0].price : view.rate || 0;
-    const { match, project } = bestMatch(projects, view.jobSkills);
-    return { view, offerings: own, stat, from, match, project,
+    const { match, project, need, via } = bestMatch(projects, view.jobSkills, own);
+    return { view, offerings: own, stat, from, match, project, need, via,
       local: !!city && (view.city || "").trim().toLowerCase() === city };
   }).filter(row => {
     if (verifiedOnly && !row.stat.verified) return false;
@@ -380,10 +388,16 @@ function talentCard(row, esc, currency, compact = false, booking = null) {
     <div class="vg-rowline">${avatar("", view.name, esc)}
       <div class="vg-grow"><h2>${privacy.link(view, esc)}</h2>
         <p>${esc(view.headline || (view.jobSkills ? list(view.jobSkills).slice(0, 3).join(" · ") : "Freelancer"))}${view.city ? " · " + esc(view.city) : ""}</p></div>
-      ${row.match ? pill(row.match + "% Skill Match", "violet") : ""}${stat.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div>
+      ${stat.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div>
     <p class="vg-trust">${starLine(stat)} · ${trustLine(stat)}</p>
-    ${row.match && row.project ? `<p class="vg-match-for">Best match for <b>${esc(row.project.title)}</b></p>` : ""}
-    ${!compact && view.jobSkills ? `<div class="vg-tags">${list(view.jobSkills).slice(0, 5).map(s => pill(esc(s))).join("")}</div>` : ""}
+    ${row.match && row.project ? fp.aiMatch({ score: row.match, esc, whose: "their", need: list(row.need || ""), have: list(view.jobSkills || ""),
+      line: `Best match for <b>${esc(row.project.title)}</b>${row.via ? ` · via their offering <b>${esc(row.via)}</b>` : ""}` }) : ""}
+    ${!compact && view.jobSkills ? (() => {
+      // Skills already shown in the AI match panel aren't repeated here.
+      const needed = new Set(list(row.match && row.project ? row.need || "" : "").map(s => s.toLowerCase()));
+      const rest = list(view.jobSkills).filter(s => !needed.has(s.toLowerCase())).slice(0, 6);
+      return rest.length ? `<div class="vg-tags vg-talent-tags">${row.match && row.project ? "<small>Other skills</small>" : ""}${rest.map(s => pill(esc(s))).join("")}</div>` : "";
+    })() : ""}
     ${!compact && own.length ? `<div class="vg-offer-list">${own.slice(0, 2).map(o => `<div class="vg-offer-mini">
       <div><b>${fp.offerButton(o, esc)}</b><small>${esc(o.category || "")} · ${esc(o.delivery || "")} · ${o.milestones || 1} ${o.milestones === 1 ? "milestone" : "milestones"}</small></div>
       <strong>From ${money(o.price, currency)}</strong>
@@ -725,10 +739,15 @@ function postings(ctx) {
     if (job.state === "Open") return listingTools(job) + (job.applications.length
       ? `<a class="vg-btn" href="/dashboard/applicants">Review ${job.applications.length} ${job.applications.length === 1 ? "proposal" : "proposals"}</a>` : "");
     if (job.rateable && job.worker) return job.rating != null ? rated(job) : rateDialog(job, esc, csrf);
+    // An ended booking can be rated too; the invited freelancer is recorded with the rating.
+    if (job.bookingType && ["Expired", "Declined", "Withdrawn"].includes(job.state) && job.invited)
+      return job.rating != null ? rated(job) : rateDialog({ ...job, worker: job.invited }, esc, csrf);
     if (job.group === "closed") return listingTools(job);
     if (job.group === "progress" && !job.steps.length) return '<a class="vg-btn" href="/dashboard/contracts">View in Escrow</a>';
     return "";
   };
+  const seen = new Set();
+  const historyView = job => require("./project-history").view(extra.history, job, { esc, client: true, config, seen });
   const card = job => {
     const who = job.worker || job.invited;
     const kind = job.bookingType ? "Booking" : job.milestones?.length ? `${job.milestones.length} milestones` : "1 milestone";
@@ -740,7 +759,7 @@ function postings(ctx) {
       ${job.brief ? `<p class="vg-brief">${esc(job.brief)}</p>` : ""}
       ${steps(job)}
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}</div>
-        <b>${money(job.budget, job.currency || currency)} · ${kind}</b>${who && extra.names.get(who) ? `<a class="vg-btn light" href="/dashboard/inbox?with=${who}">Message</a>` : ""}${action(job)}</div>
+        <b>${money(job.budget, job.currency || currency)} · ${kind}</b>${who && extra.names.get(who) ? `<a class="vg-btn light" href="/dashboard/inbox?with=${who}">Message</a>` : ""}${historyView(job)}${action(job)}</div>
     </article>`;
   };
   const filtered = status || search;
@@ -837,7 +856,7 @@ function applicants(ctx) {
       .sort((x, y) => (y.stat?.verified ? 1 : 0) - (x.stat?.verified ? 1 : 0) || y.match - x.match ||
         (y.stat?.stars || 0) - (x.stat?.stars || 0) || (y.stat?.completed || 0) - (x.stat?.completed || 0));
     const open = ranked.filter(item => item.a.status !== "Rejected"), rejected = ranked.filter(item => item.a.status === "Rejected");
-    return `<article class="vg-card vg-project vg-compare">
+    return `<article class="vg-card vg-project vg-compare"${tabs.panel(job)}>
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${job.category ? esc(job.category) + " · " : ""}${money(job.budget, job.currency || currency)} · ${job.milestones?.length || 1} ${job.milestones?.length > 1 ? "milestones" : "milestone"} · Posted ${ago(job.createdAt)}</p></div>
         ${pill(open.length + (open.length === 1 ? " proposal" : " proposals") + (rejected.length ? ` · ${rejected.length} rejected` : ""), "violet")}</div>
@@ -866,8 +885,13 @@ function applicants(ctx) {
           ${a.bid ? `<strong>${money(a.bid, job.currency || currency)}</strong>` : ""}</div>`).join("")}</details>` : ""}
     </article>`;
   };
+  const tabs = fp.jobTabs(market.rows, esc, job => {
+    const open = job.applications.filter(a => a.status !== "Rejected").length;
+    return { text: String(open), tone: open ? "violet" : "" };
+  });
   return `<section class="vg-home vg-page">
     ${intro("Review Proposals", "Compare freelancers by verified credentials, ratings, completed escrow projects and skill match. Hiring opens the project's milestones in escrow.")}
+    ${tabs.bar}
     <div class="vg-feed">
       ${market.rows.map(card).join("") || `<article class="vg-card"><h2>No proposals yet</h2>
         <p class="vg-empty">Proposals on your open projects appear here. <a href="/dashboard/talent">Find Talent</a> to book someone directly.</p></article>`}
@@ -1081,9 +1105,11 @@ async function publicData(Job, view, viewer) {
   ]);
   const openCount = open.length < 4 ? open.length : await Job.countDocuments({ owner: view.id, parent: null, invited: null, state: "Open",
     $or: [{ expires: null }, { expires: { $gt: now } }] });
+  // The viewing freelancer's skills are the tags of their live skill offerings.
+  const mine = (await require("./offerings").skillTags([viewer.id])).get(String(viewer.id)) || "";
   return { sums, posted, openCount, open: open.map(job => ({ ...job,
     applied: job.applications.some(a => a.applicant === viewer.id), count: job.applications.length,
-    match: skillScore(job.skills, viewer.jobSkills) })) };
+    match: skillScore(job.skills, mine) })) };
 }
 
 function publicProfile(ctx, icon, { view = ctx.market.member, preview = false } = {}) {

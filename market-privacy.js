@@ -137,7 +137,7 @@ async function profiles(Job, viewer, ids, { directory = false, detail = false } 
       id, side, bookable: side === "freelancer" && person.bookable,
       name: prefs.name ? person.name : handle || labels[side],
       handle: prefs.name ? handle : "", city: prefs.city ? person.city : "",
-      jobSkills: side === "freelancer" && prefs.skills ? person.jobSkills : "",
+      jobSkills: "",   // filled below from the freelancer's live skill offerings
       showRating: !!prefs.rating,
       showHistory: detail && prefs.history === true,
       ...(side === "freelancer" && { headline: person.headline || "", bio: person.bio || "", availability: person.availability || "",
@@ -164,6 +164,10 @@ async function profiles(Job, viewer, ids, { directory = false, detail = false } 
       }
     }
     profiles.set(id, view);
+  }
+  if (side === "freelancer" && profiles.size) {
+    const tags = await require("./offerings").skillTags([...profiles.keys()]);
+    for (const [id, view] of profiles) view.jobSkills = tags.get(id) || "";
   }
   return profiles;
 }

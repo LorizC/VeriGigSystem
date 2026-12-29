@@ -1294,3 +1294,247 @@ strong[data-dir=out] { color:#b42318 }
   .vg-modal.vg-cw .vg-cw-form > .vg-cw-body { grid-template-columns:minmax(0, 1fr) }
   .vg-cw-body > .vg-cw-side { order:-1 }
 }
+
+/* Find Projects: which of the project's skills match your own tags */
+.vg-tag-match { display:flex; flex-wrap:wrap; gap:8px 16px; margin:8px 0 2px }
+.vg-tag-match-group { display:inline-flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0 }
+.vg-tag-match-group small { color:var(--muted); font-size:11px; font-weight:600 }
+.vg-tag-hit { display:inline-flex; align-items:center; max-width:220px; padding:2px 9px; border-radius:999px; background:#ecfdf3; color:#027a48;
+  border:1px solid #abefc6; font-size:11.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-tag-hit.offer { background:#eef2ff; color:#453ae0; border-color:#c7c2ff }
+.vg-pill.vg-pill-hit { background:#ecfdf3; color:#027a48; font-weight:600 }
+.vg-shell.dark .vg-tag-hit, .vg-shell.dark .vg-pill.vg-pill-hit { background:#0b3b2a; color:#6ee7b7; border-color:#14532d }
+.vg-shell.dark .vg-tag-hit.offer { background:#26244a; color:#c9c6ff; border-color:#3b3780 }
+
+/* AI match panel (freelancer-pages.js aiMatch): Find Client Projects and Find Verified Talent. */
+.vg-ai { display:grid; gap:8px; margin:10px 0 4px; padding:10px 12px; border:1px solid #ddd8ff; border-radius:14px; background:linear-gradient(180deg, #f8f7ff, #fff) }
+.vg-ai-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px 8px }
+.vg-ai-score { font-size:13px; font-weight:700; color:#463be6 }
+.vg-ai-test { font-size:10.5px; padding:1px 8px; letter-spacing:.03em; text-transform:uppercase }
+.vg-ai-note { margin-left:auto; font-size:11.5px; color:var(--muted) }
+.vg-ai-line { margin:0; font-size:12.5px; color:var(--ink) }
+.vg-ai-line b { color:#463be6 }
+.vg-ai-tags { display:flex; flex-wrap:wrap; gap:6px }
+.vg-ai-tag { font-size:11.5px; font-weight:550; padding:3px 10px; border-radius:999px; border:1px solid var(--line); color:var(--muted); background:#fff }
+.vg-ai-tag.is-hit { border-color:#c7c2ff; background:#eef0ff; color:#3b33c9 }
+.vg-ai-tag.is-near { border-style:dashed; border-color:#c7c2ff; color:#5b4cf0; cursor:help }
+.vg-talent-tags { align-items:center }
+.vg-talent-tags > small { font-size:11.5px; color:var(--muted); margin-right:2px }
+@media (max-width:560px) { .vg-ai-note { margin-left:0; flex-basis:100% } }
+
+/* Job posting tabs (Review Proposals, My Applications) */
+.vg-job-tabs { display:flex; gap:8px; margin:0 0 14px; padding:4px; overflow-x:auto; scrollbar-width:none; border-radius:14px; background:var(--panel); border:1px solid var(--line) }
+.vg-job-tabs::-webkit-scrollbar { display:none }
+.vg-job-tabs [role=tab] { flex:0 0 auto; display:inline-flex; align-items:center; gap:8px; max-width:260px; padding:8px 12px; border:0; border-radius:10px;
+  background:transparent; color:var(--muted); font:inherit; font-size:13px; font-weight:600; cursor:pointer; transition:background .2s ease, color .2s ease }
+.vg-job-tabs [role=tab]:hover { background:var(--bg); color:var(--ink) }
+.vg-job-tabs [role=tab][aria-selected=true] { background:var(--vg, #5b4cf0); color:#fff; box-shadow:0 4px 12px #5b4cf040 }
+.vg-job-tabs [role=tab]:focus-visible { outline:2px solid var(--vg, #5b4cf0); outline-offset:2px }
+.vg-job-tab-title { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-job-tab-badge { flex:none; min-width:20px; padding:1px 7px; border-radius:999px; background:var(--bg); color:var(--muted); font-size:11px; font-weight:700; text-align:center }
+.vg-job-tab-badge.violet { background:#eef2ff; color:#453ae0 }
+.vg-job-tab-badge.mint { background:#ecfdf3; color:#027a48 }
+.vg-job-tab-badge.gold { background:#fef6e0; color:#b54708 }
+.vg-job-tab-badge.red { background:#fef3f2; color:#b42318 }
+.vg-job-tabs [aria-selected=true] .vg-job-tab-badge { background:rgba(255,255,255,.22); color:#fff }
+[data-job-panel].is-shown { animation:vg-tab-in .22s ease }
+@keyframes vg-tab-in { from { opacity:0; transform:translateY(6px) } to { opacity:1; transform:none } }
+@media (prefers-reduced-motion: reduce) { [data-job-panel].is-shown { animation:none } .vg-job-tabs [role=tab] { transition:none } }
+@media (max-width:560px) { .vg-job-tabs [role=tab] { max-width:200px } }
+[data-job-panel][hidden] { display:none !important }
+.vg-page > .vg-job-tabs { margin-bottom:-12px }
+
+/* Wallet card, tidied: equal action row, status next to the buttons, consistent setup steps. */
+.vg-card.vg-wallet > .vg-wallet-actions { display:grid; grid-template-columns:repeat(auto-fit, minmax(0, 1fr)); gap:8px; margin-top:12px }
+.vg-card.vg-wallet > .vg-wallet-actions > .vg-btn { width:100%; min-width:0; justify-content:center; padding-top:9px; padding-bottom:9px; font-size:13px }
+.vg-card.vg-wallet .vg-wallet-unlink { color:#c2410c; border-color:#f3c9b5; background:#fff }
+.vg-card.vg-wallet .vg-wallet-unlink:hover { background:#fff4ee; border-color:#e9a585 }
+.vg-card.vg-wallet > .vg-wallet-more { display:grid; margin-top:8px }
+.vg-card.vg-wallet > .vg-wallet-more > .vg-btn { width:100%; justify-content:center; font-size:12.5px }
+.vg-card.vg-wallet > .vg-wallet-status { margin:10px 0 0; padding:9px 12px; border-radius:10px; background:#f4f3ff; border:1px solid #dedbff;
+  color:#3a33b3; font-size:12.5px; line-height:1.45; animation:vgStatusIn .2s ease-out }
+.vg-card.vg-wallet > .vg-wallet-status:empty { display:none }
+@keyframes vgStatusIn { from { opacity:0; transform:translateY(-3px) } to { opacity:1; transform:none } }
+.vg-wallet-setup { padding:12px 14px }
+.vg-wallet-setup h3 { font-size:13px; margin-bottom:10px }
+.vg-setup-done { margin:0 0 10px; padding-left:30px; position:relative; font-size:12px }
+.vg-wallet-setup ol { gap:10px }
+.vg-wallet-setup li { grid-template-columns:22px minmax(0,1fr); gap:2px 10px; font-size:12.5px }
+.vg-wallet-setup li>i { width:22px; height:22px; font-size:11px; margin-top:-1px; background:#fff }
+.vg-wallet-setup li.is-next>i { background:#463be6; border-color:#463be6; color:#fff }
+.vg-wallet-setup li>div { gap:6px 8px }
+.vg-wallet-setup li small { font-size:12px }
+.vg-wallet-setup li.is-next .vg-btn { margin-top:2px }
+.vg-wallet-setup li:not(.is-next)>div { align-items:center; min-height:22px }
+@media (prefers-reduced-motion: reduce) { .vg-card.vg-wallet > .vg-wallet-status { animation:none } }
+/* Connect dialog: the wallet choices come first (left on desktop), the MetaMask guide beside them. */
+.vg-modal.vg-cw .vg-cw-form > .vg-cw-body { grid-template-columns:minmax(0, 1.1fr) minmax(0, 1fr) }
+.vg-modal.vg-cw .vg-cw-body > .vg-cw-side { order:-1; align-content:start }
+.vg-modal.vg-cw .vg-cw-choice { padding:14px 16px; min-height:78px }
+.vg-modal.vg-cw .vg-cw-text b { font-size:14px }
+.vg-modal.vg-cw .vg-cw-progress { margin-top:4px }
+.vg-modal.vg-cw .vg-cw-lead { padding:10px 12px; border-radius:10px; background:#f7f7fb }
+@media (max-width:760px) { .vg-modal.vg-cw .vg-cw-form > .vg-cw-body { grid-template-columns:minmax(0, 1fr) } .vg-modal.vg-cw .vg-cw-choice { min-height:0; padding:12px 14px } }
+.vg-card.vg-wallet > .vg-wallet-more { justify-content:stretch; grid-template-columns:minmax(0, 1fr) }
+.vg-card.vg-wallet > .vg-wallet-more > [hidden] { display:none }
+
+/* Milestone buttons: one size and shape for every action on a milestone card. */
+.vg-milestone .vg-ms-actions .vg-btn, .vg-milestone > .vg-rowline.vg-between > .vg-btn, .vg-milestone .vg-rowline.vg-between > .vg-btn,
+.vg-milestone .vg-ms-controls .vg-submit-open {
+  min-height:40px; padding:0 18px; border-radius:12px; font-size:13.5px; font-weight:600; line-height:1.2;
+  display:inline-flex; align-items:center; justify-content:center; text-align:center; white-space:normal; gap:6px }
+.vg-milestone .vg-btn.light:not(.danger):not([aria-disabled]) { background:#fff; border:1px solid var(--line, #e7e4de); color:var(--ink, #17171c) }
+.vg-milestone .vg-btn.light:not(.danger):not([aria-disabled]):hover { border-color:#c7c2ff; background:#f7f6ff; color:#3a33b3 }
+.vg-milestone .vg-btn.light.danger { background:#fff; border:1px solid #f3c2c2; color:#b42318 }
+.vg-milestone .vg-btn.light.danger:hover { background:#fff3f2; border-color:#e99a9a }
+.vg-milestone .vg-btn[aria-disabled="true"] { background:transparent; border:1px dashed var(--line, #dcd8d0); color:var(--muted, #6b6b76);
+  font-weight:500; cursor:default; pointer-events:none }
+.vg-milestone .vg-ms-actions { gap:10px }
+.vg-milestone .vg-ms-actions .vg-btn:not(.light) { box-shadow:0 1px 2px #1111180f }
+@media (max-width:560px) {
+  .vg-milestone .vg-rowline.vg-between:has(> .vg-btn) { flex-wrap:wrap; gap:10px }
+  .vg-milestone .vg-rowline.vg-between:has(> .vg-btn) > .vg-btn { flex:1 1 100% }
+  .vg-milestone .vg-ms-actions .vg-btn { flex:1 1 100%; min-height:44px }
+}
+.vg-milestone .vg-btn[aria-disabled="true"] { color:#5b5b66; border-color:#cfcac0; background:#faf9f6; opacity:1 }
+/* Refund the client: a quieter outline next to Open a dispute, not pushed apart from it. */
+.vg-ms-controls .vg-ms-actions .vg-btn.vg-ms-refund { margin-right:0; color:#9a3412; border-color:#f1cfb6 }
+.vg-ms-controls .vg-ms-actions .vg-btn.vg-ms-refund:hover { background:#fff6ef; border-color:#e5a77c }
+.vg-ms-controls .vg-ms-actions:has(.vg-ms-refund) .vg-btn.danger.light:not(.vg-ms-refund) { margin-right:auto }
+.vg-ms-controls .vg-ms-actions:not(:has(.vg-btn:not(.light))) { justify-content:flex-start }
+@media (max-width:560px) { .vg-ms-controls .vg-ms-actions .vg-btn.vg-ms-refund { order:2 } }
+.vg-ms-controls .vg-ms-actions:has(.vg-ms-refund) .vg-btn.danger.light:not(.vg-ms-refund) { margin-right:0 }
+.vg-ms-controls .vg-ms-actions .vg-btn.vg-ms-refund { margin-right:auto }
+@media (max-width:560px) { .vg-ms-controls .vg-ms-actions .vg-btn.vg-ms-refund { margin-right:0 } }
+/* Escrow popups: a 5-second countdown bar along the bottom edge. */
+.vg-popup-bar { position:absolute; left:0; right:0; bottom:0; height:4px; background:#eceaf6; overflow:hidden; border-radius:0 0 22px 22px }
+.vg-popup-bar > i { display:block; height:100%; background:#463be6; transform-origin:left; transition:transform .1s linear }
+.flash.error .vg-popup-bar > i, dialog.is-error .vg-popup-bar > i { background:#d92d20 }
+.flash:has(.vg-popup-bar), dialog:has(> .vg-popup-bar) { position:fixed; overflow:hidden }
+@media (prefers-reduced-motion: reduce) { .vg-popup-bar > i { transition:none } }
+
+/* Milestone escrow summary: one row with View; the history opens in a popup. */
+.vg-ms-controls .work-escrow.vg-escrow-sum { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.vg-escrow-sum > div { display:grid; gap:2px; min-width:0 }
+.vg-escrow-sum > div > b { font-size:13.5px }
+.vg-escrow-sum > div > small { color:var(--muted, #6b6b76); font-size:12.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.vg-milestone .vg-escrow-sum > .vg-btn { flex:none; min-height:36px; padding:0 16px }
+.vg-history .vg-work { display:grid; gap:12px }
+.vg-hist-block { display:grid; gap:6px; padding:12px 14px; border:1px solid var(--line, #e7e4de); border-radius:14px; background:#fff }
+.vg-hist-block.is-gold { background:#fffaeb; border-color:#f5e0a3 }
+.vg-hist-block h3 { margin:0; font-size:13px; text-transform:none; letter-spacing:0 }
+.vg-hist-block h3 small { color:var(--muted, #6b6b76); font-weight:500 }
+.vg-hist-block p { margin:0; font-size:13.5px; line-height:1.55; white-space:pre-line; overflow-wrap:anywhere }
+.vg-timeline { list-style:none; margin:0; padding:0; display:grid }
+.vg-tl-row { display:grid; grid-template-columns:14px minmax(0,1fr) auto; gap:10px; padding:8px 0; position:relative }
+.vg-tl-row + .vg-tl-row { border-top:1px dashed var(--line, #e7e4de) }
+.vg-tl-dot { width:10px; height:10px; margin-top:4px; border-radius:50%; background:#463be6; box-shadow:0 0 0 3px #ecebff }
+.vg-tl-row:not(:first-child) .vg-tl-dot { background:#c7c2ff; box-shadow:none }
+.vg-tl-row > div { display:grid; gap:2px; min-width:0 }
+.vg-tl-row b { font-size:13px }
+.vg-tl-row small { font-size:12px; color:var(--muted, #6b6b76) }
+.vg-tl-hash a, .vg-tl-hash code { font-size:12px; color:#463be6; overflow-wrap:anywhere }
+.vg-tl-amount { font-size:12.5px; font-weight:600; white-space:nowrap; color:var(--ink, #17171c) }
+@media (max-width:560px) {
+  .vg-ms-controls .work-escrow.vg-escrow-sum { flex-wrap:wrap }
+  .vg-escrow-sum > div > small { white-space:normal }
+  .vg-milestone .vg-escrow-sum > .vg-btn { flex:1 1 100% }
+  .vg-tl-row { grid-template-columns:14px minmax(0,1fr) }
+  .vg-tl-amount { grid-column:2 }
+}
+.vg-history .vg-hist-block h3 { display:block } .vg-history .vg-hist-block h3 small { display:inline; font-size:12.5px }
+.vg-hist-block.is-missing { background:#f6f7fb; border-color:#e4e6ef }
+.vg-history .vg-hist-actions { justify-content:space-between }
+.vg-history .vg-hist-actions > .vg-btn.danger { margin-right:auto }
+/* Milestone action row: the main action on the far right, Request changes beside it; on phones the
+   main action comes first. Refund the client keeps the left side. */
+.vg-milestone .vg-ms-controls .vg-ms-actions { justify-content:flex-end }
+.vg-milestone .vg-ms-actions .vg-btn:not(.light) { min-width:220px }
+.vg-milestone .vg-submission-row > .vg-btn { min-height:36px; padding:0 16px; font-size:13px; border-radius:12px; background:#fff; border:1px solid var(--line, #e7e4de) }
+@media (max-width:560px) {
+  .vg-milestone .vg-ms-actions .vg-btn:not(.light) { order:-1; min-width:0 }
+}
+/* Sepolia wallet progress card (public/escrow-wallet.js): centered, under Privy's and MetaMask's windows. */
+dialog.vg-chain-box[open] { position:fixed; inset:0; margin:auto; z-index:900; width:min(440px, calc(100vw - 32px)); height:fit-content;
+  max-height:calc(100vh - 48px); overflow:hidden; padding:22px 24px 26px; border:1px solid var(--line, #e7e4de); border-radius:22px;
+  background:#fff; box-shadow:0 24px 60px #12101f33, 0 0 0 100vmax #120f1d40; display:grid; gap:10px; text-align:center;
+  animation:vgChainIn .18s ease-out }
+dialog.vg-chain-box .vg-form-head { display:block; margin:0 }
+dialog.vg-chain-box .vg-form-head small { display:block; color:#463be6; font-weight:700; font-size:11.5px; letter-spacing:.06em; text-transform:uppercase }
+dialog.vg-chain-box .vg-form-head h2 { margin:4px 0 0; font-size:18px }
+dialog.vg-chain-box p { margin:0; font-size:13.5px; line-height:1.55; color:var(--muted, #5b5b66) }
+dialog.vg-chain-box p:empty { display:none }
+dialog.vg-chain-box .vg-form-actions { display:flex; justify-content:center; margin-top:4px }
+dialog.vg-chain-box .vg-form-actions .vg-btn { min-width:120px; justify-content:center }
+dialog.vg-chain-box.is-error .vg-form-head small { color:#b42318 }
+@keyframes vgChainIn { from { opacity:0; transform:translateY(8px) scale(.98) } to { opacity:1; transform:none } }
+@media (prefers-reduced-motion: reduce) { dialog.vg-chain-box[open] { animation:none } }
+.vg-submission-buttons { display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end }
+.vg-milestone .vg-submission-buttons > .vg-btn { min-height:36px; padding:0 16px; font-size:13px; border-radius:12px; background:#fff; border:1px solid var(--line, #e7e4de) }
+.vg-milestone .vg-submission-buttons > .vg-changes-btn { background:#fffaeb; border-color:#f5e0a3; color:#92400e }
+.vg-milestone .vg-submission-buttons > .vg-changes-btn:hover { background:#fef3c7; border-color:#e9c46a; color:#78350f }
+@media (max-width:560px) { .vg-submission-row { flex-wrap:wrap; gap:8px } .vg-submission-buttons { width:100% } .vg-milestone .vg-submission-buttons > .vg-btn { flex:1 1 0 } }
+.vg-milestone .vg-submission-buttons > .vg-btn.light.vg-changes-btn:not(.danger) { background:#fffaeb; border-color:#f5e0a3; color:#92400e }
+.vg-milestone .vg-submission-buttons > .vg-btn.light.vg-changes-btn:not(.danger):hover { background:#fef3c7; border-color:#e9c46a; color:#78350f }
+/* Requested changes popup: centered heading, note and Close button; the × stays in the corner. */
+dialog.vg-changes-card .vg-form-head { position:relative; justify-content:center; text-align:center; padding:0 40px }
+dialog.vg-changes-card .vg-form-head > div { width:100% }
+dialog.vg-changes-card .vg-form-head .vg-x { position:absolute; top:-4px; right:-4px }
+dialog.vg-changes-card .vg-hist-block p { text-align:center }
+dialog.vg-changes-card .vg-form-actions { justify-content:center }
+dialog.vg-changes-card .vg-form-actions .vg-btn { min-width:140px; justify-content:center }
+/* View work popup: titled sections, text left-aligned inside them, a link tile that never overflows. */
+dialog.vg-work-card .vg-work { display:grid; gap:10px; margin-top:4px }
+dialog.vg-work-card .vg-hist-block { text-align:left }
+dialog.vg-work-card .vg-hist-block p { text-align:left }
+dialog.vg-work-card .vg-hist-block h3 { font-size:12px; font-weight:700; color:var(--muted, #6b6b76); text-transform:uppercase; letter-spacing:.05em }
+dialog.vg-work-card .vg-form-head p { margin:2px 0 0; color:var(--muted, #6b6b76); font-size:13px }
+.vg-work-link { display:flex; align-items:center; gap:8px; min-width:0; padding:9px 12px; border-radius:10px; background:#f4f3ff;
+  border:1px solid #dedbff; color:#3a33b3; font-weight:600; font-size:13px; text-decoration:none }
+.vg-work-link:hover { background:#ecebff; border-color:#c7c2ff }
+.vg-work-link > span:last-child { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+dialog.vg-work-card .vg-form-actions { margin-top:6px }
+/* Confirmation popup: centered, icon on top, tone follows the action. */
+dialog.vg-confirm { width:min(420px, calc(100vw - 32px)); padding:28px 26px 22px; border-radius:22px; text-align:center; position:fixed; inset:0; margin:auto; height:fit-content }
+dialog.vg-confirm[open] { display:grid; justify-items:center; gap:8px; animation:vgChainIn .18s ease-out }
+dialog.vg-confirm > .vg-x { position:absolute; top:14px; right:14px }
+.vg-confirm-icon { display:grid; place-items:center; width:48px; height:48px; border-radius:50%; font-size:22px; font-weight:800; background:#ecebff; color:#463be6; margin-bottom:4px }
+dialog.vg-confirm.is-danger .vg-confirm-icon { background:#fef2f2; color:#b91c1c }
+.vg-confirm-label { display:inline-block; padding:4px 11px; border-radius:20px; font-size:11px; font-weight:600; background:#ecebff; color:#463be6 }
+dialog.vg-confirm.is-danger .vg-confirm-label { background:#fef2f2; color:#b91c1c }
+dialog.vg-confirm h2 { margin:4px 0 0; font-size:20px }
+dialog.vg-confirm p { margin:0; color:var(--muted, #5b5b66); font-size:14px; line-height:1.55; max-width:340px }
+dialog.vg-confirm .vg-form-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; width:100%; margin-top:12px }
+dialog.vg-confirm .vg-form-actions .vg-btn { width:100%; min-height:42px; justify-content:center; text-align:center; white-space:normal; line-height:1.2 }
+@media (max-width:420px) { dialog.vg-confirm .vg-form-actions { grid-template-columns:1fr } dialog.vg-confirm .vg-form-actions [data-confirm-ok] { order:-1 } }
+/* Wallet page: service fee notice. */
+.vg-wp-fee { display:flex; gap:14px; align-items:flex-start; background:#fffaeb; border:1px solid #f5e0a3 }
+.vg-wp-fee-icon { flex:none; display:grid; place-items:center; width:40px; height:40px; border-radius:12px; background:#fef3c7; color:#92400e; font-weight:800; font-size:18px }
+.vg-wp-fee > div { display:grid; gap:4px; min-width:0 }
+.vg-wp-fee b { font-size:14.5px; color:#78350f }
+.vg-wp-fee p { margin:0; font-size:13px; line-height:1.55; color:#6b4e16 }
+.vg-wp-fee .vg-wp-fee-eg { margin-top:2px; padding:7px 10px; border-radius:10px; background:#fff; border:1px dashed #f0d48a; font-size:12.5px }
+.vg-wp-fee .vg-wp-fee-eg b { font-size:12.5px }
+.vg-card.vg-wp-fee { display:flex; flex-direction:row; gap:14px; align-items:flex-start; padding:16px 18px }
+
+/* My Projects: project history popup (project-history.js) */
+.vg-project-history { width:min(640px, calc(100vw - 32px)) }
+.vg-project-history .vg-form-head p { margin:4px 0 0; color:var(--muted, #6b6b76); font-size:13px }
+.vg-project-history .vg-form-head h2 { overflow-wrap:anywhere }
+.vg-ph-steps { display:grid; gap:12px; margin:14px 0 4px }
+.vg-ph-step { border:1px solid var(--line, #e6e2d9); border-radius:14px; padding:14px 16px; background:#fff; display:grid; gap:10px; min-width:0 }
+.vg-ph-step-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; min-width:0 }
+.vg-ph-step-head b { flex:1 1 200px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:15px }
+.vg-ph-step-head small { font-weight:700; color:#2f2f3a }
+.vg-ph-item { border-radius:10px; background:#faf9f6; padding:10px 12px; min-width:0 }
+.vg-ph-item h4 { margin:0 0 4px; font-size:12px; letter-spacing:.04em; text-transform:uppercase; color:#6b6b76 }
+.vg-ph-item h4 small { text-transform:none; letter-spacing:0; font-weight:500 }
+.vg-ph-item p { margin:0; font-size:14px; line-height:1.55; white-space:pre-line; overflow-wrap:anywhere }
+.vg-ph-item .vg-work-link, .vg-ph-item .vg-files { margin-top:8px }
+.vg-ph-item.is-gold { background:#fff8e6 }
+.vg-ph-item.is-red { background:#fff1f0 }
+.vg-ph-step > .vg-hint { margin:0 }
+.vg-ph-tx summary { cursor:pointer; font-weight:600; font-size:14px; color:#4338ca }
+.vg-ph-tx .vg-timeline { margin-top:10px }
+.vg-project .vg-rowline > .vg-btn[data-dialog^="project-"] { white-space:nowrap }
+.vg-ph-item h4 small { display:inline; font-size:12px } .vg-project-history .vg-form-actions { justify-content:center; margin-top:14px }

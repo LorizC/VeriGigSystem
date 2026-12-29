@@ -48,7 +48,7 @@ async function load(config, { q = "", category = "", projects = [] } = {}) {
   const owners = [...new Set(rows.map(r => r.owner))].filter(id => mongoose.isObjectIdOrHexString(id));
   const [people, docs, ratings] = await Promise.all([
     mongoose.model("User").find({ _id: { $in: owners }, role: "freelancer", suspended: { $ne: true } })
-      .select("name username city privacy bookable jobSkills").lean(),
+      .select("name username city privacy bookable").lean(),
     Credential.find({ _id: { $in: rows.map(r => r.credential).filter(id => mongoose.isObjectIdOrHexString(id)) },
       status: "Verified", $or: [{ expires: null }, { expires: { $gt: now } }] }).select("owner title badge").lean(),
     bookings.ratingRows(mongoose.model("Job"), owners, false),
@@ -70,8 +70,8 @@ async function load(config, { q = "", category = "", projects = [] } = {}) {
     const rating = prefs.rating ? stars.get(row.owner) : null;
     const shown = categories.includes(row.category) ? row.category : "Other";
     counts[shown] = (counts[shown] || 0) + 1;
-    // The offering's own skill tags (offerings.js), plus profile skills and skills named in its text.
-    const have = [...new Set([...tags(row.skills), ...tags(person.jobSkills), ...skillsIn(row.title + " " + (row.description || ""))])];
+    // The offering's own skill tags (offerings.js), plus skills named in its text.
+    const have = [...new Set([...tags(row.skills), ...skillsIn(row.title + " " + (row.description || ""))])];
     const match = wanted.length ? (q ? score(wanted.flat(), have) : Math.max(...wanted.map(need => score(need, have)))) : null;
     offerings.push({
       id: String(row._id), owner: row.owner, name, initials: initials(prefs.name ? person.name : ""),

@@ -2,7 +2,7 @@ const pages = {
   gigs: ["Find gigs", "search"], projects: ["My projects", "Projects"],
   earnings: ["Earnings", "wallet"], credentials: ["Credentials", "shield"],
   skills: ["My Skills", "list"], "edit-profile": ["Edit Freelancer Profile", "profile"], preview: ["Public Preview", "profile"],
-  wallet: ["MetaMask Payout Wallet", "wallet"],
+  wallet: ["Payout Wallet", "wallet"],
 };
 // Pages drawn by freelancer-pages.js from its own data.
 const custom = ["skills", "edit-profile", "preview", "wallet"];
@@ -35,12 +35,14 @@ const projectGroups = {
 
 async function projects(Job, user, query, page) {
   const status = Object.hasOwn(projectGroups, query.status) ? query.status : "";
-  const scope = { worker: user.id, state: { $nin: ["Assigned", "Requested"] } };
+  // Bookings that ended before they started (expired, declined, withdrawn) are listed too, so they can be rated.
+  const scope = { $and: [{ $or: [{ worker: user.id }, { invited: user.id, bookingType: { $exists: true }, state: { $in: require("../drop").ended } }] }],
+    state: { $nin: ["Assigned", "Requested"] } };
   const filter = { ...scope };
   if (status) filter.state = { $in: projectGroups[status] };
   const search = require("../work-ui").searchFilter(filter, query.q, ["title", "skills"]);
   const [rows, states] = await Promise.all([
-    Job.find(filter).select("title state skills currency budget category city owner brief milestones bookingType parent clientRating chain createdAt updatedAt")
+    Job.find(filter).select("title state skills currency budget category city owner brief milestones bookingType parent clientRating chain createdAt updatedAt invited worker")
       .sort({ updatedAt: -1, _id: -1 }).skip((page - 1) * 10).limit(11).lean(),
     Job.aggregate([{ $match: scope }, { $group: { _id: "$state", n: { $sum: 1 } } }]),
   ]);
@@ -61,7 +63,8 @@ async function projects(Job, user, query, page) {
     row.project = { _id: head._id, title: head.title, clientRating: head.clientRating,
       dropped: !!head.drop?.agreedAt, rateable: head.clientRating == null && await drop.rateable(Job, head) };
   }
-  return { page, rows: rows.slice(0, 10), more: rows.length > 10, status, search, counts, profiles };
+  const history = await require("../project-history").load(Job, rows.slice(0, 10));
+  return { page, rows: rows.slice(0, 10), more: rows.length > 10, status, search, counts, profiles, history };
 }
 
 function render(context, tools = {}) {

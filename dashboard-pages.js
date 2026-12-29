@@ -42,7 +42,7 @@ function navigation(user) {
     overview: pages.overview, "job-posting": ["Job Posting", "plus"], postings: ["My Projects", "list"], applicants: ["Proposals", "people"], talent: ["Find Talent", "search"],
     contracts: ["Escrow", "wallet"], bookings, spending: ["Spending", "Reports"],
     inbox: ["Messages", "chat"], "my-log": pages["my-log"], account: pages.account, preferences: pages.preferences,
-    preview: ["Public Preview", "profile"], "edit-profile": ["Edit Client Profile", "profile"], wallet: ["MetaMask Funding Wallet", "wallet"],
+    preview: ["Public Preview", "profile"], "edit-profile": ["Edit Client Profile", "profile"], wallet: ["Funding Wallet", "wallet"],
   });
   if (user.role === "client") return Object.entries({
     overview: pages.overview, postings: ["My job postings", "list"], applicants: ["Applicants", "people"],

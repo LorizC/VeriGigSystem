@@ -114,7 +114,7 @@ function selfView(user) {
   return {
     id: user.id, side: "freelancer", bookable: !!user.bookable, audience: prefs.audience,
     name: prefs.name ? user.name : handle || "Freelancer", handle: prefs.name ? handle : "",
-    city: prefs.city ? user.city : "", jobSkills: prefs.skills ? user.jobSkills : "",
+    city: prefs.city ? user.city : "", jobSkills: "",
     showRating: !!prefs.rating, showHistory: prefs.history === true, showCredentials: prefs.credentials !== false,
     photo: prefs.photo ? user.profilePhoto : "", headline: user.headline || "", bio: user.bio || "",
     availability: user.availability || "", rate: user.rate || 0,
@@ -173,6 +173,7 @@ async function load({ Job, user, section, query, config, market, session }) {
   }
   if (section === "preview") {
     const view = selfView(user);
+    view.jobSkills = (await offerings.skillTags([user.id])).get(String(user.id)) || "";
     const [pub, history] = await Promise.all([publicData(Job, view, null),
       view.showHistory ? require("./bookings").workHistory(Job, user.id, false, query.historyPage, view.showRating) : null]);
     return { ...base, view, pub, history };
@@ -241,16 +242,15 @@ function profileFields(body, config) {
   const names = nameFields(body);
   if (typeof names === "string") return names;
   const { firstName: first, lastName: last } = names;
-  const headline = text(body.headline, 80), bio = text(body.bio, 500), skills = text(body.skills, 250);
+  const headline = text(body.headline, 80), bio = text(body.bio, 500);
   if (headline === null) return "Keep your headline to 80 characters.";
   if (bio === null) return "Keep your bio to 500 characters.";
-  if (skills === null) return "Keep your skill tags to 250 characters in total.";
   if (body.availability && !availabilities.includes(body.availability)) return "Choose an availability option.";
   const rate = typeof body.rate === "string" ? body.rate.trim() : "";
   if (rate && (!/^[1-9]\d{0,8}$/.test(rate) || +rate > config.maxBudget))
     return `Enter a starting rate in whole ${config.currency} up to ${config.maxBudget.toLocaleString("en-PH")}, or leave it blank.`;
-  const tags = [...new Set(list(skills).map(tag => tag.slice(0, 40)))].slice(0, 15).join(", ");
-  const set = { firstName: first, lastName: last, name: first + " " + last, headline, bio, jobSkills: tags };
+  // Skill tags now come from skill offerings (My Skills), so the profile no longer saves its own.
+  const set = { firstName: first, lastName: last, name: first + " " + last, headline, bio };
   const unset = {};
   if (rate) set.rate = +rate; else unset.rate = 1;
   if (body.availability) set.availability = body.availability; else unset.availability = 1;
@@ -294,6 +294,30 @@ const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 
 // Freelancer cards show no balances or recent activity (those live on the Wallet page); `link`
 // adds a pointer there. Client cards keep their balance line.
+// One "AI match" panel for Find Client Projects and Find Verified Talent. Scores come from the skill
+// model (skill-match.js: IDF-weighted skill similarity, plus the learned related-skills model, which is
+// TESTING ONLY, NOT FINAL, hence the Test label). Tags: ✓ exact match, ≈ covered by a related skill
+// (named in the tooltip), plain: not covered.
+function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI match", whose = "your" }) {
+  const { relatedTo } = require("./skill-match");
+  const key = s => s.trim().toLowerCase();
+  const own = new Set(have.map(key));
+  const wanted = [...new Set(need.map(key))].filter(Boolean);
+  const exact = wanted.filter(s => own.has(s));
+  const near = new Map(relatedTo([...own], wanted).map(r => [r.skill, r.via]));
+  const tag = s => exact.includes(s) ? `<span class="vg-ai-tag is-hit">✓ ${esc(pretty(s))}</span>`
+    : near.has(s) ? `<span class="vg-ai-tag is-near" title="Related to ${whose} ${esc(pretty(near.get(s)))} skill">≈ ${esc(pretty(s))}</span>`
+    : `<span class="vg-ai-tag">${esc(pretty(s))}</span>`;
+  const order = [...exact, ...wanted.filter(s => near.has(s)), ...wanted.filter(s => !exact.includes(s) && !near.has(s))];
+  return `<div class="vg-ai">
+    <div class="vg-ai-head"><span class="vg-ai-score"><span aria-hidden="true">✦</span> ${score}% ${label}</span>
+      <span class="vg-pill gold vg-ai-test" title="The AI skill model is still being tested: scores may change.">Test</span>
+      <small class="vg-ai-note">${exact.length} of ${wanted.length} skills matched${near.size ? ` · ${near.size} related` : ""}</small></div>
+    ${line ? `<p class="vg-ai-line">${line}</p>` : ""}
+    ${order.length ? `<div class="vg-ai-tags">${order.map(tag).join("")}</div>` : ""}
+  </div>`;
+}
+
 // "Connect wallet" popup form (public/freelancer.js): pick MetaMask, the email wallet or continuing on a
 // phone; a progress bar follows Choose → Connect → Sign → Linked. The MetaMask setup guide folds away
 // below the choices and ticks itself off as MetaMask is found, unlocked and on the escrow network.
@@ -365,9 +389,10 @@ function walletCard(user, csrf, esc, { title = "Payout Wallet", id = "", client 
       <span class="vg-wallet-link-go" aria-hidden="true">→</span></a>` : ""}
     <div class="vg-wallet-actions${address ? " is-linked" : ""}">
       <button type="button" class="vg-btn${address ? " light" : ""}" data-wallet-open>${address ? "Change wallet" : "Connect wallet"}</button>
+      ${address ? '<button type="button" class="vg-btn light vg-wallet-unlink" data-wallet="unlink">Disconnect</button>' : ""}
     </div>
-    ${actions || address ? `<div class="vg-wallet-more">${actions}${address ? '<button type="button" class="vg-wallet-text danger" data-wallet="unlink">Disconnect</button>' : ""}</div>` : ""}
-    <p class="vg-hint" role="status" data-wallet-status></p>
+    <p class="vg-hint vg-wallet-status" role="status" data-wallet-status></p>
+    ${actions ? `<div class="vg-wallet-more">${actions}</div>` : ""}
     ${connectDialog({ client, change: !!address })}
   </article>`;
 }
@@ -519,10 +544,9 @@ function editProfile(ctx) {
   const docs = extra.credentials;
   const verifiedDocs = docs.filter(doc => doc.status === "Verified").length;
   const pending = docs.filter(doc => doc.status === "Pending").length;
-  const tags = list(user.jobSkills || "");
   const field = (label, input, hint = "") => `<label>${label}${input}${hint ? `<span class="vg-hint">${hint}</span>` : ""}</label>`;
   return `<section class="vg-home vg-page">
-    ${intro("Edit Freelancer Profile", "Keep your bio, skills, and starting rate up to date for better AI matches.", "",
+    ${intro("Edit Freelancer Profile", "Keep your name, bio and starting rate up to date. AI matching uses the skill tags on your skill offerings.", "",
       '<a class="vg-btn light" href="/dashboard/account">← Back to Profile</a>')}
     <div class="vg-columns">
       <form class="vg-card vg-form" id="freelancer-profile" method="post" action="/dashboard/profile">
@@ -548,15 +572,6 @@ function editProfile(ctx) {
           ${field("Contact Number", `<input name="contactPhone" type="tel" inputmode="numeric" minlength="11" maxlength="11" pattern="${phonePattern.source}" placeholder="09123456789" value="${esc(user.contactPhone || "")}">`, "Exactly 11 digits. Privacy settings control who sees it.")}
         </div>
         ${field("Short Bio", `<textarea name="bio" rows="3" maxlength="500" placeholder="What do you build, and how do you work with clients?">${esc(user.bio || "")}</textarea>`)}
-        <div class="vg-tags-field" id="skills">
-          <span class="vg-label" id="tags-label">Skill Tags (Used for AI Recommendations)</span>
-          <input type="hidden" name="skills" value="${esc(tags.join(", "))}">
-          <div class="vg-rowline" role="group" aria-labelledby="tags-label" data-tags>
-            ${tags.map(tag => `<button type="button" class="vg-tag" data-tag="${esc(tag)}" aria-label="Remove ${esc(tag)}">${esc(tag)} ×</button>`).join("")}
-            <span class="vg-tag-add"><input type="text" maxlength="40" placeholder="+ Add Skill" aria-label="Add a skill tag" enterkeyhint="done"></span>
-          </div>
-          <span class="vg-hint">Press Enter or comma to add a tag. Up to 15 tags.</span>
-        </div>
         <p class="vg-hint" role="status" data-form-status></p>
         <div class="vg-form-actions"><a class="vg-btn light" href="/dashboard/account">Cancel</a><button class="vg-btn">Save Profile Changes</button></div>
       </form>
@@ -716,9 +731,13 @@ function skills(ctx) {
 }
 
 function confirmDialog() {
-  return `<dialog class="vg-modal" id="vg-confirm" aria-labelledby="vg-confirm-title">
-    ${pill("Please confirm", "red")}<h2 id="vg-confirm-title">Are you sure?</h2><p data-confirm-text></p>
-    <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button type="button" class="vg-btn danger-solid" data-confirm-ok>Confirm</button></div>
+  // public/freelancer.js fills in the question, and the button label and tone from the button pressed.
+  return `<dialog class="vg-modal vg-confirm" id="vg-confirm" aria-labelledby="vg-confirm-title" aria-describedby="vg-confirm-text">
+    <button type="button" class="vg-x" data-close aria-label="Close">×</button>
+    <span class="vg-confirm-icon" aria-hidden="true" data-confirm-icon>!</span>
+    <span class="vg-confirm-label" data-confirm-label>Please confirm</span>
+    <h2 id="vg-confirm-title">Are you sure?</h2><p id="vg-confirm-text" data-confirm-text></p>
+    <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button type="button" class="vg-btn" data-confirm-ok>Confirm</button></div>
   </dialog>`;
 }
 
@@ -747,14 +766,19 @@ function board(ctx, icon) {
     const own = job.applications.some(a => a.applicant === user.id);
     const report = job.reports?.find(r => r.reporter === user.id);
     const saved = user.savedGigs?.includes(id);
+    const skills = list(job.skills || "");
+    // With an AI score, the project's skills show inside the AI match panel; otherwise in the tag row.
+    const ai = score ? aiMatch({ score, esc, need: skills, have: b.fromOfferings || [],
+      line: b.fits.has(id) ? `Fits your offering <b>${esc(b.fits.get(id))}</b>` : "Matched on your offering tags" }) : "";
+    const shown = score ? [] : skills.slice(0, 4);
     return `<article class="vg-card vg-project">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
-        ${score ? pill(score + "% AI Match", "violet") : ""}${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div>
+        ${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div>
       <p class="vg-brief">${esc(job.brief || "")}</p>
-      ${b.fits.has(id) ? `<p class="vg-fit">Fits your offering: <b>${esc(b.fits.get(id))}</b></p>` : ""}
-      <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}
-        <small>· ${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
+      ${ai}
+      <div class="vg-rowline"><div class="vg-tags">${shown.map(s => pill(esc(s))).join("")}
+        <small>${shown.length ? "· " : ""}${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
         <form method="post" action="/dashboard/gigs">${hidden("csrf", csrf)}${hidden("gig", id)}${hidden("back", back)}
           <button class="vg-btn light" name="action" value="${saved ? "remove" : "save"}" aria-pressed="${!!saved}">${saved ? "Saved" : "Save"}</button></form>
@@ -769,7 +793,7 @@ function board(ctx, icon) {
   const radio = (name, val, label, current) => `<label class="vg-check"><input type="radio" form="board-filters" name="${name}" value="${val}" ${current === val ? "checked" : ""}>${label}</label>`;
   return `<section class="vg-home vg-page">
     ${intro("Find Client Projects", "Projects posted by clients, ranked by AI to match your verified skills &amp; credentials.", "",
-      b.matched ? "" : pill("Add skill tags to get AI matches", "gold"))}
+      b.matched ? "" : `<a class="vg-pill gold" href="/dashboard/skills">Add skill tags to your skill offerings to get AI matches →</a>`)}
     <form class="vg-card vg-search" id="board-filters" action="/dashboard/board" role="search">
       <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search projects by skill, keyword, or title (e.g. website, React, Figma)…" value="${esc(market.search)}">
       <button class="vg-btn">Search with AI</button>
@@ -786,11 +810,6 @@ function board(ctx, icon) {
           <label class="vg-check" title="The client has already deposited the first milestone into escrow."><input type="checkbox" form="board-filters" name="prefunded" value="1" ${b.prefunded ? "checked" : ""}>Escrow prefunded</label>
           <label class="vg-check" title="The budget is split into milestones, each funded and released on its own."><input type="checkbox" form="board-filters" name="milestones" value="1" ${b.milestoned ? "checked" : ""}>Milestone protected</label></fieldset>
         <fieldset><legend>Shortlist</legend><label class="vg-check"><input type="checkbox" form="board-filters" name="saved" value="1" ${b.saved ? "checked" : ""}>Saved projects only</label></fieldset>
-        <div class="vg-match-skills"><small>Matching on</small><p>${user.jobSkills ? esc(user.jobSkills) : b.fromOfferings.length ? "No profile skill tags." : "No skill tags yet."}</p>
-          <a class="vg-link" href="/dashboard/edit-profile#skills">Edit skill tags →</a>
-          ${b.fromOfferings.length ? `<small>From your live skill offerings</small><p>${esc(b.fromOfferings.map(pretty).join(", "))}</p>` : ""}
-          <a class="vg-link" href="/dashboard/skills">${b.fromOfferings.length ? "Edit offering tags →" : "Add tags to your skill offerings →"}</a>
-          <p class="vg-related-note">Related skills count partly toward your AI Match, so React helps on a JavaScript project. <span title="Experimental test model. Scores may be off.">Test · not final</span></p></div>
         ${config.requireCredential ? '<p class="vg-hint">A verified credential is required to apply.</p>' : ""}
         <button class="vg-btn light wide" form="board-filters" data-filter-submit>Apply filters</button>
       </div>
@@ -803,6 +822,20 @@ function board(ctx, icon) {
 }
 
 // My applications: each proposal the freelancer sent, with its status and the next step.
+// One tab per job posting above a list of job cards (Review Proposals, My Applications). Each card
+// becomes a tab panel; public/freelancer.js shows one at a time. Without scripts every card shows.
+// `badge(job)` returns { text, tone } for the small label on each tab.
+function jobTabs(rows, esc, badge, label = "Job postings") {
+  if (rows.length < 2) return { bar: "", panel: () => "" };
+  const bar = `<div class="vg-job-tabs" role="tablist" aria-label="${esc(label)}" data-job-tabs>
+    ${rows.map((job, index) => { const b = badge(job); return `<button type="button" role="tab" id="tab-job-${job._id}" aria-controls="job-${job._id}"
+      aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}" title="${esc(job.title)}">
+      <span class="vg-job-tab-title">${esc(job.title)}</span>${b ? `<span class="vg-job-tab-badge ${b.tone || ""}">${esc(b.text)}</span>` : ""}</button>`; }).join("")}
+  </div>`;
+  const panel = job => ` id="job-${job._id}" role="tabpanel" aria-labelledby="tab-job-${job._id}" data-job-panel`;
+  return { bar, panel };
+}
+
 function applications(ctx) {
   const { user, esc, config, market, csrf } = ctx;
   const currency = config.currency;
@@ -826,7 +859,7 @@ function applications(ctx) {
         <div class="vg-rowline">${answer("decline")}${answer("accept")}</div></div>`
       : offer?.state === "Accepted" ? `<div class="vg-offer-state mint"><b>✓ You accepted the client's offer · ${money(offer.amount, cur)} · ${esc(offer.timeline)}</b><small>Waiting for the client to hire.</small></div>`
       : offer?.state === "Declined" ? `<div class="vg-offer-state"><b>You declined the client's offer of ${money(offer.amount, cur)}</b><small>Your original proposal still stands.</small></div>` : "";
-    return `<article class="vg-card vg-project vg-application">
+    return `<article class="vg-card vg-project vg-application"${tabs.panel(job)}>
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
         ${status}</div>
@@ -841,9 +874,15 @@ function applications(ctx) {
       </div>
     </article>`;
   };
+  const tabs = jobTabs(market.rows, esc, job => {
+    const own = job.applications.find(a => a.applicant === user.id);
+    return job.worker === user.id ? { text: "Selected", tone: "mint" } : own?.status === "Rejected" ? { text: "Not selected", tone: "red" }
+      : own?.offer?.state === "Pending" && job.state === "Open" ? { text: "Offer", tone: "gold" } : job.state === "Open" ? { text: "Pending", tone: "" } : { text: "Closed", tone: "" };
+  }, "Your applications");
   return `<section class="vg-home vg-page">
     ${intro("My Applications", "Track the proposals you have sent and see which projects you were selected for.", "",
       '<a class="vg-btn" href="/dashboard/board">Find Projects</a>')}
+    ${tabs.bar}
     <div class="vg-feed">
       ${market.rows.map(card).join("") || `<article class="vg-card"><h2>No applications yet</h2><p class="vg-empty">Proposals you send from Find Projects appear here. <a href="/dashboard/board">Browse projects</a></p></article>`}
       ${market.page > 1 || market.more ? `<div class="vg-rowline vg-between">${market.page > 1 ? link(market.page - 1, "← Previous") : "<span></span>"}${market.more ? link(market.page + 1, "Next →") : ""}</div>` : ""}
@@ -853,6 +892,7 @@ function applications(ctx) {
 
 // My projects: every project the freelancer was hired for, filtered by status, with search.
 function projects(ctx, groups) {
+  const seen = new Set();
   const { esc, csrf, config, work } = ctx;
   const currency = config.currency;
   const { status, search, counts } = work;
@@ -870,7 +910,8 @@ function projects(ctx, groups) {
   // A milestone isn't rated on its own: its project is, once (see drop.js).
   const rate = job => job.parent ? (job.project?.clientRating != null ? `<small>Project rating · ★ ${esc(job.project.clientRating)}/5</small>`
       : job.project?.rateable ? rateButton({ ...job.project, title: job.project.title + " · whole project" }) : "")
-    : !["Completed", "Dropped"].includes(job.state) ? "" : job.clientRating != null ? `<small>Your rating · ★ ${esc(job.clientRating)}/5</small>` : rateButton(job);
+    : !["Completed", "Dropped"].includes(job.state) && !(job.bookingType && ["Expired", "Declined", "Withdrawn"].includes(job.state)) ? ""
+    : job.clientRating != null ? `<small>Your rating · ★ ${esc(job.clientRating)}/5</small>` : rateButton(job);
   const rateButton = job =>
     `<button class="vg-btn light" data-open="rate-${job._id}">Rate client</button>
     <dialog class="vg-modal" id="rate-${job._id}" aria-labelledby="rate-${job._id}-title"><h2 id="rate-${job._id}-title">Rate the client</h2>
@@ -894,7 +935,7 @@ function projects(ctx, groups) {
       ${job.brief ? `<p class="vg-brief">${esc(job.brief)}</p>` : ""}
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}</div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
-        ${view ? `<a class="vg-btn light" href="/dashboard/inbox?with=${job.owner}">Message</a>` : ""}${active ? '<a class="vg-btn" href="/dashboard/contracts">View in Escrow</a>' : rate(job)}
+        ${view ? `<a class="vg-btn light" href="/dashboard/inbox?with=${job.owner}">Message</a>` : ""}${require("./project-history").view(work.history, job, { esc, client: false, config, seen })}${active ? '<a class="vg-btn" href="/dashboard/contracts">View in Escrow</a>' : rate(job)}
       </div>
     </article>`;
   };
@@ -1241,4 +1282,4 @@ function member(ctx, icon) {
 }
 
 module.exports = { applyCard, bookingCard, escrowBoard, offerDetails, offerButton, escrowProjects, load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
-  walletCard, connectDialog, onchainRows, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };
+  walletCard, connectDialog, aiMatch, onchainRows, jobTabs, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };

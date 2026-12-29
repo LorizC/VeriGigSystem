@@ -24,6 +24,23 @@ function own(owner, filter = {}) {
   return Offering.find({ owner, ...filter }).sort({ state: 1, createdAt: -1 }).lean();
 }
 
+// A freelancer's skill tags are the tags of their live skill offerings (profile skill tags are no
+// longer used). Returns owner id → "Tag, Tag" with each tag once, in the order first used.
+async function skillTags(owners) {
+  const ids = [...new Set(owners.map(String))];
+  const result = new Map(ids.map(id => [id, ""]));
+  if (!ids.length) return result;
+  const rows = await Offering.find({ owner: { $in: ids }, state: "Live", skills: { $nin: [null, ""] } })
+    .select("owner skills").sort({ createdAt: -1 }).lean();
+  const seen = new Map();
+  for (const row of rows) {
+    const tags = seen.get(row.owner) || seen.set(row.owner, new Map()).get(row.owner);
+    for (const tag of list(row.skills || "")) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
+  }
+  for (const [owner, tags] of seen) result.set(owner, [...tags.values()].join(", "));
+  return result;
+}
+
 // Bookings record the offering they came from. A hire is a booking the freelancer accepted.
 async function hires(Job, ids) {
   if (!ids.length) return new Map();
@@ -89,4 +106,4 @@ async function submit(req, res) {
   return done("Skill offering published. It is now live and searchable.");
 }
 
-module.exports = { Offering, deliveries, plans, limit, own, hires, submit, validId, descriptionProblem, descriptionRules };
+module.exports = { Offering, deliveries, plans, limit, own, hires, skillTags, submit, validId, descriptionProblem, descriptionRules };

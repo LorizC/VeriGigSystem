@@ -112,7 +112,8 @@ async function matchSkills(user) {
   const offerings = await require("./offerings").Offering.find({ owner: user.id, state: "Live", skills: { $nin: [null, ""] } })
     .sort({ createdAt: 1 }).select("title skills").lean();
   const fromOfferings = [...new Set(offerings.flatMap(o => skillsOf(o.skills)))];
-  const skills = [...new Set([...skillsOf(user.jobSkills || ""), ...fromOfferings])];
+  // Matching uses the tags of the freelancer's live skill offerings only.
+  const skills = fromOfferings;
   return { skills, fromOfferings, offerings: offerings.map(o => ({ title: o.title, skills: skillsOf(o.skills) })) };
 }
 
@@ -273,15 +274,19 @@ async function submit(req, res) {
       fee: config.fee, milestones: input.milestones, expires: config.listingDays ? new Date(Date.now() + config.listingDays * day) : null,
       ...(wantsPrefund && { prefund: { amount: firstDeposit(input), at: new Date(), state: "Held" } }) });
     if (config.jobAlerts && config.recommendations) {
-      const candidates = await mongoose.model("User").find({ role: "freelancer", suspended: { $ne: true }, jobSkills: { $exists: true } }).select("jobSkills").lean();
-      for (const person of candidates) if (skillsOf(skills).some(skill => skillsOf(person.jobSkills).includes(skill)))
-        req.notify(String(person._id), "jobAlerts", "A new posting matches your skills. Check the job board.");
+      // Alerts go to freelancers whose live skill offerings share a tag with the posting.
+      const { Offering, skillTags } = require("./offerings");
+      const owners = await Offering.distinct("owner", { state: "Live", skills: { $nin: [null, ""] } });
+      const active = await mongoose.model("User").find({ _id: { $in: owners.filter(validId) }, role: "freelancer", suspended: { $ne: true } }).select("_id").lean();
+      const tags = await skillTags(active.map(person => String(person._id)));
+      for (const [person, own] of tags) if (skillsOf(skills).some(skill => skillsOf(own).includes(skill)))
+        req.notify(person, "jobAlerts", "A new posting matches your skills. Check the job board.");
     }
     return done("postings", wantsPrefund ? "Published and prefunded. Freelancers see it as Escrow Prefunded." : "Published on the freelancer job board.");
   }
   if (!validId(job)) return res.sendStatus(400);
   if (require("./drop").actions.includes(action)) return require("./drop").submit(Job, req, res, done);
-  if (action === "deliver" && role === "freelancer" && req.body.form === "submission") {
+  if (["deliver", "deliverDetails"].includes(action) && role === "freelancer" && req.body.form === "submission") {
     // The submission popup: a summary under the listing rules, an optional https link and files.
     const problem = require("./public/listing-rules").descriptionProblem(req.body.note || "", { min: 20, max: 1000 });
     if (problem) return res.status(400).send("Work summary: " + problem);
@@ -289,11 +294,17 @@ async function submit(req, res) {
     let url = null;
     try { url = link ? new URL(link) : null; } catch { return res.status(400).send("Work link: enter a full address starting with https://"); }
     if (url && (url.protocol !== "https:" || link.length > 300)) return res.status(400).send("Work link: enter a full address starting with https://");
-    if (req.body.confirm !== "on") return res.status(400).send("Confirm the delivery meets the milestone's acceptance criteria.");
+    if (action === "deliver" && req.body.confirm !== "on") return res.status(400).send("Confirm the delivery meets the milestone's acceptance criteria.");
     const attachments = require("./attachments");
     const files = attachments.ids(req.body.files);
     if (!files || !await attachments.unclaimed(id, files)) return res.status(400).send("Attach the files again: one of them is no longer available.");
-    if (!validId(job) || !await Job.exists({ _id: job, worker: id, state: { $in: ["In progress", "Revision requested"] } })) return res.status(409).send("This milestone can't be submitted right now. Refresh the page.");
+    // Also allowed once Submitted when the Sepolia sync recorded the step first (escrow-sync.js) and
+    // the details still have to be saved: the confirming pass of this submission, or Add work details.
+    const sync = require("./escrow-sync");
+    const ready = action === "deliverDetails" || req.body.tx
+      ? { $or: [{ state: { $in: ["In progress", "Revision requested"] } }, { state: "Submitted", delivery: sync.offchain }] }
+      : { state: { $in: ["In progress", "Revision requested"] } };
+    if (!validId(job) || !await Job.exists({ _id: job, worker: id, ...ready })) return res.status(409).send("This milestone can't be submitted right now. Refresh the page.");
     // A Sepolia prepare pass (escrow.js) saves nothing, so the files are claimed on the confirming pass.
     if (!req.body.prepare) await attachments.claim(id, files, job);
     req.delivery = { link: url ? url.href : "", files };
@@ -416,15 +427,21 @@ async function submit(req, res) {
     const field = client ? "rating" : "clientRating";
     // A multi-milestone project is rated once, on the project, after all its milestones finish or it
     // was dropped; its milestones aren't rated on their own (see drop.js).
-    const target = await Job.findOne({ _id: job, [client ? "owner" : "worker"]: id, [field]: null }).select("state parent").lean();
+    // An ended booking (expired, declined or withdrawn) has no worker yet, only the invited freelancer.
+    const { ended } = require("./drop");
+    const side = client ? { owner: id } : { $or: [{ worker: id }, { worker: null, invited: id, bookingType: { $exists: true }, state: { $in: ended } }] };
+    const target = await Job.findOne({ _id: job, ...side, [field]: null }).select("state parent bookingType invited worker").lean();
     if (!await require("./drop").rateable(Job, target)) return res.status(409).send("You can rate this project once it is completed or dropped.");
     // Check the sender's slot in the same write so simultaneous submissions cannot overwrite it.
-    Object.assign(filter, { [client ? "owner" : "worker"]: id, state: target.state, parent: null, [field]: null });
+    Object.assign(filter, { ...side, state: target.state, parent: null, [field]: null });
     update = { $set: { [field]: +req.body.rating } };
+    // Recording the freelancer lets the rating count on their profile, like any other rated work.
+    if (!target.worker && target.invited) update.$set.worker = target.invited;
     const review = client ? clean(req.body.review, 300) : "";
     if (review) update.$set.review = review;
     message = "Rating submitted and locked. Your work is complete.";
-    page = workspaceOn() ? (client ? "postings?status=completed#rating-" : "projects?status=completed#rating-") + job : "contracts?stage=finished#rating-" + job;
+    const tab = ended.includes(target.state) ? (client ? "closed" : "cancelled") : "completed";
+    page = workspaceOn() ? (client ? "postings" : "projects") + "?status=" + tab + "#rating-" + job : "contracts?stage=finished#rating-" + job;
     if (req.body.from === "dashboard") page = "";
   } else if (role === "moderator" && permissions.includes("reportedProjects") && action === "review") {
     if (!validId(report) || !reviewOptions.includes(outcome)) return res.sendStatus(400);
@@ -589,20 +606,39 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
   const expand = (label, content) => `<details><summary>${label}</summary>${content}</details>`;
   // What the freelancer handed in: summary, work link and files, with when it was sent.
   const submission = job => {
+    // Recorded by the Sepolia sync before the browser saved the details (escrow-sync.js).
+    if (job.delivery === require("./escrow-sync").offchain) {
+      const mine = !client && job.state === "Submitted";
+      return `<div class="vg-submission is-missing"><b>${job.state === "Submitted" ? "Submitted work" : "Last submission"}</b>
+        <div class="vg-submission-row"><small>${mine ? "Recorded on Sepolia. Add the work summary, link and files so the client can review it."
+          : "Recorded on Sepolia. The freelancer still needs to add the work details."}</small>
+        ${mine ? `<button type="button" class="vg-btn small" data-dialog="details-${job._id}">Add work details</button>` : ""}</div></div>
+        ${mine ? deliverDialog(job, true) : ""}`;
+    }
     const sent = job.deliveredAt || job.chain?.filter(tx => tx.action === "deliver").at(-1)?.at;
     const when = sent ? new Date(sent).toLocaleString(config.language, { timeZone: config.zone, dateStyle: "medium", timeStyle: "short" }) : "";
     const files = require("./attachments").links((job.deliveryFiles || []).map(id => market.files?.get(String(id))).filter(Boolean), esc, { from: client ? "Freelancer" : "You", about: job.title });
     const title = job.state === "Submitted" ? "Submitted work" : "Last submission";
+    // What the client asked to change: its own button beside View, opening a popup.
+    const changes = job.revision ? `<dialog class="vg-modal vg-card-form vg-deliver vg-changes-card" id="changes-${job._id}" aria-labelledby="changes-${job._id}-title">
+      <div class="vg-form-head"><div><small>${client ? "You asked for changes" : "Changes the client asked for"}</small><h2 id="changes-${job._id}-title">${esc(job.title)}</h2></div>
+        <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+      <div class="vg-work"><section class="vg-hist-block is-gold"><p>${esc(job.revision)}</p></section></div>
+      <div class="vg-form-actions"><button type="button" class="vg-btn" data-dismiss>Close</button></div>
+    </dialog>` : "";
     return `<div class="vg-submission"><b>${title}</b>
       <div class="vg-submission-row"><small>${when ? "Sent " + when : "Sent earlier"}</small>
-        <button type="button" class="vg-btn light small" data-dialog="work-${job._id}">View</button></div></div>
-    <dialog class="vg-modal vg-card-form vg-deliver" id="work-${job._id}" aria-labelledby="work-${job._id}-title">
+        <span class="vg-submission-buttons">${changes ? `<button type="button" class="vg-btn light small vg-changes-btn" data-dialog="changes-${job._id}">${client ? "Your requested changes" : "Requested changes"}</button>` : ""}
+        <button type="button" class="vg-btn light small" data-dialog="work-${job._id}">View</button></span></div></div>
+    ${changes}
+    <dialog class="vg-modal vg-card-form vg-deliver vg-changes-card vg-work-card" id="work-${job._id}" aria-labelledby="work-${job._id}-title">
       <div class="vg-form-head"><div><small>${title}</small><h2 id="work-${job._id}-title">${esc(job.title)}</h2>${when ? `<p>Sent ${when}</p>` : ""}</div>
         <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
       <div class="vg-work">
-        <h3>Work summary</h3><p>${esc(job.delivery)}</p>
-        ${job.deliveryLink ? `<h3>Work link</h3><a class="vg-submission-link" href="${esc(job.deliveryLink)}" target="_blank" rel="noopener noreferrer nofollow">↗ ${esc(job.deliveryLink.replace(/^https:\/\//, "").slice(0, 90))}</a>` : ""}
-        ${files ? `<h3>Files</h3>${files}` : ""}
+        <section class="vg-hist-block"><h3>Work summary</h3><p>${esc(job.delivery)}</p></section>
+        ${job.deliveryLink ? `<section class="vg-hist-block"><h3>Work link</h3><a class="vg-work-link" href="${esc(job.deliveryLink)}" target="_blank" rel="noopener noreferrer nofollow" title="${esc(job.deliveryLink)}">
+          <span aria-hidden="true">↗</span><span>${esc(job.deliveryLink.replace(/^https:\/\//, ""))}</span></a></section>` : ""}
+        ${files ? `<section class="vg-hist-block"><h3>Files</h3>${files}</section>` : ""}
       </div>
       <div class="vg-form-actions"><button type="button" class="vg-btn" data-dismiss>Close</button></div>
     </dialog>`;
@@ -674,11 +710,12 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
       <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button type="submit" class="vg-btn${danger ? " danger" : ""}">${esc(submit)}</button></div>
     </form></dialog>`;
   // The submission popup for a milestone in progress.
-  const deliverDialog = job => {
+  const deliverDialog = (job, details = false) => {
     const amount = new Intl.NumberFormat("en-PH", { style: "currency", currency: job.currency || config.currency || "PHP", maximumFractionDigits: 0 }).format(job.budget || 0);
-    return `<dialog class="vg-modal vg-card-form vg-deliver" id="deliver-${job._id}" aria-labelledby="deliver-${job._id}-title">
-    <div class="vg-form-head"><div><small>${job.state === "Revision requested" ? "Upload revised work" : "Upload deliverable"} &amp; request payout</small><h2 id="deliver-${job._id}-title">${esc(job.title)}</h2>
-      <p>The client reviews it, then approves to release the payment or asks for changes.</p></div>
+    const key = (details ? "details-" : "deliver-") + job._id;
+    return `<dialog class="vg-modal vg-card-form vg-deliver" id="${key}" aria-labelledby="${key}-title">
+    <div class="vg-form-head"><div><small>${details ? "Add work details" : `${job.state === "Revision requested" ? "Upload revised work" : "Upload deliverable"} &amp; request payout`}</small><h2 id="${key}-title">${esc(job.title)}</h2>
+      <p>${details ? "Your submission was recorded on Sepolia, but its summary, link and files didn't reach VeriGig. Add them so the client can review your work." : "The client reviews it, then approves to release the payment or asks for changes."}</p></div>
       <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
     <div class="vg-deal">
       <div><small>Locked in escrow</small><b>${esc(amount)}</b></div>
@@ -688,13 +725,13 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
     ${job.brief ? `<p class="vg-deal-brief">${esc(job.brief)}</p>` : ""}
     ${job.revision ? `<div class="vg-offer-state gold"><b>Changes the client asked for</b><small>${esc(job.revision)}</small></div>` : ""}
     <form method="post" action="/dashboard/jobs" class="vg-form">
-      ${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain?.length || 0)}${hidden("action", "deliver")}${hidden("form", "submission")}${hidden("return", "/dashboard/contracts")}
+      ${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain?.length || 0)}${hidden("action", details ? "deliverDetails" : "deliver")}${hidden("form", "submission")}${hidden("return", "/dashboard/contracts")}
       <label>Work summary<textarea name="note" rows="5" required maxlength="1000" data-listing-rules data-min="20" data-max="1000"
         placeholder="What you delivered, how it meets the milestone, and anything the client should check."></textarea></label>
       <label>Work link (optional)<input type="url" name="link" maxlength="300" pattern="https://.+" placeholder="https://drive.google.com/… or a live preview link"></label>
       ${require("./attachments").picker(esc, "Deliverable files (optional)", "screenshots, exports or documents")}
-      <label class="vg-check"><input type="checkbox" name="confirm" required> This delivery meets the milestone's acceptance criteria.</label>
-      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button type="submit" class="vg-btn">Request payout →</button></div>
+      ${details ? "" : `<label class="vg-check"><input type="checkbox" name="confirm" required> This delivery meets the milestone's acceptance criteria.</label>`}
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-dismiss>Cancel</button><button type="submit" class="vg-btn">${details ? "Save work details" : "Request payout →"}</button></div>
     </form></dialog>`;
   };
   const intro = {
@@ -759,12 +796,23 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
         hidden("report", r._id) + `<label>Outcome<select name="outcome" required><option value="">Choose outcome</option>
         ${reviewOptions.map(value => `<option>${value}</option>`).join("")}</select></label>`) :
         `<p>Reviewed ${r.reviewedAt.toLocaleString("en-PH", { timeZone: "Asia/Manila" })} (Manila)</p>`}</div>`).join("");
-    let body = `<div class="work-escrow">${escrow.history(job)}</div>`;
-    if (job.state === "Submitted") {
-      for (const [label, date] of [["Review", job.reviewDue], ["Dispute filing", job.disputeDue]]) {
-        if (date) body += `<p>${label} target · ${date.toLocaleString(config.language, { timeZone: config.zone })} (${config.zone})${date < new Date() ? " · Overdue" : ""}</p>`;
-      }
-    }
+    // One summary row; the transaction history and requested changes open in a popup.
+    const facts = [`${job.chain?.length || 0} ${job.chain?.length === 1 ? "transaction" : "transactions"}`,
+      job.revision ? (client ? "You asked for changes" : "Changes requested") : ""].filter(Boolean).join(" · ");
+    let body = job.chain?.length ? `<div class="work-escrow vg-escrow-sum"><div><b>${escrow.lockedLine(job)}</b><small>${facts}</small></div>
+      <button type="button" class="vg-btn light" data-dialog="history-${job._id}">View</button></div>
+      <dialog class="vg-modal vg-card-form vg-deliver vg-history" id="history-${job._id}" aria-labelledby="history-${job._id}-title">
+        <div class="vg-form-head"><div><small>Escrow history</small><h2 id="history-${job._id}-title">${esc(job.title)}</h2><p>${escrow.lockedLine(job)}</p></div>
+          <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+        <div class="vg-work">
+          <section class="vg-hist-block"><h3>Transaction history <small>· ${job.chain.length}</small></h3>
+            ${job.chain.at(-1)?.address ? `<p class="vg-hint">Contract <code title="${esc(job.chain.at(-1).address)}">${esc(job.chain.at(-1).address.slice(0, 10))}…${esc(job.chain.at(-1).address.slice(-6))}</code></p>` : ""}
+            <ol class="vg-timeline">${escrow.timeline(job)}</ol></section>
+        </div>
+        <div class="vg-form-actions vg-hist-actions"><!--dispute--><button type="button" class="vg-btn" data-dismiss>Close</button></div>
+      </dialog>` : `<div class="work-escrow"><p>No test deposit recorded.</p></div>`;
+    // The submitted work stays on the card, below the locked amount, with its own View.
+    if (job.delivery) body += submission(job);
     if (config.pauseEscrow) body += "<p>Escrow is paused. Disputes and evidence remain available.</p>";
     // Sepolia jobs: public/escrow-wallet.js finds this marker and sends the job's forms through MetaMask.
     const onchain = Boolean(job.network);
@@ -791,10 +839,8 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
     // The freelancer can hand the deposit back at any time before it is settled, even during a dispute.
     const refundForm = () => onchain && !client && !config.pauseEscrow && ["In progress", "Submitted", "Revision requested", "Disputed"].includes(job.state)
       ? `<form method="post" action="/dashboard/jobs">${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain.length)}${hidden("action", "refundByFreelancer")}
-        <button class="vg-btn light danger" data-confirm="Return the full ${esc(job.budget.toLocaleString(config.language))} vCRD deposit to the client? You won't be paid for this milestone, and this can't be undone.">Refund client</button></form>` : "";
-    if (["Disputed", "Resolved"].includes(job.state)) return body + disputeBox(job) + (job.state === "Disputed" ? refundForm() : "");
-    if (job.delivery) body += submission(job);
-    if (job.revision) body += `<div class="vg-offer-state gold"><b>${client ? "You asked for changes" : "Changes the client asked for"}</b><small>${esc(job.revision)}</small></div>`;
+        <button class="vg-btn light danger vg-ms-refund" data-confirm="Return the full ${esc(job.budget.toLocaleString(config.language))} vCRD deposit to the client? You won't be paid for this milestone, and this can't be undone.">↩ Refund the client</button></form>` : "";
+    if (["Disputed", "Resolved"].includes(job.state)) return body + disputeBox(job) + (job.state === "Disputed" && refundForm() ? `<div class="vg-ms-actions">${refundForm()}</div>` : "");
     // One row of actions; the longer ones open a popup form.
     const buttons = [], dialogs = [];
     const amount = new Intl.NumberFormat("en-PH", { style: "currency", currency: job.currency || config.currency || "PHP", maximumFractionDigits: 0 }).format(job.budget || 0);
@@ -813,14 +859,17 @@ function render({ market, user, section, csrf, esc, config, escrowParts }, cards
     if (onchain && !config.pauseEscrow && !client && job.state === "Submitted" && job.reviewDue && job.reviewDue <= new Date())
       buttons.push(`<form method="post" action="/dashboard/jobs">${hidden("csrf", csrf)}${hidden("job", job._id)}${hidden("block", job.chain.length)}${hidden("action", "claimAfterReview")}
         <button class="vg-btn" data-confirm="The client didn't respond within the review window. Collect ${esc(amount)} from escrow now?">Claim payment</button></form>`);
+    // Refund sits on the left with Open a dispute; the main action stays on the right.
     const refund = refundForm();
-    if (refund) buttons.push(refund);
+    if (refund) buttons.unshift(refund);
     if (job.state !== "Completed") {
-      buttons.unshift(`<button type="button" class="vg-btn light danger" data-dialog="dispute-${job._id}" data-dispute>Open a dispute</button>`);
+      // Open a dispute lives in the View (escrow history) popup, not the action row.
+      body = body.replace("<!--dispute-->", `<button type="button" class="vg-btn light danger" data-dialog="dispute-${job._id}" data-dispute>Open a dispute</button>`);
       dialogs.push(actionDialog(job, "dispute", "Open a dispute", `This freezes the ${esc(amount)} in escrow until a moderator settles it. Try messaging the other party first.`,
         "What went wrong", "Explain the issue for the other party and moderators.", "Freeze payment and open dispute", true));
     }
-    if (buttons.length) body += `<div class="vg-ms-actions">${buttons.join("")}</div>${dialogs.join("")}`;
+    if (buttons.length) body += `<div class="vg-ms-actions">${buttons.join("")}</div>`;
+    body += dialogs.join("");
     return body;
   }
   if (section === "contracts") {

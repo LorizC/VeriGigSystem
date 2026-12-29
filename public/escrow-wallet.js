@@ -33,11 +33,21 @@
   function status(text, { error = false, link = null } = {}) {
     if (!box) {
       box = document.createElement("dialog");
-      box.className = "vg-modal vg-card-form";
+      // Not a modal: a modal <dialog> sits in the browser's top layer, above Privy's and MetaMask's own
+      // windows. This card is centered with an ordinary z-index, so their confirm windows open over it.
+      box.className = "vg-modal vg-card-form vg-chain-box";
       box.setAttribute("aria-live", "polite");
       box.innerHTML = '<div class="vg-form-head"><div><small>Sepolia escrow</small><h2 data-chain-title></h2></div></div>' +
         '<p data-chain-text></p><p data-chain-link></p><div class="vg-form-actions"><button type="button" class="vg-btn" data-chain-close hidden>Close</button></div>';
+      box.insertAdjacentHTML("beforeend", '<span class="vg-popup-bar" aria-hidden="true"><i data-chain-bar></i></span>');
       box.querySelector("[data-chain-close]").onclick = () => box.close();
+      box.addEventListener("pointermove", event => {
+        const r = box.getBoundingClientRect();
+        if (event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom) box.dataset.paused = "1";
+        else delete box.dataset.paused;
+      });
+      box.addEventListener("pointerleave", () => { delete box.dataset.paused; });
+      box.addEventListener("close", () => clearInterval(box.timer));
       box.addEventListener("cancel", event => { if (box.dataset.busy) event.preventDefault(); });
       document.body.append(box);
     }
@@ -49,9 +59,31 @@
       const { href, text = "View the transaction on Etherscan ↗" } = typeof link === "string" ? { href: link } : link;
       slot.append(Object.assign(document.createElement("a"), { href, textContent: text, ...(href.startsWith("https://metamask.app.link/") ? {} : { target: "_blank", rel: "noopener noreferrer" }) }));
     }
-    box.querySelector("[data-chain-close]").hidden = !error;
+    box.querySelector("[data-chain-close]").hidden = false;
+    box.querySelector("[data-chain-close]").textContent = error ? "Close" : "Hide";
     if (error) delete box.dataset.busy; else box.dataset.busy = "1";
-    if (!box.open) box.showModal();
+    box.classList.toggle("is-error", error);
+    if (!box.open) box.show();
+    // Closes by itself after 5 seconds (paused while the pointer is on it), so it never covers the
+    // wallet's own confirm window for long. Each new step restarts the countdown.
+    clearInterval(box.timer);
+    const bar = box.querySelector("[data-chain-bar]");
+    let left = 50;
+    bar.style.transform = "scaleX(1)";
+    box.timer = setInterval(() => {
+      if (box.dataset.paused) return;
+      left -= 1;
+      bar.style.transform = `scaleX(${Math.max(0, left / 50)})`;
+      if (left <= 0) box.close();
+    }, 100);
+  }
+
+  // 7.3e-9 reads badly: show tiny amounts as "less than 0.000001 Sepolia ETH (free test ETH)".
+  function gasText(eth) {
+    const value = Number(eth);
+    if (!(value > 0)) return "free";
+    if (value < 0.000001) return "less than 0.000001 Sepolia ETH";
+    return `about ${value.toLocaleString(undefined, { maximumSignificantDigits: 2, maximumFractionDigits: 8 })} Sepolia ETH`;
   }
 
   function explain(error) {
@@ -118,7 +150,7 @@
       const check = await window.vgPreviewTransaction?.(data.get("csrf"), call);
       if (check && !check.ok) throw Error(check.reason || "The escrow contract would reject this transaction.");
       status((prep.fn === "fund" ? "Step 2 of 2: deposit the credits. " : "") + `Confirm the transaction in ${W()}.` +
-        (check?.costEth ? ` Estimated gas: about ${Number(check.costEth).toPrecision(2)} ETH.` : ""));
+        (check?.costEth ? ` Estimated gas: ${gasText(check.costEth)}.` : ""));
       const sentAt = Date.now();
       const tx = await signer.sendTransaction(call);
       hash = tx.hash;

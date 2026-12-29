@@ -115,8 +115,8 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
   const { stats, jobs, scores, steps, clients } = work;
   const { money, credits: amount, walletCard } = require("./freelancer-pages");
   const currency = config.currency;
-  const skills = list(user.jobSkills || "");
   const items = extra?.offerings || [];
+  const skills = [...new Set(items.flatMap(item => list(item.state === "Live" ? item.skills || "" : "")))];
   const client = job => esc(clients.get(job.owner)?.name || "Private client");
   const badge = work.verified ? '<a class="vg-pill mint" href="/dashboard/credentials">✓ Verified Credentials</a>' :
     credentialPanel ? '<a class="vg-pill gold credential-reminder" href="/credentials">Step 2 of 3 · Credential Verification Required</a>' :
@@ -142,12 +142,7 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
       ${config.requireCredential && !work.verified ? "" : require("./freelancer-pages").applyCard(job, { csrf, esc, config }, clients.get(job.owner)?.name || "Private client", "/dashboard")}
     </article>`;
   }).join("");
-  const tagCard = `<article class="vg-card vg-skills">
-    <div class="vg-rowline"><h2>Skill tags for AI matching</h2><button data-open="edit-skills">Edit tags →</button></div>
-    ${skills.length ? `<div class="vg-tags">${skills.map(skill => `<span class="vg-pill blue vg-skill-tag">${esc(skill)}</span>`).join("")}</div>` :
-      "<p>Add your skills to get personalized project recommendations.</p>"}
-  </article>`;
-  const offeringList = tagCard + `<article class="vg-card vg-skills">
+  const offeringList = `<article class="vg-card vg-skills">
     <div class="vg-rowline"><h2>My Published Skill Offerings</h2><a class="vg-link" href="/dashboard/skills">Manage all →</a></div>
     ${items.map(item => `<div class="vg-skill"><div><b>${esc(item.title)}</b>
         <small>Starting at ${money(item.price, currency)} · ${item.views} client ${item.views === 1 ? "view" : "views"} · ${item.hires} ${item.hires === 1 ? "booking" : "bookings"}</small></div>
@@ -213,11 +208,6 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
       })()}
       ${walletCard(user, csrf, esc, { title: "Payout Wallet" })}
     </div></div>
-    ${modal("edit-skills", "Manage my skill tags", hidden("action","skills") + hidden("source","overview") +
-      `<label>Your skill tags<input type="text" name="skills" maxlength="250" value="${esc(user.jobSkills || "")}" placeholder="Web design, React, Figma"
-        data-skill-options="${esc(JSON.stringify(require("./skill-catalog").skillOptions(config).options))}" ${require("./skill-catalog").skillOptions(config).free ? "data-skill-free" : ""}
-        data-skill-optional data-skill-placeholder="Choose your skills"></label>
-      <p>Used for AI recommendations. Your profile privacy settings control who can see them.</p>`, "Save skills")}
   </section>`;
 }
 

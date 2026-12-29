@@ -216,7 +216,9 @@
         if (data.lowGas) balances.append(" ", el("span", "Low gas", "vg-pill gold"));
         if (data.token) balances.append(" · Test credits: ", el("b", trim(data.token.balance) + " " + data.token.symbol));
         panel.append(balances);
-        if (data.lowGas) panel.append(el("p", "Add Sepolia ETH from a faucet before escrow transactions: each one needs a little gas.", "vg-hint"));
+        if (data.lowGas) panel.append(el("p", data.drip?.amount || emailKind()
+          ? "Escrow steps need a little Sepolia ETH for gas. Use Get free gas in the checklist above: VeriGig sends it to your wallet."
+          : "Add Sepolia ETH from a faucet before escrow transactions: each one needs a little gas.", "vg-hint"));
         if (panel.hasAttribute("data-balances-only")) {
           panel.hidden = false;
           return;
@@ -353,6 +355,13 @@
         if (pending === button) { pending = null; return; }
         event.preventDefault();
         confirmBox.querySelector("[data-confirm-text]").textContent = button.dataset.confirm;
+        // Red for destructive actions (refund, withdraw, delete…); indigo for approvals and payments.
+        const danger = button.matches(".danger, .danger-solid, .vg-ms-refund") || /delete|remove|withdraw|decline|reject|refund|disconnect|drop/i.test(button.textContent);
+        confirmBox.classList.toggle("is-danger", danger);
+        confirmBox.querySelector("[data-confirm-icon]").textContent = danger ? "!" : "✓";
+        const ok = confirmBox.querySelector("[data-confirm-ok]");
+        ok.textContent = button.textContent.replace(/\s+/g, " ").trim().replace(/^[✓↩]\s*/, "").slice(0, 40) || "Confirm";
+        ok.className = danger ? "vg-btn danger-solid" : "vg-btn";
         confirmBox.showModal();
         confirmBox.querySelector("[data-confirm-ok]").onclick = () => {
           confirmBox.close();
@@ -361,7 +370,8 @@
         };
       });
     }
-    confirmBox.querySelector("[data-close]").onclick = () => confirmBox.close();
+    for (const close of confirmBox.querySelectorAll("[data-close]")) close.onclick = () => confirmBox.close();
+    confirmBox.addEventListener("click", event => { if (event.target === confirmBox) confirmBox.close(); });
   }
 
   // Searching, filtering and paging replace only the list: the search box, chips and filters stay put,
@@ -985,4 +995,42 @@
     if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dialog.close();
   });
   dialog.addEventListener("close", () => body.replaceChildren());
+})();
+
+// ---------- Job posting tabs (Review Proposals, My Applications) ----------
+// One card shows at a time. The address keeps #job-<id>, so reloading or a link returns to that tab.
+(() => {
+  for (const bar of document.querySelectorAll("[data-job-tabs]")) {
+    const tabs = [...bar.querySelectorAll("[role=tab]")];
+    const panels = tabs.map(tab => document.getElementById(tab.getAttribute("aria-controls")));
+    const show = (index, focus = false, remember = true) => {
+      tabs.forEach((tab, i) => {
+        const on = i === index;
+        tab.setAttribute("aria-selected", String(on));
+        tab.tabIndex = on ? 0 : -1;
+        if (panels[i]) { panels[i].hidden = !on; panels[i].classList.toggle("is-shown", on); }
+      });
+      tabs[index].scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (focus) tabs[index].focus();
+      if (remember) history.replaceState(null, "", "#" + panels[index].id);
+    };
+    const fromHash = () => panels.findIndex(panel => panel && "#" + panel.id === location.hash);
+    // Acting on a card (reject, offer, accept…) reloads the page: come back to the same tab.
+    const key = "vg-job-tab:" + location.pathname;
+    const stored = () => panels.findIndex(panel => panel && panel.id === sessionStorage.getItem(key));
+    for (const panel of panels) panel?.addEventListener("submit", () => sessionStorage.setItem(key, panel.id), true);
+    const start = fromHash() >= 0 ? fromHash() : stored();
+    sessionStorage.removeItem(key);
+    show(Math.max(0, start), false, start >= 0);
+    tabs.forEach((tab, i) => tab.addEventListener("click", () => show(i)));
+    bar.addEventListener("keydown", event => {
+      const current = tabs.indexOf(document.activeElement);
+      if (current < 0) return;
+      const next = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      show((next + tabs.length) % tabs.length, true);
+    });
+    addEventListener("hashchange", () => { const i = fromHash(); if (i >= 0) show(i, false, false); });
+  }
 })();

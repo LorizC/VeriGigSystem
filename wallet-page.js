@@ -30,11 +30,24 @@ function movements(job) {
 }
 
 // limit: how many movements to keep (the page keeps 200, the dashboard card 5).
+// The service fee on freelancer payouts, in percent: the Sepolia contract's feePercent (read once and
+// kept), otherwise the fee the latest escrow recorded (set from System Settings when it was posted).
+let contractFee;
+async function feeRate(jobs) {
+  if (chain.enabled()) {
+    if (contractFee === undefined) contractFee = await chain.ready()
+      .then(({ escrow }) => escrow.feePercent()).then(Number).catch(() => null);
+    if (contractFee != null) return contractFee;
+  }
+  const recorded = jobs.find(job => job.chain?.[0]?.feePercent != null)?.chain[0].feePercent ?? jobs.find(job => job.fee != null)?.fee;
+  return Number(recorded || 0);
+}
+
 async function load(Job, user, limit = 200) {
   const client = user.role === "client";
   const side = client ? "owner" : "worker";
   const jobs = await Job.find({ [side]: user.id, "chain.0": { $exists: true } })
-    .select("title parent owner worker currency chain network clientWallet workerWallet state")
+    .select("title parent owner worker currency chain network clientWallet workerWallet state fee")
     .sort({ updatedAt: -1, _id: -1 }).limit(400).lean();
   const rows = jobs.flatMap(movements).sort((a, b) => new Date(b.at) - new Date(a.at) || b.index - a.index);
   const sum = kind => rows.filter(row => row.kind === kind).reduce((total, row) => total + row.amount, 0);
@@ -43,8 +56,9 @@ async function load(Job, user, limit = 200) {
   const names = await privacy.profiles(Job, user, people);
   const currency = jobs.find(job => job.currency)?.currency || "PHP";
   const onchainJobs = jobs.filter(job => job.network).length;
+  const fee = await feeRate(jobs).catch(() => 0);
   return {
-    client, currency, names, rows: rows.slice(0, limit), total: rows.length, onchainJobs,
+    client, currency, names, rows: rows.slice(0, limit), total: rows.length, onchainJobs, fee,
     sums: { locked, deposited: sum("deposit"), released: sum("release"), refunded: sum("refund"),
       deposits: rows.filter(row => row.kind === "deposit").length, releases: rows.filter(row => row.kind === "release").length,
       refunds: rows.filter(row => row.kind === "refund").length,
@@ -213,6 +227,18 @@ function render(ctx) {
   const steps = client
     ? ["Link MetaMask and switch it to Sepolia.", "Hire a freelancer: each milestone gets its own escrow deal.", "Fund a milestone: your test credits lock in the escrow contract.", "Approve the work: the contract releases the credits to the freelancer."]
     : ["Link MetaMask so clients can see your payout address.", "A client hires you and funds a milestone in escrow.", "Submit your deliverable and request the payout.", "When the client approves, the contract releases the credits to this wallet."];
+  // The service fee VeriGig keeps from each payout, with a worked example.
+  const fee = Number(data.fee) || 0;
+  const example = 10000, net = example * (100 - fee) / 100;
+  const peso = value => new Intl.NumberFormat("en-PH", { style: "currency", currency, maximumFractionDigits: 0 }).format(value);
+  const feeNote = fee ? `<article class="vg-card vg-wp-fee vg-wp-rise" style="--i:1" role="note">
+    <span class="vg-wp-fee-icon" aria-hidden="true">%</span>
+    <div><b>${fee}% service fee on every payout</b>
+      <p>${client
+        ? `You deposit the full milestone amount. When you approve a milestone, the freelancer receives ${100 - fee}% and VeriGig keeps ${fee}% as its service fee. Refunds to you are never charged.`
+        : `When a client releases a milestone, VeriGig keeps ${fee}% as its service fee and the rest reaches your wallet. Refunds to the client aren't charged.`}</p>
+      <p class="vg-wp-fee-eg">${client ? "Example" : "Example"}: a ${peso(example)} milestone → <b>${peso(net)}</b> ${client ? "to the freelancer" : "to you"} · ${peso(example - net)} fee</p></div>
+  </article>` : "";
   const how = `<article class="vg-card vg-wp-rise" style="--i:9"><h2>How this wallet is used</h2>
     <ol class="vg-steps-list">${steps.map(step => `<li>${step}</li>`).join("")}</ol></article>`;
   const safety = `<article class="vg-card vg-wp-safety vg-wp-rise" style="--i:10"><h2>Stay safe</h2>
@@ -226,6 +252,7 @@ function render(ctx) {
     <div class="vg-columns">
       <div class="vg-wp-main">
         ${hero}
+        ${feeNote}
         <div class="vg-metrics">${metrics.join("")}</div>
         ${history}
         ${live}

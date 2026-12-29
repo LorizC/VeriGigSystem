@@ -45,9 +45,9 @@ const sidebarCategories = [
   ["Administration", ["access", "accounts", "users", "settings", "announcements"]],
   ["Moderation", ["cases", "queue", "verification", "guidance", "project-reports", "disputes"]],
   ["Security", ["auth-logs", "system-logs", "activity", "alerts"]],
-  ["Hiring", ["job-posting", "postings", "applicants", "talent"]],
+  ["Hiring", ["job-posting", "applicants", "talent"]],
   ["Find work", ["board", "applications"]],
-  ["Projects", ["projects", "contracts", "bookings", "spending"]],
+  ["Projects", ["postings", "projects", "contracts", "bookings", "spending"]],
   ["Freelancer tools", ["skills", "gigs", "earnings", "credentials"]],
   ["Personal", ["inbox", "my-log", "account", "preferences"]],
 ];
@@ -59,8 +59,8 @@ const workspaceHidden = { freelancer: ["account", "preferences", "credentials", 
 function personalExtras(section, mode) {
   const item = (href, glyph, label, current) => `<a href="${href}" ${current ? 'aria-current="page"' : ""}>${icon(glyph)}${label}</a>`;
   return item("/dashboard/account", "profile", "My Profile", ["account", "edit-profile", "preview"].includes(section)) +
-    (mode === "client" ? item("/dashboard/wallet", "wallet", "MetaMask Funding Wallet", section === "wallet") :
-      item("/dashboard/wallet", "wallet", "MetaMask Payout Wallet", section === "wallet") +
+    (mode === "client" ? item("/dashboard/wallet", "wallet", "Funding Wallet", section === "wallet") :
+      item("/dashboard/wallet", "wallet", "Payout Wallet", section === "wallet") +
       item("/credentials", "shield", "Verified Documents", false));
 }
 
@@ -193,15 +193,17 @@ function staffHeading(section, title, role, owner) {
 
 // Success and failure messages after a form post, as a popup that closes itself after
 // 10 seconds or when Continue is chosen. Without scripts the message stays inline.
-function flashPopup(message, tone, esc) {
+// On the Escrow pages the popup closes after 5 seconds and shows a countdown bar.
+function flashPopup(message, tone, esc, quick = false) {
   const error = tone === "error";
-  return `<dialog id="flash" class="flash ${error ? "error" : "success"}" aria-labelledby="flash-title" aria-describedby="flash-text" data-seconds="10">
+  return `<dialog id="flash" class="flash ${error ? "error" : "success"}" aria-labelledby="flash-title" aria-describedby="flash-text" data-seconds="${quick ? 5 : 10}"${quick ? " data-bar" : ""}>
     <span class="flash-icon" aria-hidden="true">${error ? "!" : "✓"}</span>
     <span class="flash-label">${error ? "Action required" : "Success"}</span>
     <h2 id="flash-title">${error ? "That didn’t go through" : "All set"}</h2>
     <p id="flash-text">${esc(message)}</p>
     <div class="flash-actions">
       <button type="button" data-flash-close autofocus>Continue</button></div>
+    ${quick ? '<span class="vg-popup-bar" aria-hidden="true"><i data-flash-bar></i></span>' : ""}
   </dialog>
   <noscript><p class="notice" role="status">${esc(message)}</p></noscript>`;
 }
@@ -304,7 +306,7 @@ ${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
   ${config.support ? `<p>Support · ${esc(config.support)}</p>` : ""}
   ${freelancer && section === "overview" ? "" : context.credentialPanel || ""}
   ${user.role === "moderator" && user.accessUntil ? `<p class="notice">Moderator access ends ${accessDate(user.accessUntil)} (Manila).</p>` : ""}
-  ${notice ? flashPopup(notice, context.noticeTone, esc) : ""}
+  ${notice ? flashPopup(notice, context.noticeTone, esc, section === "contracts") : ""}
   ${section === "account" ? freelancer ? require("./freelancer-pages").account(context, icon) :
     clientWs && context.extra?.sums ? require("./client-pages").account(context, icon) :
       staffChat ? require("./profile").staffAccount(context, icon, heading) : require("./profile").render(context, icon, heading) : pageContent(context)}
@@ -493,7 +495,7 @@ function accountMenu(pages, current, badges = {}) {
   for (const [title, keys] of categories) {
     const items = keys.filter(key => permitted.has(key)).map(key => item(url(key), permitted.get(key)[0], permitted.get(key)[1], badges[key] ? { badge: badges[key] } : {}));
     if (title === "Personal") items.unshift(item("/dashboard/account", "My Profile", "profile"),
-      item("/dashboard/wallet", "MetaMask Payout Wallet", "wallet"), item("/credentials", "Verified Documents", "shield"));
+      item("/dashboard/wallet", "Payout Wallet", "wallet"), item("/credentials", "Verified Documents", "shield"));
     if (items.length) groups.push({ title, items });
   }
   return { groups, settings: icon("settings"), logout: icon("logout"), chat: icon("chat"), bell: icon("bell") };

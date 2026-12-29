@@ -6,7 +6,7 @@ const Failure = mongoose.model("EscrowFailure", new mongoose.Schema({
 }));
 // create, claimAfterReview and refundByFreelancer exist only on the Sepolia contract (jobs with `network`).
 const actions = ["create", "fund", "deliver", "revise", "accept", "dispute", "evidence", "removeEvidence", "editDispute", "withdrawDispute", "dismiss", "recommend", "resolve", "claim", "unclaim",
-  "claimAfterReview", "refundByFreelancer"];
+  "claimAfterReview", "refundByFreelancer", "deliverDetails"];
 const active = ["In progress", "Submitted", "Revision requested"];
 const outcomes = { create: "Awaiting deposit", fund: "In progress", deliver: "Submitted", revise: "Revision requested",
   accept: "Completed", dispute: "Disputed", resolve: "Resolved", claimAfterReview: "Completed", refundByFreelancer: "Refunded" };
@@ -17,9 +17,11 @@ const labels = { create: "Contract created", claimAfterReview: "Auto-release", r
   migrateClose: "Older escrow contract closed", migrateFund: "Deposit re-locked in current contract", migrateDeliver: "Submission carried over" };
 // Parties' own dispute actions: evidence, and the opener editing or withdrawing the dispute.
 const partyDispute = ["evidence", "removeEvidence", "editDispute", "withdrawDispute"];
-const freelancerOnly = ["deliver", "claimAfterReview", "refundByFreelancer"];
+const freelancerOnly = ["deliver", "claimAfterReview", "refundByFreelancer", "deliverDetails"];
 const credits = value => (value / 100).toLocaleString("en-PH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const time = value => value.toLocaleString("en-PH", { timeZone: "Asia/Manila" });
+
+const onchainJob = record => Boolean(record.network);
 
 async function transition(Job, req, res, note, done) {
   const { id, role, permissions } = req.user;
@@ -43,6 +45,22 @@ async function transition(Job, req, res, note, done) {
   const length = record.chain?.length || 0;
   const state = record.state;
   const conflict = () => res.status(409).send("Escrow status changed or action unavailable. Refresh the page.");
+  // The Sepolia sync (escrow-sync.js) can record a signed submission before the browser confirms it,
+  // with a placeholder instead of the work summary, link and files, which only the browser has. Then
+  // the confirming pass, or Add work details later, fills them in. No escrow step is added.
+  const placeholder = require("./escrow-sync").offchain;
+  const last = record.chain?.at(-1);
+  const synced = action === "deliver" && onchainJob(record) && req.body.tx && !req.body.prepare && last?.action === "deliver"
+    && String(last.hash).toLowerCase() === String(req.body.tx).toLowerCase();
+  if ((synced || action === "deliverDetails") && state === "Submitted" && record.delivery === placeholder) {
+    if (!note) return res.sendStatus(400);
+    const saved = await Job.updateOne({ _id: record._id, worker: id, state: "Submitted", delivery: placeholder },
+      { $set: { delivery: note, deliveryLink: req.delivery?.link || "", deliveryFiles: req.delivery?.files || [] } });
+    if (!saved.modifiedCount) return conflict();
+    if (record.owner !== id) await req.notify(record.owner, "milestoneAlerts", "Submission details added for " + record.title);
+    return done("contracts", synced ? "Submission recorded." : "Work details added. The client can now view your submission.");
+  }
+  if (action === "deliverDetails") return conflict();
   if (block !== String(length)) return conflict();
   if (["deliver", "revise", "dispute", "evidence", "editDispute", "recommend"].includes(action) && !note)
     return res.sendStatus(400);
@@ -257,6 +275,26 @@ function history(job) {
       <p>Block hash · ${tx.blockHash}</p></div>`).join("")}</details>`;
 }
 
+// The milestone card's escrow history popup: one row per contract step, newest first.
+function timeline(job) {
+  const explorer = job.network ? require("./chain-escrow").explorerTx : () => null;
+  return [...(job.chain || [])].reverse().map(tx => {
+    const link = explorer(tx.hash);
+    const hash = String(tx.hash || "");
+    const amount = tx.released ? "Released " + credits(tx.released) : tx.refunded ? "Refunded " + credits(tx.refunded) : tx.locked ? "Locked " + credits(tx.locked) : "";
+    return `<li class="vg-tl-row"><span class="vg-tl-dot" aria-hidden="true"></span><div>
+      <b>${labels[tx.action] || tx.action}</b><small>${new Date(tx.at).toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" })} Manila · by the ${tx.role}${tx.block != null ? " · Block " + tx.block : ""}</small>
+      ${hash ? `<small class="vg-tl-hash">${link ? `<a href="${link}" target="_blank" rel="noopener noreferrer">Tx ${hash.slice(0, 10)}…${hash.slice(-6)} ↗</a>` : `<code title="${hash}">Tx ${hash.slice(0, 10)}…${hash.slice(-6)}</code>`}</small>` : ""}
+      </div>${amount ? `<span class="vg-tl-amount">${amount}</span>` : ""}</li>`;
+  }).join("");
+}
+const lockedLine = job => {
+  const last = job.chain?.at(-1);
+  if (!last) return "No test deposit recorded";
+  return last.locked ? "Locked · " + credits(last.locked) + " test credits"
+    : "Released · " + credits(last.released) + " · Refunded · " + credits(last.refunded) + " test credits";
+};
+
 function split(job, percent) {
   const fee = Math.floor(job.budget * percent * (job.chain[0].feePercent || 0) / 100);
   return `Freelancer ${percent}% (net ${credits(job.budget * percent - fee)}) · Fee ${credits(fee)} · Client ${100 - percent}% (${credits(job.budget * (100 - percent))})`;
@@ -354,4 +392,4 @@ function render(data, user, csrf, esc, cards) {
       ${more ? `<a href="${url(status, page + 1)}">Next</a>` : ""}</div></section>`;
 }
 
-module.exports = { actions, transition, load, history, details, render, migrate };
+module.exports = { actions, transition, load, history, timeline, lockedLine, details, render, migrate };

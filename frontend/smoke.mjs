@@ -157,23 +157,10 @@ try {
   await page.click('#menu')
   await page.locator('#sidebar a[href="/dashboard/account"]').waitFor()
   await page.keyboard.press('Escape')
-  // Skill tags sit on the dashboard's My Skill Offerings tab.
+  // AI matching uses the tags on skill offerings, so the My Skill Offerings tab has no separate tag editor.
   await page.click('[data-feed="skills"]')
-  await page.click('[data-open="edit-skills"] >> nth=0')
-  // The tags field is the searchable skill picker: search, press Enter to add, then save.
-  await page.click('#edit-skills .vg-skill-toggle')
-  for (const skill of ['Illustration', 'Design']) {
-    await page.fill('#edit-skills .vg-skill-search', skill)
-    await page.press('#edit-skills .vg-skill-search', 'Enter')
-  }
-  assert((await page.inputValue('#edit-skills input[name=skills]')).includes('Illustration'))
-  await page.click('#edit-skills [data-skill-done]')
-  await page.locator('#edit-skills').getByRole('button', { name: 'Save skills' }).click()
-  await page.locator('.vg-skill-tag').first().waitFor()
-  // Saving shows the result popup; it closes on Continue.
-  await page.locator('#flash.success').getByText('Matching skills saved.').waitFor()
-  await page.locator('#flash [data-flash-close]').click()
-  await page.locator('#flash').waitFor({state:'hidden'})
+  await page.locator('#skills').getByRole('heading', { name: 'My Published Skill Offerings' }).waitFor()
+  assert.equal(await page.locator('[data-open="edit-skills"], #edit-skills').count(), 0)
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert(await page.locator('#projects').isHidden())
   // Switching never scrolls down to the panel, and Back returns to the previous tab.

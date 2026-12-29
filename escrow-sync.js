@@ -217,4 +217,4 @@ function schedule() {
   }, 120000).unref();
 }
 
-module.exports = { run, apply, actionOf, changesFor, install, schedule, SyncState };
+module.exports = { run, apply, actionOf, changesFor, install, schedule, SyncState, offchain };

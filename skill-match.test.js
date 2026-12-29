@@ -33,15 +33,17 @@ test("board ranks open listings and excludes zero scores", async t => {
   }));
   const config = { recommendations: true, skillWeight: 70, ratingWeight: 10,
     experienceWeight: 20, minScore: 0, matchCount: 5, categories: "Tech & Web" };
+  // Profile skill tags no longer count: with no skill offerings there is nothing to match on.
   const result = await market.load({ role: "freelancer", id: "sample", jobSkills: "PYTHON" }, "board", {}, config);
-  assert.deepEqual(result.suggestions.map(s => s.title), ["Python", "Python, SQL"]);
-  assert.equal(result.suggestions[0].score, 70);
-  // A live skill offering's tags join the profile skills, and the board names the offering each job fits.
-  offerings.push({ title: "SQL reporting", skills: "SQL" });
-  const withOffering = await market.load({ role: "freelancer", id: "sample", jobSkills: "PYTHON" }, "board", {}, config);
-  assert.deepEqual(withOffering.board.fromOfferings, ["sql"]);
-  assert.equal(withOffering.board.fits.get("0"), "SQL reporting");
-  assert.ok(withOffering.suggestions.some(s => s.title === "SQL"));
+  assert.deepEqual(result.suggestions, []);
+  // A live skill offering's tags are the skills, and the board names the offering each job fits.
+  offerings.push({ title: "Python data work", skills: "Python" });
+  const withOffering = await market.load({ role: "freelancer", id: "sample", jobSkills: "SQL" }, "board", {}, config);
+  assert.deepEqual(withOffering.board.fromOfferings, ["python"]);
+  assert.deepEqual(withOffering.suggestions.map(s => s.title), ["Python", "Python, SQL"]);
+  assert.equal(withOffering.suggestions[0].score, 70);
+  assert.equal(withOffering.board.fits.get("2"), "Python data work");
+  assert.ok(!withOffering.suggestions.some(s => s.title === "SQL"));
 });
 
 // TESTING ONLY, NOT FINAL: related-skill matching (skill-related.json, train_related_skills.py).

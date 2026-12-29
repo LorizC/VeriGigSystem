@@ -6,11 +6,15 @@
     let left = total * 10, paused = false;
     flash.showModal();
     // Pause while the pointer or keyboard focus is on the popup so it can be read.
-    flash.addEventListener("pointerenter", () => { paused = true; });
+    // The backdrop belongs to the dialog too, so check the card's own box, not pointerenter.
+    const inside = event => { const r = flash.getBoundingClientRect(); return event.clientX >= r.left && event.clientX <= r.right && event.clientY >= r.top && event.clientY <= r.bottom; };
+    flash.addEventListener("pointermove", event => { paused = inside(event); });
     flash.addEventListener("pointerleave", () => { paused = false; });
     const timer = setInterval(() => {
       if (paused) return;
       left -= 1;
+      const bar = flash.querySelector("[data-flash-bar]");
+      if (bar) bar.style.transform = `scaleX(${Math.max(0, left / (total * 10))})`;
       if (left <= 0) flash.close();
     }, 100);
     flash.addEventListener("close", () => clearInterval(timer));
@@ -72,7 +76,8 @@ if (bookingDialog) {
 for (const button of document.querySelectorAll("[data-dialog]")) {
   const dialog = document.getElementById(button.dataset.dialog);
   if (!dialog) continue;
-  button.onclick = () => { dialog.showModal(); dialog.scrollTop = 0; };
+  // A button inside another popup (Open a dispute in Escrow history) swaps popups instead of stacking them.
+  button.onclick = () => { const from = button.closest("dialog[open]"); if (from && from !== dialog) from.close(); dialog.showModal(); dialog.scrollTop = 0; };
   for (const close of dialog.querySelectorAll("[data-dismiss]")) close.onclick = () => dialog.close();
   dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
   const { mode, date } = dialog.querySelector("form")?.elements || {};
