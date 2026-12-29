@@ -1,12 +1,8 @@
 {
   "rewrites": [
     {
-      "source": "/assets/verigig/:path*",
-      "destination": "/verigig/:path*"
-    },
-    {
-      "source": "/assets/:file",
-      "destination": "/:file"
+      "source": "/assets/:path*",
+      "destination": "/:path*"
     }
   ],
   "functions": {
