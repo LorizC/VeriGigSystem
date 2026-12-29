@@ -10,7 +10,9 @@ const { objects } = require("./credential-text");
 // Bump when the reader changes, so cached results are read again.
 const VERSION = 1;
 const MAX_IMAGES = 2, MIN_SIDE = 200, TIMEOUT = 60_000, IDLE = 20_000;
-const langPath = path.join(path.dirname(require.resolve("@tesseract.js-data/eng/package.json")), "4.0.0_best_int");
+// Found only when a file is read, so a host without the OCR packages still starts: reading then
+// fails, and the Result card says the text reader couldn't run.
+const langPath = () => path.join(path.dirname(require.resolve("@tesseract.js-data/eng/package.json")), "4.0.0_best_int");
 
 // --- Pictures inside a scanned PDF -------------------------------------------------------------
 const num = (dict, key) => Number(new RegExp(`/${key}\\s+(\\d+)`).exec(dict)?.[1] || 0);
@@ -63,7 +65,7 @@ function pdfImages(file) {
 let worker = null, idle = null, queue = Promise.resolve();
 async function getWorker() {
   clearTimeout(idle);
-  if (!worker) worker = require("tesseract.js").createWorker("eng", 1, { langPath, gzip: true, cacheMethod: "none", logger: () => {} })
+  if (!worker) worker = (async () => require("tesseract.js").createWorker("eng", 1, { langPath: langPath(), gzip: true, cacheMethod: "none", logger: () => {} }))()
     .catch(err => { worker = null; throw err; });
   return worker;
 }

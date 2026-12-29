@@ -20,7 +20,8 @@ const store = require("./credential-files");
 // A credential's bytes, from file storage (or inline on records not yet migrated).
 const bytes = doc => store.read(doc);
 const fileText = require("./credential-text");
-const ocr = require("./credential-ocr");
+// Loaded on first use, so a problem in the OCR packages can't stop this module (and the server) loading.
+const ocr = new Proxy({}, { get: (_, key) => require("./credential-ocr")[key] });
 // The readable text of a credential and where it came from: a text PDF's own text, or OCR of an
 // image or scanned PDF (read once per file and cached on the record). Null for VCs or unreadable files.
 async function readText(doc, file) {
