@@ -1,6 +1,17 @@
 {
   "rewrites": [
-    { "source": "/assets/verigig/:path*", "destination": "/verigig/:path*" },
-    { "source": "/assets/:file", "destination": "/:file" }
-  ]
+    {
+      "source": "/assets/verigig/:path*",
+      "destination": "/verigig/:path*"
+    },
+    {
+      "source": "/assets/:file",
+      "destination": "/:file"
+    }
+  ],
+  "functions": {
+    "server.js": {
+      "includeFiles": "node_modules/{tesseract.js/**,tesseract.js-core/*lstm*,tesseract.js-core/package.json,tesseract.js-core/index.js,@tesseract.js-data/eng/package.json,@tesseract.js-data/eng/index.js,@tesseract.js-data/eng/4.0.0_best_int/**,wasm-feature-detect/**,zlibjs/**,bmp-js/**,is-url/**,regenerator-runtime/**,idb-keyval/**,node-fetch/**,whatwg-url/**,tr46/**,webidl-conversions/**}"
+    }
+  }
 }
