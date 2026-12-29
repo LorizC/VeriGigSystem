@@ -22,6 +22,7 @@ const actionButton = 'inline-flex items-center rounded-lg px-2.5 py-1.5 font-sem
 const removeButton = 'inline-flex items-center rounded-lg px-2.5 py-1.5 font-semibold-face text-[13px] font-semibold text-[#b91c1c] hover:bg-[#fef2f2] disabled:cursor-wait disabled:opacity-60 max-sm:min-h-11'
 
 type Draft = { key: string; file: File; title: string; url: string }
+type Viewing = { title: string; format: string; url: string; note: string }
 type Confirm = { title: string; message: string; action: string; danger?: boolean; run: () => void }
 
 function initialRecords(api?: AccountApi): CredentialRecord[] {
@@ -63,6 +64,67 @@ function ConfirmDialog({ confirm, onClose }: { confirm: Confirm; onClose: () => 
   )
 }
 
+// A Verifiable Credential as readable text: pretty JSON, or a VC-JWT's decoded header and payload.
+function readableVc(raw: string) {
+  const text = raw.trim()
+  const json = (value: unknown) => JSON.stringify(value, null, 2)
+  const part = (piece: string) => JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(piece.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(piece.length / 4) * 4, '=')), c => c.charCodeAt(0))))
+  try {
+    if (text.startsWith('{')) return json(JSON.parse(text))
+    const [header, payload] = text.split('.')
+    return `// VC-JWT header\n${json(part(header))}\n\n// VC-JWT payload\n${json(part(payload))}`
+  } catch { return text }
+}
+
+// The file behind a credential, in a popup: PDFs in the browser's viewer, images as pictures and
+// Verifiable Credentials as readable JSON. Opens with a pop-in and closes with the reverse.
+function FileDialog({ viewing, onClose }: { viewing: Viewing; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const id = useId()
+  const [closing, setClosing] = useState(false)
+  const [source, setSource] = useState<string | null>(null)
+  useEffect(() => { dialog.current!.showModal() }, [])
+  useEffect(() => {
+    if (viewing.format !== 'VC') return
+    const controller = new AbortController()
+    fetch(viewing.url, { signal: controller.signal }).then(response => response.ok ? response.text() : Promise.reject())
+      .then(text => setSource(readableVc(text)))
+      .catch(() => { if (!controller.signal.aborted) setSource('This credential could not be loaded. Try again.') })
+    return () => controller.abort()
+  }, [viewing])
+  const close = () => {
+    if (closing) return
+    setClosing(true)
+    window.setTimeout(() => dialog.current?.close(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 170)
+  }
+  const body = viewing.format === 'PDF'
+    ? <iframe src={viewing.url + '#view=FitH'} title={viewing.title} className="h-[min(70dvh,720px)] w-full rounded-xl border border-line bg-paper" />
+    : viewing.format === 'VC'
+      ? <pre className="max-h-[min(70dvh,720px)] overflow-auto rounded-xl border border-line bg-paper p-4 text-left text-[12px] leading-[18px] whitespace-pre-wrap break-words">{source ?? 'Loading…'}</pre>
+      : <div className="grid max-h-[min(70dvh,720px)] place-items-center overflow-auto rounded-xl border border-line bg-paper p-3">
+          <img src={viewing.url} alt={viewing.title} className="max-h-[min(66dvh,700px)] max-w-full rounded-lg object-contain" /></div>
+  return (
+    <dialog ref={dialog} aria-labelledby={id} onClose={onClose} onCancel={event => { event.preventDefault(); close() }}
+      onClick={event => { if (event.target === dialog.current) close() }}
+      className={`terms-card m-auto max-h-[94dvh] w-[min(94%,880px)] overflow-hidden rounded-[26px] border border-line bg-white p-0 text-ink shadow-[0_18px_48px_#0d0a1a24] ${closing ? 'is-closing' : ''}`}>
+      <div className="flex max-h-[inherit] flex-col">
+        <header className="flex items-start justify-between gap-4 border-b border-line px-5 pt-5 pb-4 sm:px-7">
+          <div className="min-w-0">
+            <p className="font-semibold-face text-[11px] font-semibold tracking-[0.8px] text-accent">{viewing.format === 'VC' ? 'VERIFIABLE CREDENTIAL' : `${viewing.format === 'JPEG' ? 'JPG' : viewing.format} DOCUMENT`}</p>
+            <h2 id={id} className="mt-1 truncate font-extra-face text-[20px] leading-tight font-extrabold tracking-[-0.5px]" title={viewing.title}>{viewing.title}</h2>
+            {viewing.note && <p className="mt-1 text-[12px] text-muted">{viewing.note}</p>}
+          </div>
+          <button type="button" onClick={close} aria-label="Close" className="grid size-10 shrink-0 place-items-center rounded-full border border-line text-[20px] leading-none hover:bg-paper">×</button>
+        </header>
+        <div className="overflow-auto px-5 py-4 sm:px-7">{body}</div>
+        <footer className="flex justify-center border-t border-line px-5 py-4 sm:px-7">
+          <button type="button" onClick={close} className="min-h-11 w-full max-w-[240px] rounded-full bg-accent px-4 font-semibold-face text-sm font-semibold text-white hover:bg-[#4138d1]">Close</button>
+        </footer>
+      </div>
+    </dialog>
+  )
+}
+
 export default function CredentialsPage({ api }: { api?: AccountApi }) {
   const [welcome, setWelcome] = useState(settings.welcome === 'yes')
   const [submitted, setSubmitted] = useState(0)
@@ -76,6 +138,7 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
   const [busy, setBusy] = useState('')
   const [dragging, setDragging] = useState(false)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
+  const [viewing, setViewing] = useState<Viewing | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const replaceInput = useRef<HTMLInputElement>(null)
   const replaceTarget = useRef<{ draft: string } | { record: CredentialRecord } | null>(null)
@@ -191,6 +254,7 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
       {welcome && <Notification title="Email verified" message="Your freelancer account is ready. Upload your credentials for review." action="Continue" onClose={() => setWelcome(false)} />}
       {submitted > 0 && <Notification title="Documents submitted" message={`${submitted === 1 ? 'Your credential is' : `${submitted} credentials are`} now waiting for review. You can view, replace or remove ${submitted === 1 ? 'it' : 'them'} under Submitted credentials.`} action="Continue" onClose={() => setSubmitted(0)} />}
       {confirm && <ConfirmDialog confirm={confirm} onClose={() => setConfirm(null)} />}
+      {viewing && <FileDialog viewing={viewing} onClose={() => setViewing(null)} />}
       <input ref={fileInput} type="file" accept=".pdf,.png,.jpg,.jpeg,.json,.jsonld,.jwt" multiple hidden onChange={event => { add(event.target.files); event.target.value = '' }} />
       <input ref={replaceInput} type="file" accept=".pdf,.png,.jpg,.jpeg,.json,.jsonld,.jwt" hidden onChange={event => { void replace(event.target.files?.[0]); event.target.value = '' }} />
       <main className={api ? 'ws-main flex flex-col gap-6' : 'mx-auto flex max-w-[1128px] flex-col gap-6 px-4 pt-8 pb-14 sm:px-6 sm:pt-11'}>
@@ -214,7 +278,8 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                 <ul ref={draftList} aria-label="Files ready to submit" className="flex flex-col gap-3">
                   {drafts.map(draft => (
                     <Row key={draft.key} format={fileFormat(draft.file)} actions={<>
-                      <a href={draft.url} target="_blank" rel="noopener noreferrer" className={actionButton} aria-label={`View ${draft.file.name}`}>View</a>
+                      <button type="button" className={actionButton} aria-label={`View ${draft.file.name}`}
+                        onClick={() => setViewing({ title: draft.title.trim() || draft.file.name, format: fileFormat(draft.file), url: draft.url, note: `${draft.file.name} · ${size(draft.file)} · Not submitted yet` })}>View</button>
                       <button type="button" disabled={pending} className={actionButton} aria-label={`Replace ${draft.file.name}`} onClick={() => chooseReplacement({ draft: draft.key })}>Replace</button>
                       <button type="button" disabled={pending} className={removeButton} aria-label={`Remove ${draft.file.name}`} onClick={() => removeDraft(draft.key)}>Remove</button>
                     </>}>
@@ -244,7 +309,9 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                     const working = busy === record.id
                     return <Row key={record.id} format={record.format} actions={<>
                       {api
-                        ? <a href={`/dashboard/documents/${record.id}?view=1`} target="_blank" rel="noopener noreferrer" className={actionButton} aria-label={`View ${record.title}`}>View</a>
+                        ? <button type="button" className={actionButton} aria-label={`View ${record.title}`}
+                            onClick={() => setViewing({ title: record.title, format: record.format, url: `/dashboard/documents/${record.id}?view=1`,
+                              note: [statusLabel[record.status], record.badge && record.status === 'Verified' ? `Public badge “${record.badge}”` : '', record.submitted ? `Submitted ${new Date(record.submitted).toLocaleDateString(undefined, { dateStyle: 'medium' })}` : ''].filter(Boolean).join(' · ') })}>View</button>
                         : <button type="button" className={actionButton} onClick={() => setListMessage(offlineMessage)}>View</button>}
                       {record.status === 'Pending' && <button type="button" disabled={working} className={actionButton} aria-label={`Replace ${record.title}`}
                         onClick={() => chooseReplacement({ record })}>Replace</button>}

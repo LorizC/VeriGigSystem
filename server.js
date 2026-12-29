@@ -147,7 +147,9 @@ const standardHeaders = helmet({
     strictTransportSecurity: production ? undefined : false,
     contentSecurityPolicy: {
       // Email wallets (privy.js) add Privy's sign-in origins when PRIVY_APP_ID is set.
-      directives: require("./privy").csp({ upgradeInsecureRequests: production ? [] : null }),
+      // blob: lets the Verified Documents page preview a chosen file in its viewer before upload.
+      directives: require("./privy").csp({ upgradeInsecureRequests: production ? [] : null,
+        imgSrc: ["'self'", "data:", "blob:"], frameSrc: ["'self'", "blob:"] }),
     },
   });
 app.use((req, res, next) => {

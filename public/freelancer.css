@@ -1538,3 +1538,31 @@ dialog.vg-confirm .vg-form-actions .vg-btn { width:100%; min-height:42px; justif
 .vg-ph-tx .vg-timeline { margin-top:10px }
 .vg-project .vg-rowline > .vg-btn[data-dialog^="project-"] { white-space:nowrap }
 .vg-ph-item h4 small { display:inline; font-size:12px } .vg-project-history .vg-form-actions { justify-content:center; margin-top:14px }
+
+/* Skill offerings on a freelancer's profile: title and description beside the price, then one bar
+   with the delivery terms on the left and the two buttons on the right, the same in every row. */
+.vg-offer.is-profile { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 18px; padding:16px 18px; border:1px solid #ebe7df; background:#faf9f6 }
+.vg-offer.is-profile + .vg-offer.is-profile { margin-top:12px }
+.vg-offer.is-profile .vg-offer-main { display:grid; gap:5px; min-width:0; align-content:start }
+.vg-offer.is-profile .vg-offer-cat { justify-self:start; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:2px 9px; border-radius:999px; background:#eef0ff; color:#4338ca; font-size:11px; font-weight:700 }
+.vg-offer.is-profile .vg-offer-main > b { font-size:15px }
+.vg-offer.is-profile .vg-offer-main > p { margin:0; font-size:13px; line-height:1.5; -webkit-line-clamp:2 }
+.vg-offer.is-profile .vg-offer-tags { margin-top:2px }
+.vg-offer.is-profile .vg-offer-price-tag { display:grid; justify-items:end; align-content:start; text-align:right }
+.vg-offer.is-profile .vg-offer-price-tag small { font-size:11px; color:var(--muted) }
+.vg-offer.is-profile .vg-offer-price-tag .vg-price { font-size:18px; white-space:nowrap }
+.vg-offer.is-profile .vg-offer-bar { grid-column:1 / -1; display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:8px; padding-top:12px; border-top:1px solid #ebe7df }
+.vg-offer.is-profile .vg-offer-bar > small { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px }
+.vg-offer.is-profile .vg-offer-actions { display:flex; gap:8px; flex:none }
+.vg-offer.is-profile .vg-offer-actions .vg-btn { min-height:36px; padding:0 16px; display:inline-flex; align-items:center; justify-content:center; white-space:nowrap }
+.vg-offer.is-profile .vg-offer-actions .vg-offer-open { display:inline-flex; width:auto }
+@media (max-width: 560px) {
+  .vg-offer.is-profile { grid-template-columns:1fr; padding:14px }
+  .vg-offer.is-profile .vg-offer-price-tag { grid-row:2; justify-items:start; text-align:left; grid-auto-flow:column; align-items:baseline; justify-content:start; gap:6px }
+  .vg-offer.is-profile .vg-offer-bar { flex-direction:column; align-items:stretch }
+  .vg-offer.is-profile .vg-offer-bar > small { white-space:normal }
+  .vg-offer.is-profile .vg-offer-actions > * { flex:1 1 0 }
+  .vg-offer.is-profile .vg-offer-actions .vg-btn, .vg-offer.is-profile .vg-offer-actions .vg-offer-open { width:100% }
+}
+.vg-offer.is-profile .vg-offer-tags { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:6px; margin-top:4px }
+.vg-offer.is-profile .vg-offer-tags .vg-pill { flex:none }

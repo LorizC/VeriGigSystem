@@ -626,10 +626,11 @@ function publicProfile({ view, pub, history, esc, icon, csrf, config, preview })
     <div class="vg-columns">
       <div class="vg-feed">
         <article class="vg-card"><h2>Skill Offerings by ${esc(first)}</h2>
-          ${pub.offerings.map(item => `<div class="vg-offer">
-            <div><b>${offerButton(item, esc)}</b><p>${esc(item.description)}</p>${skillTags(item, esc)}<small>${offeringMeta(item, esc, currency)}</small></div>
-            <div class="vg-offer-side"><strong class="vg-price">From ${money(item.price, currency)}</strong>
-              <div class="vg-rowline">${offerButton(item, esc, '<span class="vg-btn light small">View details</span>')}${book(item)}</div></div></div>
+          ${pub.offerings.map(item => `<div class="vg-offer is-profile">
+            <div class="vg-offer-main">${item.category ? `<span class="vg-offer-cat">${esc(item.category)}</span>` : ""}<b>${offerButton(item, esc)}</b><p>${esc(item.description)}</p>${skillTags(item, esc)}</div>
+            <div class="vg-offer-price-tag"><small>From</small><strong class="vg-price">${money(item.price, currency)}</strong></div>
+            <div class="vg-offer-bar"><small>${offeringMeta(item, esc, currency)}</small>
+              <div class="vg-offer-actions">${offerButton(item, esc, '<span class="vg-btn light small">View details</span>')}${book(item)}</div></div></div>
             ${offerDetails(item, { esc, currency, by: `by ${esc(view.name)}${pub.verified ? " · ✓ Verified freelancer" : ""}`,
               credentials: view.showCredentials && !preview, owner: view.name,
               book: !view.bookable ? "" : preview ? '<span class="vg-btn" aria-disabled="true">Book with Escrow</span>'
