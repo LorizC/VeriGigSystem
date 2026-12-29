@@ -171,8 +171,8 @@ async function hireWallets(clientId, workerId) {
   if (!enabled()) return { set: {} };
   const users = await require("mongoose").model("User").find({ _id: { $in: [clientId, workerId] } }).select("wallet").lean();
   const wallet = who => users.find(u => String(u._id) === String(who))?.wallet?.address;
-  if (!wallet(clientId)) return { problem: "The client must link a MetaMask wallet before hiring: escrow on VeriGig now runs on the Sepolia test network." };
-  if (!wallet(workerId)) return { problem: "The freelancer must link a MetaMask wallet first, so the Sepolia escrow can pay them." };
+  if (!wallet(clientId)) return { problem: "The client must link a wallet (MetaMask or email) before hiring: escrow on VeriGig now runs on the Sepolia test network." };
+  if (!wallet(workerId)) return { problem: "The freelancer must link a wallet (MetaMask or email) first, so the Sepolia escrow can pay them." };
   if (wallet(clientId).toLowerCase() === wallet(workerId).toLowerCase()) return { problem: "The client and freelancer can't use the same wallet." };
   return { set: { network: NETWORK, clientWallet: getAddress(wallet(clientId)), workerWallet: getAddress(wallet(workerId)) } };
 }

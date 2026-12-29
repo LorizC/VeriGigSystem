@@ -64,7 +64,7 @@ const User = mongoose.models.User || mongoose.model(
       suspendedUntil: Date, passwordFailures: Number, failureSince: Date, lockedUntil: Date,
       jobSkills: String, matchCache: mongoose.Schema.Types.Mixed, city: String, bookable: Boolean,
       headline: String, rate: Number, availability: String, bio: String,
-      wallet: { address: String, linkedAt: Date }, walletKey: { type: String, unique: true, sparse: true },
+      wallet: { address: String, linkedAt: Date, kind: String }, walletKey: { type: String, unique: true, sparse: true },
       role: { type: String, enum: ["freelancer", "client", "moderator", "systemadmin"], default: "freelancer" },
       originalRole: { type: String, enum: ["freelancer", "client"] },
       suspended: { type: Boolean, default: false },
@@ -146,7 +146,8 @@ const googleHeaders = helmet({
 const standardHeaders = helmet({
     strictTransportSecurity: production ? undefined : false,
     contentSecurityPolicy: {
-      directives: { upgradeInsecureRequests: production ? [] : null },
+      // Email wallets (privy.js) add Privy's sign-in origins when PRIVY_APP_ID is set.
+      directives: require("./privy").csp({ upgradeInsecureRequests: production ? [] : null }),
     },
   });
 app.use((req, res, next) => {

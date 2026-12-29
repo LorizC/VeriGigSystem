@@ -1,0 +1,1 @@
+import{t}from"./jsx-runtime-ClzDbNfR.js";import{t as e}from"./WalletIcon-l_vH1mX2.js";var n=t(),r=({icon:t,name:r})=>typeof t==`string`?n.jsx(`img`,{alt:`${r||`wallet`} logo`,src:t,style:{height:24,width:24,borderRadius:4}}):t===void 0?n.jsx(e,{style:{height:24,width:24}}):t?n.jsx(t,{style:{height:24,width:24}}):null;export{r as t};

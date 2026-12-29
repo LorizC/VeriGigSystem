@@ -27,7 +27,7 @@ function install(app, authenticated, User, limit) {
       return res.json({ linked: false });
     }
     if (typeof body.address !== "string" || !pattern.test(body.address))
-      return res.status(400).json({ message: "MetaMask returned an invalid address. Try again." });
+      return res.status(400).json({ message: "The wallet returned an invalid address. Try again." });
     const address = getAddress(body.address.toLowerCase());
     if (body.action === "challenge") {
       const challenge = { address, nonce: crypto.randomBytes(16).toString("hex"), issued: new Date().toISOString() };
@@ -35,7 +35,7 @@ function install(app, authenticated, User, limit) {
       return res.json({ message: message(user, address, challenge.nonce, challenge.issued) });
     }
     if (body.action !== "link" || typeof body.signature !== "string" || body.signature.length > 200)
-      return res.status(400).json({ message: "Sign the message in MetaMask to link your wallet." });
+      return res.status(400).json({ message: "Sign the message in your wallet to link it." });
     const challenge = req.session.walletChallenge;
     delete req.session.walletChallenge;
     if (!challenge || challenge.address !== address || Date.now() - Date.parse(challenge.issued) > 10 * 60000)
@@ -45,12 +45,15 @@ function install(app, authenticated, User, limit) {
     catch { signer = ""; }
     if (signer !== address) return res.status(400).json({ message: "The signature does not match this wallet." });
     try {
-      await User.updateOne({ _id: user._id }, { $set: { wallet: { address, linkedAt: new Date() }, walletKey: address.toLowerCase() } });
+      // kind only picks which wallet the pages open: "email" (Privy, privy.js) or MetaMask. Both are
+      // ordinary accounts proven by the signature above, so nothing else depends on it.
+      const kind = body.kind === "email" && require("./privy").enabled() ? "email" : "metamask";
+      await User.updateOne({ _id: user._id }, { $set: { wallet: { address, linkedAt: new Date(), kind }, walletKey: address.toLowerCase() } });
     } catch (error) {
       if (error.code === 11000) return res.status(409).json({ message: "This wallet is already linked to another VeriGig account." });
       throw error;
     }
-    req.session.notice = "MetaMask wallet linked: " + short(address) + ".";
+    req.session.notice = (body.kind === "email" ? "Privy email wallet" : "MetaMask wallet") + " linked: " + short(address) + ".";
     return res.json({ linked: true, address });
   });
 
@@ -58,11 +61,12 @@ function install(app, authenticated, User, limit) {
   app.get("/dashboard/wallet/activity", authenticated, limit, async (req, res) => {
     if (!["freelancer", "client"].includes(req.user.role)) return res.sendStatus(403);
     if (!alchemy.configured()) return res.status(503).json({ message: "Blockchain data is not set up on this server." });
-    const address = (await User.findById(req.user._id).select("wallet").lean())?.wallet?.address;
-    if (!address) return res.status(404).json({ message: "Link a MetaMask wallet first." });
+    const wallet = (await User.findById(req.user._id).select("wallet").lean())?.wallet;
+    const address = wallet?.address;
+    if (!address) return res.status(404).json({ message: "Link a wallet first." });
     try {
       const activity = await require("./wallet-activity").load(address, req.query.limit === "20" ? 20 : 5);
-      return res.json({ ...activity, drip: await require("./gas-drip").offer(req.user, address, activity) });
+      return res.json({ ...activity, drip: await require("./gas-drip").offer(req.user, address, activity, wallet.kind) });
     } catch {
       return res.status(502).json({ message: "Couldn't load wallet activity from Sepolia right now. Try again shortly." });
     }
@@ -71,10 +75,10 @@ function install(app, authenticated, User, limit) {
   // Free Sepolia ETH for gas, once, to a linked wallet that is running low (gas-drip.js).
   app.post("/dashboard/wallet/gas", authenticated, limit, async (req, res) => {
     if (!["freelancer", "client"].includes(req.user.role)) return res.sendStatus(403);
-    const address = (await User.findById(req.user._id).select("wallet").lean())?.wallet?.address;
+    const wallet = (await User.findById(req.user._id).select("wallet").lean())?.wallet;
     const drip = require("./gas-drip");
     try {
-      return res.json(await drip.send(req.user, address));
+      return res.json(await drip.send(req.user, wallet?.address, wallet?.kind));
     } catch (error) {
       if (error instanceof drip.DripError) return res.status(error.status).json({ message: error.message });
       console.error("Gas drip failed:", error.message);
@@ -94,7 +98,7 @@ function install(app, authenticated, User, limit) {
         || typeof value !== "string" || !/^0x[0-9a-fA-F]{1,64}$/.test(value))
       return res.status(400).json({ message: "That transaction can't be previewed." });
     const from = (await User.findById(req.user._id).select("wallet").lean())?.wallet?.address;
-    if (!from) return res.status(404).json({ message: "Link a MetaMask wallet first." });
+    if (!from) return res.status(404).json({ message: "Link a wallet first." });
     try {
       return res.json(await require("./escrow-preview").preview({ from, to, data, value }));
     } catch {

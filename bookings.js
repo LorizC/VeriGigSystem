@@ -258,11 +258,11 @@ function render({ market: m, user, esc, csrf, config }, icon) {
   const label = row => row.state === "Requested" ? (client ? "Waiting for the freelancer" : "Waiting for your answer") : row.state;
   // Sepolia escrow: accepting opens the escrow, so both wallets must be linked first.
   const accept = row => !m.wallets ? action(row._id, "acceptBooking", "Accept booking", "")
-    : !m.wallets.has(String(user.id)) ? '<a class="vg-btn small" href="/dashboard/account#wallet">Link MetaMask to accept →</a>'
-    : !m.wallets.has(String(row.owner)) ? '<span class="vg-btn small" aria-disabled="true">Accept booking</span><small class="vg-hint">Waiting for the client to link MetaMask.</small>'
+    : !m.wallets.has(String(user.id)) ? '<a class="vg-btn small" href="/dashboard/account#wallet">Link a wallet to accept →</a>'
+    : !m.wallets.has(String(row.owner)) ? '<span class="vg-btn small" aria-disabled="true">Accept booking</span><small class="vg-hint">Waiting for the client to link a wallet.</small>'
     : action(row._id, "acceptBooking", "Accept booking", "");
   const clientWalletHint = row => client && row.state === "Requested" && m.wallets && !m.wallets.has(String(user.id))
-    ? '<p class="vg-hint">Link MetaMask on your <a href="/dashboard/account#wallet">account page</a> so the freelancer can accept: escrow runs on Sepolia.</p>' : "";
+    ? '<p class="vg-hint">Link a wallet (MetaMask or email) on your <a href="/dashboard/account#wallet">account page</a> so the freelancer can accept: escrow runs on Sepolia.</p>' : "";
   const card = row => {
     const id = client ? row.invited : row.owner;
     const person = m.profiles.get(id);

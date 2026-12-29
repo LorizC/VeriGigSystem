@@ -144,7 +144,7 @@ async function run() {
   // Hiring needs both wallets, and saves them on the job.
   const noWallet = await posting("E2E no wallet", 1000, unlinked.id);
   const refused = await client.request("/dashboard/jobs", { action: "select", job: noWallet, worker: unlinked.id }, { expected: 409 });
-  assert.match(refused.body, /freelancer must link a MetaMask wallet/);
+  assert.match(refused.body, /freelancer must link a wallet/);
   ok("Hiring is refused when the freelancer has no wallet");
 
   // A: create → fund → submit → revision → submit → approve. 90% to the freelancer, 10% to the treasury.

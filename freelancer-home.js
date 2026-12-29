@@ -104,7 +104,7 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, ico
     <a class="vg-logo" href="/dashboard"><b>V</b>VeriGig</a>
     <nav aria-label="Main navigation">${links.map(([id,label]) =>
       `<a href="${id === "overview" ? "/dashboard" : id === "credentials" ? "/credentials" : "/dashboard/" + id}" data-section="${id}" ${current === id ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
-    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/wallet"${section === "wallet" ? ' aria-current="page"' : ""} title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
+    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/wallet"${section === "wallet" ? ' aria-current="page"' : ""} title="${address ? esc(address) : "Link a wallet"}">${address ? (user.wallet?.kind === "email" ? "Privy · " : "MetaMask · ") + esc(short(address)) : "Connect wallet"}</a>
     <a class="vg-msg-link" href="/dashboard/inbox" aria-label="Messages${dmUnread ? `, ${dmUnread} unread` : ""}" ${section === "inbox" ? 'aria-current="page"' : ""}>${icon("chat")}${dmUnread ? `<span class="vg-msg-count" aria-hidden="true">${dmUnread > 9 ? "9+" : dmUnread}</span>` : ""}</a>
     <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"${section === "notifications" ? " data-current" : ""} ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
     <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar"${fromMenu ? " data-current" : ""}>${avatar}<span aria-hidden="true">▾</span></button>
@@ -211,7 +211,7 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
           <p>When a client selects your proposal, your next milestone will appear here.</p>
           <a class="vg-btn" href="/dashboard/applications">View applications →</a></article>`;
       })()}
-      ${walletCard(user, csrf, esc, { title: "Payout Wallet (MetaMask)" })}
+      ${walletCard(user, csrf, esc, { title: "Payout Wallet" })}
     </div></div>
     ${modal("edit-skills", "Manage my skill tags", hidden("action","skills") + hidden("source","overview") +
       `<label>Your skill tags<input type="text" name="skills" maxlength="250" value="${esc(user.jobSkills || "")}" placeholder="Web design, React, Figma"

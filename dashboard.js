@@ -244,13 +244,14 @@ ${section === "account" || section === "edit-profile" ? '<script defer src="/ass
 ${staffChat && section === "messages" ? '<link rel="stylesheet" href="/assets/staff-chat.css"><script defer src="/assets/staff-chat.js"></script>' : ""}
 ${section === "preferences" ? '<link rel="stylesheet" href="/assets/preferences.css"><script defer src="/assets/preferences.js"></script>' : ""}
 ${topNav || (section === "member" && context.market?.member?.side === "freelancer") ? '<link rel="stylesheet" href="/assets/freelancer.css">' : ""}
+${vg ? require("./privy").head(user, esc) : ""}
 ${vg ? '<script defer src="/assets/freelancer.js"></script><script defer src="/assets/handoff.js"></script>' : ""}
 ${vg && require("./chain-escrow").enabled() ? '<script defer src="/assets/escrow-wallet.js"></script>' : ""}
 ${vg || section === "bookings" ? '<script defer src="/assets/listing-rules.js"></script>' : ""}<script defer src="/assets/attachments.js"></script>
 ${section === "inbox" && context.dm ? '<link rel="stylesheet" href="/assets/inbox.css"><script defer src="/assets/inbox.js"></script>' : ""}
 ${staffChat ? '<link rel="stylesheet" href="/assets/staff.css">' : ""}
 <link rel="stylesheet" href="/assets/motion.css"><script defer src="/assets/motion.js"></script></head>
-<body class="${vg ? "freelancer vg-shell" + (clientWs ? " client-shell" : "") : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
+<body data-wallet-kind="${vg && user.wallet?.address ? (user.wallet.kind === "email" ? "email" : "metamask") : ""}" class="${vg ? "freelancer vg-shell" + (clientWs ? " client-shell" : "") : staffChat ? "staff vg-shell" : section === "member" && context.market?.member?.side === "freelancer" ? "vg-public-page" : ""}">
 <aside id="sidebar" ${topNav ? 'popover' : ''}>
   ${topNav ? `<div class="vg-identity">${avatar}<div><strong>${esc(user.name)}</strong>
     ${freelancer ? `<span class="vg-verified">${context.extra?.verified ? "✓ Verified Freelancer" : "Freelancer"}</span>` :

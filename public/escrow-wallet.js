@@ -10,6 +10,12 @@
     "claimAfterReview", "refundByFreelancer", "requestDrop", "agreeDrop", "cancelDrop"]);
   const NAMES = { 11155111: "Sepolia", 31337: "your local test chain" };
   const short = a => a ? a.slice(0, 6) + "…" + a.slice(-4) : "";
+  // The linked wallet: MetaMask, or the email wallet (Privy) when body[data-wallet-kind="email"] (public/freelancer.js).
+  const email = () => !!window.vgWallet?.email();
+  const W = () => email() ? "your Privy email wallet" : "MetaMask";
+  const mismatch = (current, expected, what) => email()
+    ? `Your email wallet is ${short(current)}, but ${what} ${short(expected)}. Sign out of the email wallet and sign in with your VeriGig email, or link this wallet again.`
+    : `MetaMask is on ${short(current)}, but ${what} ${short(expected)}. Switch accounts in MetaMask, then try again.`;
   const chainJobs = () => new Set([...document.querySelectorAll("[data-chain-job]")].map(e => e.dataset.chainJob));
 
   let library;
@@ -35,7 +41,7 @@
       box.addEventListener("cancel", event => { if (box.dataset.busy) event.preventDefault(); });
       document.body.append(box);
     }
-    box.querySelector("[data-chain-title]").textContent = error ? "That didn't go through" : "Working with MetaMask";
+    box.querySelector("[data-chain-title]").textContent = error ? "That didn't go through" : email() ? "Working with your Privy email wallet" : "Working with MetaMask";
     box.querySelector("[data-chain-text]").textContent = text;
     const slot = box.querySelector("[data-chain-link]");
     slot.replaceChildren();
@@ -49,12 +55,18 @@
   }
 
   function explain(error) {
-    if (error?.code === 4001 || error?.code === "ACTION_REJECTED" || error?.info?.error?.code === 4001) return "You cancelled the request in MetaMask. Nothing was changed.";
+    if (error?.code === 4001 || error?.code === "ACTION_REJECTED" || error?.info?.error?.code === 4001) return `You cancelled the request in ${W()}. Nothing was changed.`;
+    if (email() && /reject|denied|cancel/i.test(error?.message || "")) return "You cancelled the request in your email wallet. Nothing was changed.";
     if (error?.code === -32002) return "MetaMask already has a request waiting. Open MetaMask to finish or cancel it, then try again.";
     return error?.reason || error?.shortMessage || error?.message || "Something went wrong. Refresh the page and try again.";
   }
 
   async function useChain(chainId) {
+    if (email()) {
+      // Privy switches the email wallet to Sepolia itself (wallet-kit/src/main.jsx).
+      const ethers = await loadEthers();
+      return { ethers, signer: await new ethers.BrowserProvider(await window.vgWallet.provider()).getSigner() };
+    }
     const ethereum = window.ethereum;
     if (!ethereum?.request) throw Error("MetaMask wasn't found in this browser. Install MetaMask, then reload the page.");
     const hex = "0x" + Number(chainId).toString(16);
@@ -87,17 +99,17 @@
       // No transaction needed (e.g. a drop with nothing locked): the server already finished the step.
       if (!(response.headers.get("content-type") || "").includes("application/json")) return location.assign(response.url);
       prep = await response.json();
-      status(`Switching MetaMask to ${NAMES[prep.chainId] || "the escrow network"}…`);
+      status(email() ? "Opening your email wallet…" : `Switching MetaMask to ${NAMES[prep.chainId] || "the escrow network"}…`);
       const { ethers, signer } = await useChain(prep.chainId);
       if (signer.address.toLowerCase() !== prep.wallet.toLowerCase())
-        throw Error(`MetaMask is on ${short(signer.address)}, but this project's escrow uses your wallet ${short(prep.wallet)}. Switch accounts in MetaMask, then try again.`);
+        throw Error(mismatch(signer.address, prep.wallet, "this project's escrow uses your wallet"));
       if (prep.fn === "fund") {
         const token = new ethers.Contract(prep.token, ["function allowance(address,address) view returns (uint256)",
           "function approve(address,uint256) returns (bool)", "function balanceOf(address) view returns (uint256)"], signer);
         if (await token.balanceOf(prep.wallet) < BigInt(prep.amount))
           throw Error("Your wallet doesn't hold enough vCRD test credits for this deposit. Use Get test credits on your wallet card, then try again.");
         if (await token.allowance(prep.wallet, prep.escrow) < BigInt(prep.amount)) {
-          status("Step 1 of 2: allow the escrow contract to take this milestone's credits. Confirm in MetaMask.");
+          status(`Step 1 of 2: allow the escrow contract to take this milestone's credits. Confirm in ${W()}.`);
           await (await token.approve(prep.escrow, prep.amount)).wait();
         }
       }
@@ -105,7 +117,7 @@
       status("Checking the transaction on " + (NAMES[prep.chainId] || "the network") + "…");
       const check = await window.vgPreviewTransaction?.(data.get("csrf"), call);
       if (check && !check.ok) throw Error(check.reason || "The escrow contract would reject this transaction.");
-      status((prep.fn === "fund" ? "Step 2 of 2: deposit the credits. " : "") + "Confirm the transaction in MetaMask." +
+      status((prep.fn === "fund" ? "Step 2 of 2: deposit the credits. " : "") + `Confirm the transaction in ${W()}.` +
         (check?.costEth ? ` Estimated gas: about ${Number(check.costEth).toPrecision(2)} ETH.` : ""));
       const sentAt = Date.now();
       const tx = await signer.sendTransaction(call);
@@ -123,7 +135,7 @@
       location.assign(saved.url);
     } catch (error) {
       // No wallet in a phone browser: offer to reopen this page inside the MetaMask app.
-      const reopen = !window.ethereum && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+      const reopen = !window.ethereum && !email() && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
         ? { href: "https://metamask.app.link/dapp/" + location.host + location.pathname + location.search, text: "Open in MetaMask app" } : null;
       status(explain(error), { error: true, link: reopen || explorer(prep?.chainId) });
       for (const b of buttons) b.disabled = false;
@@ -152,14 +164,14 @@
   async function testCredits(panel) {
     let hash = null;
     try {
-      status("Switching MetaMask to Sepolia…");
+      status(email() ? "Opening your email wallet…" : "Switching MetaMask to Sepolia…");
       const { ethers, signer } = await useChain(panel.dataset.chainId);
       if (signer.address.toLowerCase() !== panel.dataset.linked.toLowerCase())
-        throw Error(`MetaMask is on ${short(signer.address)}, but your linked wallet is ${short(panel.dataset.linked)}. Switch accounts in MetaMask, then try again.`);
+        throw Error(mismatch(signer.address, panel.dataset.linked, "your linked wallet is"));
       const token = new ethers.Contract(panel.dataset.token, ["function faucet()", "function balanceOf(address) view returns (uint256)"], signer);
       if (await token.balanceOf(signer.address) >= 1000n * 10n ** 6n)
         throw Error("You already hold at least 1,000 vCRD. The faucet tops up wallets that are running low.");
-      status("Confirm in MetaMask to receive 10,000 vCRD test credits. They have no cash value.");
+      status(`Confirm in ${W()} to receive 10,000 vCRD test credits. They have no cash value.`);
       const tx = await token.faucet();
       hash = tx.hash;
       status("Waiting for the network to confirm…", { link: etherscan(panel.dataset.chainId, hash) });
@@ -186,21 +198,34 @@
   }
 
   async function steps(panel) {
-    const ethereum = window.ethereum;
+    const ethereum = email() ? null : window.ethereum;
     const linked = panel.dataset.linked;
     const wanted = "0x" + Number(panel.dataset.chainId).toString(16);
     const name = NAMES[panel.dataset.chainId] || "the escrow network";
     const list = [];
-    if (!ethereum?.request) {
-      list.push(mobile
+    if (email()) {
+      // Email wallet: no extension, network or account steps. Privy keeps it on Sepolia.
+      const wallet = window.vgEmailWallet;
+      const loaded = wallet && await Promise.race([wallet.ready.then(() => true), new Promise(r => setTimeout(r, 15000, false))]);
+      if (!loaded) list.push({ label: "Email wallet didn't load", detail: "Reload the page. If it keeps failing, check your connection or your browser's privacy blockers." });
+      else {
+        const { signedIn, address } = wallet.status();
+        list.push(!signedIn || !address
+          ? { label: "Sign in to your email wallet", detail: "Privy emails a code to your VeriGig email. Needed once per browser.", action: { text: "Sign in", run: () => wallet.connect() } }
+          : address.toLowerCase() === (linked || "").toLowerCase() ? { label: "Email wallet signed in: " + short(address), done: true }
+          : { label: "A different email wallet is signed in", detail: mismatch(address, linked, "your linked wallet is"), action: { text: "Sign out", run: () => wallet.logout() } });
+      }
+    } else if (!ethereum?.request) {
+      list.push(mobile && !window.vgEmailWallet
         ? { label: "Open VeriGig in the MetaMask app", detail: "Phone browsers can't reach MetaMask. Open this page in the MetaMask app's own browser and sign in to VeriGig there.", link: { href: inMetaMaskApp(), text: "Open in MetaMask app" } }
         : linked
           // Linked earlier (another browser, profile or phone), but this browser has no MetaMask turned on here.
-          ? { label: "MetaMask isn't available in this browser", detail: `Your wallet ${short(linked)} is linked, but this browser isn't showing MetaMask to VeriGig. Use the browser where MetaMask is installed, or check that the extension is turned on and allowed on this site, then reload.`, link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } }
+          ? { label: "MetaMask isn't available in this browser", detail: "Open VeriGig in the browser where MetaMask is installed, or turn the extension on for this site and reload.", link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } }
+          : window.vgEmailWallet ? { label: "Choose a wallet", detail: "No MetaMask in this browser. Use No MetaMask? Use your email below: no extension or app needed. Or install MetaMask and reload.", link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } }
           : { label: "Install MetaMask", detail: "Add the MetaMask extension to this browser, create an account, then reload this page.", link: { href: "https://metamask.io/download/", text: "Install MetaMask ↗", external: true } });
     } else list.push({ label: "MetaMask is installed", done: true });
     list.push(linked ? { label: "Wallet linked: " + short(linked), done: true }
-      : { label: "Link your wallet", detail: "Use Connect MetaMask below and sign the message. It costs nothing." });
+      : { label: "Link your wallet", detail: "Use Connect wallet below and sign the message. It costs nothing." });
     if (ethereum?.request) {
       const chainId = await ethereum.request({ method: "eth_chainId" }).catch(() => null);
       list.push(String(chainId).toLowerCase() === wanted ? { label: `MetaMask is on ${name}`, done: true }
@@ -219,8 +244,12 @@
     if (!activity) return [...list, { label: "Balances", detail: "Couldn't read your Sepolia balances right now. Refresh to try again." }];
     const eth = Number(activity.eth);
     list.push(!activity.lowGas ? { label: `Gas ready: ${eth.toFixed(4)} Sepolia ETH`, done: true }
-      : activity.drip ? { label: "Get Sepolia ETH for gas", detail: `Each escrow step costs a little Sepolia ETH. VeriGig can send you ${activity.drip.amount} Sepolia ETH once, enough for many steps.`,
+      : activity.drip?.amount ? { label: "Get Sepolia ETH for gas", detail: `Each escrow step costs a little Sepolia ETH. One click and VeriGig sends ${activity.drip.amount} Sepolia ETH to your wallet, enough for many steps.`,
           action: { text: "Get free gas", run: () => freeGas(panel), keep: true } }
+      // Email wallets never get sent to an outside faucet: VeriGig refills them (gas-drip.js).
+      : email() ? { label: "Low on Sepolia ETH for gas", detail: activity.drip?.wait
+          ? `You've had today's free gas. More is available after ${new Date(activity.drip.wait).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}.`
+          : "You've used this account's free gas refills. Ask a VeriGig admin for more Sepolia ETH." }
       : { label: "Get Sepolia ETH for gas", detail: `You have ${eth.toFixed(4)} Sepolia ETH; each escrow step costs a little. Get more free from a faucet.`,
           link: { href: FAUCET, text: "Open a Sepolia faucet ↗", external: true } });
     if (panel.dataset.role === "client" && panel.dataset.token && activity.token) {
@@ -232,24 +261,25 @@
     return list;
   }
 
+  // Compact: finished steps collapse into one line of ticks; the next step shows its explanation and
+  // button; later steps show only their name (and button), so the card stays short.
   async function showSetup(panel) {
     const list = await steps(panel);
+    const done = list.filter(step => step.done), todo = list.filter(step => !step.done);
     const ol = panel.querySelector("[data-setup-steps]");
-    ol.replaceChildren(...list.map(step => {
+    ol.replaceChildren(...todo.map((step, index) => {
       const li = document.createElement("li");
-      li.className = step.done ? "is-done" : "is-todo";
+      li.className = index === 0 ? "is-todo is-next" : "is-todo";
       const mark = document.createElement("i");
-      mark.textContent = step.done ? "✓" : "○";
-      mark.setAttribute("aria-label", step.done ? "Done" : "To do");
+      mark.textContent = String(done.length + index + 1);
+      mark.setAttribute("aria-hidden", "true");
       const body = document.createElement("div");
-      const label = document.createElement("b");
-      label.textContent = step.label;
-      body.append(label);
-      if (step.detail) body.append(Object.assign(document.createElement("small"), { textContent: step.detail }));
+      body.append(Object.assign(document.createElement("b"), { textContent: step.label }));
+      if (step.detail && index === 0) body.append(Object.assign(document.createElement("small"), { textContent: step.detail }));
       if (step.link) body.append(Object.assign(document.createElement("a"), { className: "vg-btn small light", href: step.link.href,
         textContent: step.link.text, ...(step.link.external && { target: "_blank", rel: "noopener noreferrer" }) }));
       if (step.action) {
-        const button = Object.assign(document.createElement("button"), { type: "button", className: "vg-btn small", textContent: step.action.text });
+        const button = Object.assign(document.createElement("button"), { type: "button", className: index === 0 ? "vg-btn small" : "vg-btn small light", textContent: step.action.text });
         button.addEventListener("click", async () => {
           button.disabled = true;
           try {
@@ -264,8 +294,18 @@
       li.append(mark, body);
       return li;
     }));
-    const open = list.filter(step => !step.done).length;
-    panel.querySelector("h3").textContent = open ? `Ready for escrow? ${open} ${open === 1 ? "step" : "steps"} left` : "Ready for escrow ✓";
+    let ticks = panel.querySelector("[data-setup-done]");
+    if (!ticks) {
+      ticks = Object.assign(document.createElement("p"), { className: "vg-setup-done" });
+      ticks.dataset.setupDone = "";
+      ol.before(ticks);
+    }
+    ticks.replaceChildren(...done.map(step => Object.assign(document.createElement("span"), { textContent: "✓ " + step.label })));
+    ticks.hidden = !done.length;
+    const heading = panel.querySelector("h3");
+    heading.textContent = todo.length ? `Ready for escrow · ${done.length} of ${list.length} done` : "Ready for escrow ✓";
+    panel.style.setProperty("--done", list.length ? done.length / list.length : 1);
+    panel.classList.toggle("is-ready", !todo.length);
     panel.hidden = false;
   }
 
@@ -279,6 +319,7 @@
     };
     showSetup(panel);
     watch();
+    window.addEventListener("vg-email-wallet", () => { if (email() || !panel.dataset.linked) showSetup(panel); });
     // MetaMask can inject after this script runs; it then fires "ethereum#initialized". Check again then,
     // and once more shortly after, so the list doesn't keep saying MetaMask is missing.
     if (!window.ethereum) {

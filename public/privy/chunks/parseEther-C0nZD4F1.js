@@ -1,0 +1,1 @@
+import{a as e}from"./Value-C9JwHma4.js";function t(t,n=`wei`){return e(t,n)}export{t};

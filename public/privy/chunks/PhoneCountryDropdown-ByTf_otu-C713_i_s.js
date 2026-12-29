@@ -1,0 +1,1 @@
+import{t}from"./jsx-runtime-ClzDbNfR.js";import{x as e}from"./esm-33hHX0ax.js";var n=t(),r=({value:t,onChange:r,"aria-label":i})=>n.jsx(`select`,{value:t,onChange:r,"aria-label":i,children:e.map((t=>n.jsxs(`option`,{value:t.code,children:[t.code,` +`,t.callCode]},t.code)))});export{r as t};

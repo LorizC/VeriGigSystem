@@ -358,7 +358,7 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatarHtml,
     <a class="vg-logo" href="/dashboard"><b>V</b>VeriGig</a>
     <nav aria-label="Main navigation">${links.map(([id, label]) =>
       `<a href="${id === "overview" ? "/dashboard" : "/dashboard/" + id}" data-section="${id}" ${current === id ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
-    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/wallet"${section === "wallet" ? ' aria-current="page"' : ""} title="${address ? esc(address) : "Link a MetaMask wallet"}">${address ? "MetaMask · " + esc(short(address)) : "Connect MetaMask"}</a>
+    <a class="vg-credit ${address ? "" : "off"}" href="/dashboard/wallet"${section === "wallet" ? ' aria-current="page"' : ""} title="${address ? esc(address) : "Link a wallet"}">${address ? (user.wallet?.kind === "email" ? "Privy · " : "MetaMask · ") + esc(short(address)) : "Connect wallet"}</a>
     <a class="vg-msg-link" href="/dashboard/inbox" aria-label="Messages${dmUnread ? `, ${dmUnread} unread` : ""}" ${section === "inbox" ? 'aria-current="page"' : ""}>${icon("chat")}${dmUnread ? `<span class="vg-msg-count" aria-hidden="true">${dmUnread > 9 ? "9+" : dmUnread}</span>` : ""}</a>
     <button popovertarget="notifications" aria-label="Notifications${unread ? ", unread updates" : ""}"${section === "notifications" ? " data-current" : ""} ${unread ? `data-unread="${notifications[0]._id}"` : ""}>${icon("bell")}</button>
     <button id="menu" popovertarget="sidebar" aria-label="Account menu for ${esc(user.name)}" aria-controls="sidebar"${fromMenu ? " data-current" : ""}>${avatarHtml}<span aria-hidden="true">▾</span></button>
@@ -653,7 +653,7 @@ function home(ctx) {
           `<article class="vg-card vg-dark"><span class="vg-pill mint">Escrow Protected</span><h2>No active projects</h2>
             <p>Projects appear here once you select a freelancer or a booking is accepted.</p>
             <a class="vg-btn" href="/dashboard/postings">My Projects →</a></article>`}
-        ${walletCard(user, ctx.csrf, esc, { title: "MetaMask Funding Wallet", client: true, transfers: false })}
+        ${walletCard(user, ctx.csrf, esc, { title: "Funding Wallet", client: true, transfers: false })}
       </div>
     </div>
   </section>`;
@@ -822,9 +822,9 @@ function proposalDialogs(job, a, view, { esc, csrf, config }) {
 // theirs; for a freelancer without one, the button waits. Empty when hiring can go ahead.
 function hireBlock(wallets, me, worker, view, esc) {
   if (!wallets) return "";
-  if (!wallets.has(String(me))) return '<a class="vg-btn" href="/dashboard/account#wallet">Link MetaMask to hire →</a>';
+  if (!wallets.has(String(me))) return '<a class="vg-btn" href="/dashboard/account#wallet">Link a wallet to hire →</a>';
   if (!wallets.has(String(worker))) return `<span class="vg-btn" aria-disabled="true" title="Escrow runs on Sepolia, so the freelancer needs a wallet to be paid">Hire</span>
-    <small class="vg-hint">Waiting for ${esc(view?.name || "this freelancer")} to link MetaMask. Send them a message to ask.</small>`;
+    <small class="vg-hint">Waiting for ${esc(view?.name || "this freelancer")} to link a wallet. Send them a message to ask.</small>`;
   return "";
 }
 
@@ -892,7 +892,7 @@ function contracts(ctx, controls) {
     <div class="vg-columns">
       <div class="vg-escrow-list">${main}</div>
       <div class="vg-side">
-        ${walletCard(user, csrf, esc, { title: "MetaMask Funding Wallet", client: true, actions: help })}
+        ${walletCard(user, csrf, esc, { title: "Funding Wallet", client: true, actions: help })}
         <article class="vg-card"><h2>On-chain Releases</h2>${require("./freelancer-pages").onchainRows(extra.releases, extra.names, esc, { client: true })}</article>
         <article class="vg-card"><h2>How escrow works</h2><ol class="vg-how">
           <li><b>Fund</b> each milestone with test credits.</li><li><b>Review</b> the delivery the freelancer submits.</li>
@@ -1003,7 +1003,7 @@ function account(ctx, icon) {
           <div><span>Escrow released</span><b>${credits(s.released, config.currency)}</b></div>
           <div><span>Freelancers hired</span><b>${s.hires}</b></div>
           <div><span>Payment disputes</span><b>${s.disputes}</b></div></article>
-        ${walletCard(user, csrf, esc, { title: "MetaMask Funding Wallet", id: "wallet", client: true })}
+        ${walletCard(user, csrf, esc, { title: "Funding Wallet", id: "wallet", client: true })}
         <article class="vg-card"><div class="vg-rowline vg-between"><h2>Social links</h2><a class="vg-link" ${editLink("social")}>${social ? "Edit links" : "Add links"}</a></div>
           ${social || '<p class="vg-empty">Add a company page or social profile so freelancers know who they are working with.</p>'}</article>
         <nav class="vg-card profile-links" aria-label="Account shortcuts">
@@ -1059,7 +1059,7 @@ function editProfile(ctx) {
           <h2>Sign-in email</h2>
           <p>${esc(user.email)}</p>
           <p class="vg-hint">Your sign-in email can't be changed here.</p></article>
-        ${walletCard(user, csrf, esc, { title: "MetaMask Funding Wallet", id: "wallet", client: true })}
+        ${walletCard(user, csrf, esc, { title: "Funding Wallet", id: "wallet", client: true })}
         <article class="vg-card"><h2>Who sees these details</h2>
           <p class="vg-hint">Your name, photo, city, contact number and links follow your privacy choices.</p>
           <a class="vg-btn light wide" href="/dashboard/preferences#privacy-client">Profile privacy →</a></article>

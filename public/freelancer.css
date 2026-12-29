@@ -324,15 +324,27 @@ a.vg-pill:hover,.vg-home button[data-open=edit-skills]:not(.black):hover { text-
 .vg-escrow-list .work-page { margin:0 }
 .vg-wallet code { font-size:12px; background:var(--bg); padding:2px 6px; border-radius:6px }
 .vg-wallet [data-wallet-status]:empty { display:none }
-.vg-wallet-setup { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:10px 0 }
-.vg-wallet-setup h3 { font-size:12.5px; margin:0 0 6px }
-.vg-wallet-setup ol { list-style:none; margin:0; padding:0; display:grid; gap:8px }
+/* Escrow setup checklist (public/escrow-wallet.js): a progress bar, one line of ticks for finished
+   steps, the next step in full, later steps as single lines. */
+.vg-wallet-setup { --done:0; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:10px 0; background:#fcfcfe }
+.vg-wallet-setup h3 { font-size:12.5px; margin:0 0 8px; display:grid; gap:6px }
+.vg-wallet-setup h3::after { content:""; height:4px; border-radius:4px; background:linear-gradient(90deg, #12b76a calc(var(--done) * 100%), var(--line) 0) }
+.vg-wallet-setup.is-ready { background:#f3fbf7; border-color:#bfe9d4 }
+.vg-wallet-setup.is-ready h3 { color:#0f8a5f; margin:0 }
+.vg-wallet-setup.is-ready h3::after, .vg-wallet-setup.is-ready ol { display:none }
+.vg-setup-done { display:flex; flex-wrap:wrap; gap:4px 10px; margin:0 0 8px; font-size:11.5px; color:#0f8a5f }
+.vg-setup-done[hidden] { display:none }
+.vg-wallet-setup.is-ready .vg-setup-done { margin:6px 0 0 }
+.vg-wallet-setup ol { list-style:none; margin:0; padding:0; display:grid; gap:6px }
 .vg-wallet-setup li { display:grid; grid-template-columns:18px minmax(0,1fr); gap:2px 8px; font-size:12px; align-items:start }
-.vg-wallet-setup li>i { font-style:normal; font-weight:700; color:var(--muted) }
-.vg-wallet-setup li.is-done>i { color:#0f8a5f }
-.vg-wallet-setup li.is-done b { font-weight:550; color:var(--muted) }
-.vg-wallet-setup li>div { display:grid; gap:4px; justify-items:start }
-.vg-wallet-setup li small { color:var(--muted); font-size:11.5px }
+.vg-wallet-setup li>i { font-style:normal; font-weight:700; font-size:10.5px; width:18px; height:18px; border-radius:50%; display:grid; place-items:center;
+  border:1.5px solid var(--line); color:var(--muted) }
+.vg-wallet-setup li.is-next>i { border-color:#463be6; color:#463be6 }
+.vg-wallet-setup li>div { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-width:0 }
+.vg-wallet-setup li>div>b { flex:1 1 auto; font-weight:600 }
+.vg-wallet-setup li:not(.is-next)>div>b { font-weight:500; color:var(--muted) }
+.vg-wallet-setup li small { flex:1 1 100%; color:var(--muted); font-size:11.5px; line-height:1.45 }
+.vg-wallet-setup li .vg-btn { flex:none }
 .vg-seg { display:inline-flex; padding:3px; gap:2px; border:1px solid var(--line); border-radius:11px; background:var(--panel) }
 .vg-seg a { padding:6px 12px; border-radius:8px; font-size:11.5px; color:var(--muted); text-decoration:none; font-weight:550 }
 .vg-seg a[aria-current=page] { background:#eef2ff; color:#453ae0 }
@@ -1121,7 +1133,7 @@ strong[data-dir=out] { color:#b42318 }
 
 /* Wallet card buttons: main actions share one row, the phone option sits under them */
 .vg-wallet-actions, .vg-wallet-more { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px }
-.vg-wallet-actions > .vg-btn, .vg-wallet-more > .vg-btn { flex:1 1 0; min-width:140px; justify-content:center; text-align:center; white-space:nowrap }
+.vg-wallet-actions > .vg-btn, .vg-wallet-more > .vg-btn { flex:1 1 150px; min-width:0; justify-content:center; text-align:center; white-space:normal; line-height:1.25 }
 .vg-wallet-more { margin-top:8px }
 .vg-wallet-more:not(:has(> :not([hidden]))) { display:none }
 .vg-wallet-phone { display:inline-flex; align-items:center; gap:6px; border-style:dashed }
@@ -1197,3 +1209,88 @@ strong[data-dir=out] { color:#b42318 }
 .vg-field-wrap.is-area > .vg-count { right:22px }
 .vg-field-wrap:not(.is-area) > .vg-count { top:50%; bottom:auto; transform:translateY(-50%) }
 .vg-field-meta:has(> .vg-field-error[hidden]:only-child) { display:none }
+
+/* Wallet card: address line, one-line note, and small text buttons (phone, disconnect). */
+.vg-wallet-address { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.vg-wallet-address span { font-size:11.5px; color:var(--muted); padding:1px 8px; border:1px solid var(--line); border-radius:999px }
+.vg-wallet-email { margin-bottom:4px }
+.vg-wallet .vg-wallet-note { margin-top:4px }
+.vg-wallet-more { align-items:center; justify-content:space-between }
+.vg-wallet-text { background:none; border:0; padding:4px 2px; font:inherit; font-size:12.5px; font-weight:550; color:#463be6; cursor:pointer; display:inline-flex; align-items:center; gap:6px }
+.vg-wallet-text:hover { text-decoration:underline }
+.vg-wallet-text:focus-visible { outline:2px solid #5b4cf0; outline-offset:2px; border-radius:6px }
+.vg-wallet-text.danger { color:#c2410c; margin-left:auto }
+.vg-wallet-text.vg-wallet-phone { border-style:none }
+
+.vg-cs-list li { padding:6px 8px 8px }
+.vg-wallet > p { margin-top:6px; margin-bottom:6px }
+.vg-wallet-actions.is-linked > .vg-btn { padding-top:7px; padding-bottom:7px; font-size:12.5px }
+.vg-wallet .vg-wallet-link { padding:10px 12px }
+.vg-card.vg-wallet > p, .vg-side .vg-card.vg-wallet > p { margin-top:6px; margin-bottom:6px }
+@media (max-width:560px) { .vg-wallet-actions > .vg-btn { flex:1 1 130px } }
+/* The card's own spacing, so page-specific paragraph rules (e.g. on Contracts) don't stretch it. */
+.vg-card.vg-wallet { display:grid; gap:8px; align-content:start }
+.vg-card.vg-wallet > *, .vg-side .vg-card.vg-wallet > p { margin-top:0; margin-bottom:0 }
+.vg-card.vg-wallet > .vg-wallet-actions { margin-top:2px }
+.vg-card.vg-wallet > [hidden], .vg-card.vg-wallet > .vg-wallet-more:not(:has(> :not([hidden]))), .vg-card.vg-wallet > [data-wallet-status]:empty { display:none }
+
+/* Connect wallet form (freelancer-pages.js connectDialog, public/freelancer.js). */
+.vg-modal.vg-cw { width:min(480px, 94vw); padding:20px 22px; max-height:90vh; overflow:auto }
+.vg-cw-form { display:grid; gap:12px }
+.vg-cw-head { display:flex; justify-content:space-between; align-items:flex-start; gap:12px }
+.vg-cw-head small { font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; font-weight:600 }
+.vg-cw-head h2 { margin:2px 0 0; font-size:19px }
+.vg-cw-close { border:0; background:none; font-size:24px; line-height:1; color:var(--muted); cursor:pointer; padding:2px 6px; border-radius:8px }
+.vg-cw-close:hover { background:var(--bg) }
+.vg-cw-progress { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; counter-reset:cw }
+.vg-cw-progress li { counter-increment:cw; display:grid; gap:5px; font-size:11.5px; font-weight:600; color:var(--muted) }
+.vg-cw-progress li::before { content:""; height:5px; border-radius:5px; background:var(--line); transition:background .3s ease }
+.vg-cw-progress li.is-done { color:#0f8a5f }
+.vg-cw-progress li.is-done::before { background:#12b76a }
+.vg-cw-progress li.is-current { color:#463be6 }
+.vg-cw-progress li.is-current::before { background:linear-gradient(90deg, #463be6 55%, #c7c2ff 0) }
+.vg-cw-lead { margin:0; font-size:12.5px; color:var(--muted) }
+.vg-cw-choices { display:grid; gap:8px }
+.vg-cw-choice { display:flex; align-items:center; gap:12px; width:100%; text-align:left; padding:12px 14px; border:1px solid var(--line); border-radius:14px;
+  background:var(--panel); color:var(--ink); font:inherit; cursor:pointer; transition:border-color .2s ease, background .2s ease, transform .2s ease }
+.vg-cw-choice:hover, .vg-cw-choice:focus-visible { border-color:#c7c2ff; background:#f7f6ff; transform:translateY(-1px) }
+.vg-cw-choice:focus-visible { outline:2px solid #5b4cf0; outline-offset:2px }
+.vg-cw-choice.is-chosen { border-color:#463be6; background:#f1efff }
+.vg-cw-choice:disabled { cursor:progress; opacity:.7; transform:none }
+.vg-cw-choice[hidden] { display:none }
+.vg-cw-icon { flex:none; width:38px; height:38px; border-radius:12px; display:grid; place-items:center; font-size:19px; background:var(--bg) }
+.vg-cw-text { flex:1; min-width:0; display:grid; gap:2px }
+.vg-cw-text b { font-size:13.5px; display:flex; align-items:center; gap:6px; flex-wrap:wrap }
+.vg-cw-text small { font-size:12px; line-height:1.4; color:var(--muted) }
+.vg-cw-go { flex:none; color:#463be6; font-weight:700 }
+.vg-cw-guide { border-top:1px solid var(--line); padding-top:10px }
+.vg-cw-guide summary { cursor:pointer; font-size:12.5px; font-weight:600; color:#463be6 }
+.vg-cw-guide summary span { color:var(--muted); font-weight:500 }
+.vg-cw-guide .vg-cs-list { margin-top:8px }
+.vg-cw-status:empty { display:none }
+.vg-cw-status { margin:0; padding:8px 10px; border-radius:10px; background:var(--bg); color:var(--ink) }
+.vg-connect-steps { display:grid; gap:10px }
+.vg-connect-steps > * { margin:0 }
+@media (prefers-reduced-motion: reduce) { .vg-cw-choice, .vg-cw-progress li::before { transition:none } .vg-cw-choice:hover { transform:none } }
+/* Generic popup forms (.vg-modal form>div) lay their divs out as right-aligned rows; not this one. */
+.vg-modal.vg-cw .vg-cw-form > div { margin-top:0 }
+.vg-modal.vg-cw .vg-cw-form > .vg-cw-head { display:flex; justify-content:space-between; align-items:flex-start }
+.vg-modal.vg-cw .vg-cw-form > .vg-cw-choices { display:grid; justify-content:stretch }
+.vg-modal.vg-cw .vg-cw-head > div { display:block }
+/* Centered, two columns: setup guide on the left, choices on the right; stacked (choices first) on phones. */
+.vg-modal.vg-cw { position:fixed; inset:0; margin:auto; width:min(860px, 94vw); height:fit-content; max-height:92vh }
+.vg-modal.vg-cw .vg-cw-form > .vg-cw-body { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.1fr); gap:18px; align-items:start }
+.vg-modal.vg-cw .vg-cw-body > .vg-cw-side { display:grid; gap:10px; margin:0 }
+.vg-cw-body > .vg-cw-guide { border-top:0; padding:12px; border:1px solid var(--line); border-radius:14px; background:#fcfcfe }
+.vg-cw-body > .vg-cw-guide summary { list-style:none }
+.vg-cw-body > .vg-cw-guide summary::-webkit-details-marker { display:none }
+.vg-cw-body > .vg-cw-guide summary::before { content:"▸ "; }
+.vg-cw-body > .vg-cw-guide[open] summary::before { content:"▾ " }
+@media (min-width:760px) {
+  .vg-cw-body > .vg-cw-guide summary { pointer-events:none; color:var(--ink); font-size:13.5px }
+  .vg-cw-body > .vg-cw-guide summary::before, .vg-cw-body > .vg-cw-guide[open] summary::before { content:none }
+}
+@media (max-width:759px) {
+  .vg-modal.vg-cw .vg-cw-form > .vg-cw-body { grid-template-columns:minmax(0, 1fr) }
+  .vg-cw-body > .vg-cw-side { order:-1 }
+}

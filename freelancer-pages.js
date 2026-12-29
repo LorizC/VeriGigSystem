@@ -294,38 +294,81 @@ const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 
 // Freelancer cards show no balances or recent activity (those live on the Wallet page); `link`
 // adds a pointer there. Client cards keep their balance line.
-function walletCard(user, csrf, esc, { title = "MetaMask Payout Wallet", id = "", client = false, actions = "", activity = client, transfers = false, link = true } = {}) {
+// "Connect wallet" popup form (public/freelancer.js): pick MetaMask, the email wallet or continuing on a
+// phone; a progress bar follows Choose → Connect → Sign → Linked. The MetaMask setup guide folds away
+// below the choices and ticks itself off as MetaMask is found, unlocked and on the escrow network.
+// It sits inside the card (the [data-csrf] element), so the linking script finds the CSRF token.
+function connectDialog({ client = false, change = false } = {}) {
+  const chain = require("./chain-escrow");
+  const onchain = chain.enabled();
+  const email = require("./privy").enabled();
+  const choice = (attrs, icon, title, text, badge = "") => `<button type="button" class="vg-cw-choice" ${attrs}>
+      <span class="vg-cw-icon" aria-hidden="true">${icon}</span>
+      <span class="vg-cw-text"><b>${title}${badge}</b><small>${text}</small></span><span class="vg-cw-go" aria-hidden="true">→</span></button>`;
+  const step = (key, title, text, action = "") => `<li data-step="${key}"><span class="vg-cs-mark" aria-hidden="true"></span><div><b>${title}</b><p>${text}</p>${action}</div></li>`;
+  return `<dialog class="vg-modal vg-cw" data-wallet-dialog data-chain="${onchain ? "0x" + chain.CHAIN_ID.toString(16) : ""}" aria-labelledby="vg-cw-title">
+    <form method="dialog" class="vg-cw-form">
+      <div class="vg-cw-head"><div><small>${client ? "Funding wallet" : "Payout wallet"}</small><h2 id="vg-cw-title">${change ? "Change wallet" : "Connect your wallet"}</h2></div>
+        <button type="submit" class="vg-cw-close" aria-label="Close">×</button></div>
+      <ol class="vg-cw-progress" aria-label="Progress">
+        <li data-progress="1" class="is-current">Choose</li><li data-progress="2">Connect</li><li data-progress="3">Sign</li><li data-progress="4">Linked</li>
+      </ol>
+      <p class="vg-cw-lead">${client ? "Escrow deposits come from this wallet." : "Clients' escrow payouts go to this wallet."} Linking is free and never sends a transaction.</p>
+      <div class="vg-cw-body">
+        <details class="vg-cw-guide" data-connect-guide open><summary>New to MetaMask? Setup guide <span data-cs-count></span></summary>
+          <ol class="vg-cs-list">
+            ${step("install", "Install MetaMask", "The extension for Chrome, Edge, Firefox or Brave, or the MetaMask app on a phone.",
+              '<a class="vg-btn light small" data-cs-install href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Get MetaMask ↗</a>')}
+            ${step("account", "Create or unlock your account", "Keep your Secret Recovery Phrase offline. Never share it, not even with VeriGig.")}
+            ${onchain ? step("network", "Switch to Sepolia", "A free Ethereum test network. Test ETH and credits have no cash value.",
+              '<button type="button" class="vg-btn light small" data-cs-network>Switch to Sepolia</button>') : ""}
+            ${step("connect", "Choose MetaMask", "Pick MetaMask from the options, approve the connection, then sign the link message. No gas.")}
+          </ol>
+        </details>
+        <div class="vg-cw-side">
+        <div class="vg-cw-choices" role="group" aria-label="Choose a wallet">
+          ${email ? choice('data-wallet="email"', "✉", "Email wallet", "Powered by Privy. No extension or app: sign in with a code sent to your email.", ' <span class="vg-pill violet">Privy</span> <span class="vg-pill mint">Easiest</span>') : ""}
+          ${choice('data-wallet="connect"', "🦊", "MetaMask", "The browser extension, or the MetaMask app on a phone.")}
+          ${choice("data-handoff-qr hidden", "📱", "Continue on your phone", "Scan a code to open VeriGig in the MetaMask app, already signed in.")}
+        </div>
+          <p class="vg-hint vg-cw-status" role="status" data-wallet-status></p>
+        </div>
+      </div>
+    </form>
+  </dialog>`;
+}
+
+function walletCard(user, csrf, esc, { title = "Payout Wallet", id = "", client = false, actions = "", activity = client, transfers = false, link = true } = {}) {
   const address = user.wallet?.address;
+  const kind = user.wallet?.kind === "email" ? "email" : "metamask";
   const escrowChain = require("./chain-escrow");
   const onchain = escrowChain.enabled();
-  // Sepolia escrow: a setup checklist (public/escrow-wallet.js fills it in): MetaMask, link, network,
-  // account, gas, and for clients test credits. It replaces the faucet button that used to sit here.
+  const email = require("./privy").enabled();
+  // Sepolia escrow, once a wallet is linked: a short checklist (public/escrow-wallet.js fills it in) of
+  // what's still missing (network, account, gas, and for clients test credits). Before linking, the
+  // Connect wallet form is the only step, so no checklist is shown.
   const token = /^0x[0-9a-fA-F]{40}$/.test(process.env.TOKEN_ADDRESS || "") ? process.env.TOKEN_ADDRESS : "";
-  const setup = onchain ? `<section class="vg-wallet-setup" data-wallet-setup data-chain-id="${escrowChain.CHAIN_ID}" data-linked="${esc(address || "")}"
+  const setup = onchain && address ? `<section class="vg-wallet-setup" data-wallet-setup data-chain-id="${escrowChain.CHAIN_ID}" data-linked="${esc(address)}"
       data-token="${token}" data-role="${client ? "client" : "freelancer"}" aria-label="Escrow wallet setup" hidden>
       <h3>Ready for escrow?</h3><ol data-setup-steps></ol></section>` : "";
+  const note = onchain ? "Sepolia test network · vCRD test credits, no cash value." : "Simulated escrow · no real funds or gas.";
   return `<article class="vg-card vg-wallet" ${id ? `id="${id}"` : ""} data-csrf="${csrf}">
     <div class="vg-rowline vg-between"><h2>${title}</h2>${address ? pill("Connected", "mint") : pill("Not linked", "gold")}</div>
-    ${address ? `<p>Address: <code title="${esc(address)}">${esc(short(address))}</code></p>` :
-      `<p>${client ? "Link MetaMask to show freelancers the address your escrow deposits are recorded against." : "Link MetaMask to show your payout address to clients and on payout receipts."}</p>`}
-    <p class="vg-hint">${onchain ? (client ? "Escrow runs on the Sepolia test network. Deposits lock vCRD test credits in the VeriGig escrow contract from this wallet; each step costs a little Sepolia ETH for gas. Test credits have no cash value." :
-        "Escrow runs on the Sepolia test network. Approved milestones release vCRD test credits from the escrow contract to this wallet. Test credits have no cash value.") :
-      client ? "Escrow on VeriGig is simulated. Deposits use test credits recorded against this address, and no real funds or gas are used." :
-      "Escrow on VeriGig is simulated. Approved milestones release test credits recorded against this address, and no real funds or gas are used."}</p>
+    ${address ? `<p class="vg-wallet-address"><code title="${esc(address)}">${esc(short(address))}</code><span>${kind === "email" ? "Email wallet · Privy" : "MetaMask"}</span></p>` :
+      `<p>${client ? "Link a wallet to fund milestones in escrow." : "Link a wallet to receive escrow payouts."}${email ? " MetaMask or just your email." : ""}</p>`}
+    <p class="vg-hint vg-wallet-note">${note}</p>
     ${setup}
     ${address && activity ? `<div class="vg-wallet-activity" data-wallet-activity${transfers ? "" : " data-balances-only"} hidden></div>` : ""}
     ${address && link ? `<a class="vg-wallet-link" href="/dashboard/wallet">
       <span class="vg-wallet-link-icon" aria-hidden="true">⇄</span>
       <span><b>Wallet balances &amp; transactions</b><small>${onchain ? "Sepolia ETH, vCRD test credits and escrow history" : "Escrow deposits, payouts and refunds"}</small></span>
       <span class="vg-wallet-link-go" aria-hidden="true">→</span></a>` : ""}
-    <div class="vg-wallet-actions">
-      <button type="button" class="vg-btn ${address ? "light" : ""}" data-wallet="connect">${address ? "Switch Wallet" : "Connect MetaMask"}</button>
-      ${address ? '<button type="button" class="vg-btn light danger" data-wallet="unlink">Disconnect</button>' : ""}
+    <div class="vg-wallet-actions${address ? " is-linked" : ""}">
+      <button type="button" class="vg-btn${address ? " light" : ""}" data-wallet-open>${address ? "Change wallet" : "Connect wallet"}</button>
     </div>
-    <div class="vg-wallet-more">${actions}
-      <button type="button" class="vg-btn light vg-wallet-phone" data-handoff-qr hidden><span aria-hidden="true">📱</span> Continue on your phone</button>
-    </div>
+    ${actions || address ? `<div class="vg-wallet-more">${actions}${address ? '<button type="button" class="vg-wallet-text danger" data-wallet="unlink">Disconnect</button>' : ""}</div>` : ""}
     <p class="vg-hint" role="status" data-wallet-status></p>
+    ${connectDialog({ client, change: !!address })}
   </article>`;
 }
 
@@ -449,7 +492,7 @@ function account(ctx, icon) {
           <div class="vg-line"><div><small>Email Address</small><b>${esc(user.email)}</b></div>${user.emailVerified !== false ? pill("✓ Verified", "mint") : ""}</div>
           <div class="vg-line"><div><small>Contact Number</small><b>${user.contactPhone ? esc(user.contactPhone) : "Not added"}</b></div>
             <button type="button" class="vg-link" data-edit="contactPhone" aria-haspopup="dialog" aria-controls="profile-dialog">${user.contactPhone ? "Edit" : "Add"}</button></div>
-          <div class="vg-line"><div><small>MetaMask Wallet</small><b>${user.wallet?.address ? esc(short(user.wallet.address)) : "Not linked"}</b></div>
+          <div class="vg-line"><div><small>${user.wallet?.kind === "email" ? "Email Wallet (Privy)" : user.wallet?.address ? "MetaMask Wallet" : "Wallet"}</small><b>${user.wallet?.address ? esc(short(user.wallet.address)) : "Not linked"}</b></div>
             ${user.wallet?.address ? pill("Connected", "mint") : '<a class="vg-link" href="/dashboard/edit-profile#wallet">Connect</a>'}</div>
         </article>
         <article class="vg-card"><div class="vg-rowline vg-between"><h2>Verified Client Reviews</h2>${rating ? pill(rating.stars.toFixed(1) + " ★ Avg", "gold") : ""}</div>
@@ -524,7 +567,7 @@ function editProfile(ctx) {
             pending ? "A reviewer is checking your documents. You can add more while you wait." : "Upload a diploma or certificate to unlock skill offerings and the Verified badge."}</p>
           <a class="vg-btn light wide" href="/credentials">Manage Credentials (${extra.docCount}) →</a>
         </article>
-        ${walletCard(user, csrf, esc, { title: "Email &amp; MetaMask Wallet", id: "wallet" }).replace("<p>", `<p>Email: ${esc(user.email)}${user.emailVerified !== false ? " (✓ Verified)" : ""}</p><p>`)}
+        ${walletCard(user, csrf, esc, { title: "Email &amp; Wallet", id: "wallet" }).replace('<p class="vg-hint vg-wallet-note">', `<p class="vg-wallet-email">Email: ${esc(user.email)}${user.emailVerified !== false ? " (✓ Verified)" : ""}</p>$&`)}
       </div>
     </div>
   </section>`;
@@ -1198,4 +1241,4 @@ function member(ctx, icon) {
 }
 
 module.exports = { applyCard, bookingCard, escrowBoard, offerDetails, offerButton, escrowProjects, load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
-  walletCard, onchainRows, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };
+  walletCard, connectDialog, onchainRows, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };

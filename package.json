@@ -8,7 +8,8 @@
     "test:escrow": "node --test escrow-chain.test.js",
     "test:tagger": "node --test skill-tagger.test.js",
     "test:alchemy": "node --test alchemy.test.js",
-    "test:chain-e2e": "node scripts/escrow-e2e.js"
+    "test:chain-e2e": "node scripts/escrow-e2e.js",
+    "build:wallet": "npm --prefix wallet-kit install && npm --prefix wallet-kit run build"
   },
   "dependencies": {
     "@ethereumjs/block": "^10.2.0",

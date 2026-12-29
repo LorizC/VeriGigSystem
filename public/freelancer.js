@@ -1,11 +1,46 @@
 (() => {
+  // ---------- Which wallet the pages talk to ----------
+  // MetaMask (window.ethereum), or the email wallet (Privy, public/privy/wallet.js) when that's the
+  // linked kind. body[data-wallet-kind] comes from the server: "email", "metamask" or "" (none linked).
+  const emailKind = () => document.body.dataset.walletKind === "email";
+  window.vgWallet = {
+    email: emailKind,
+    available: () => !!window.vgEmailWallet,
+    name: () => emailKind() ? "your email wallet" : "MetaMask",
+    // The EIP-1193 provider for the linked wallet. The email wallet opens its sign-in first if needed.
+    async provider() {
+      if (!emailKind()) return window.ethereum;
+      if (!window.vgEmailWallet) throw Error("The email wallet didn't load. Reload the page and try again.");
+      return window.vgEmailWallet.provider();
+    },
+  };
+
   // ---------- MetaMask wallet linking ----------
   // The server issues a one-time message; MetaMask signs it to prove the address belongs to this user.
   const hex = text => "0x" + Array.from(new TextEncoder().encode(text), b => b.toString(16).padStart(2, "0")).join("");
+  // Progress bar in the Connect wallet form: 1 Choose, 2 Connect, 3 Sign, 4 Linked.
+  const progress = (dialog, step) => {
+    if (!dialog) return;
+    dialog.dataset.step = step;
+    for (const li of dialog.querySelectorAll("[data-progress]")) {
+      const n = Number(li.dataset.progress);
+      li.classList.toggle("is-done", n < step);
+      li.classList.toggle("is-current", n === step);
+    }
+  };
   for (const button of document.querySelectorAll("[data-wallet]")) {
     const card = button.closest("[data-csrf]");
-    const status = card.querySelector("[data-wallet-status]");
-    const say = text => { status.textContent = text; };
+    const dialog = button.closest("[data-wallet-dialog]");
+    // Buttons in the form report there; Disconnect on the card reports on the card.
+    const status = (dialog || card).querySelector("[data-wallet-status]");
+    // While the form is closed for Privy's windows (email wallet), messages show on the card instead.
+    const cardStatus = card.querySelector(":scope > [data-wallet-status]");
+    const say = text => {
+      status.textContent = text;
+      if (dialog && !dialog.open && cardStatus) cardStatus.textContent = text;
+      if (/^Sign the message/.test(text)) progress(dialog, 3);
+      else if (text === "Wallet linked.") progress(dialog, 4);
+    };
     async function post(body) {
       const response = await fetch("/dashboard/wallet", { method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },
@@ -17,9 +52,36 @@
     button.addEventListener("click", async () => {
       const buttons = card.querySelectorAll("[data-wallet]");
       for (const b of buttons) b.disabled = true;
+      if (dialog) {
+        progress(dialog, 2);
+        for (const other of dialog.querySelectorAll(".vg-cw-choice")) other.classList.toggle("is-chosen", other === button);
+      }
       try {
         if (button.dataset.wallet === "unlink") {
           await post({ action: "unlink" });
+          location.reload();
+          return;
+        }
+        if (button.dataset.wallet === "email") {
+          // Email wallet: Privy's window asks for the code sent to the VeriGig email, then signs the link message.
+          if (!window.vgEmailWallet) throw Error("The email wallet didn't load. Reload the page and try again.");
+          // Privy draws its windows in the page; an open form can end up above them. Close the form while
+          // Privy's sign-in and signing windows are open; it comes back if anything fails or is cancelled.
+          if (dialog?.open) dialog.close();
+          say("Sign in to your email wallet in the window that opens. Privy emails you a code.");
+          const provider = await window.vgEmailWallet.provider();
+          const [address] = await provider.request({ method: "eth_accounts" });
+          if (!address) throw Error("The email wallet didn't return an address. Try again.");
+          const { message } = await post({ action: "challenge", address });
+          say("Sign the message in the email wallet window. It does not send a transaction or cost gas.");
+          const signature = await provider.request({ method: "personal_sign", params: [hex(message), address] });
+          await post({ action: "link", address, signature, kind: "email" });
+          say("Wallet linked.");
+          // A new email wallet holds no ETH: ask VeriGig's gas wallet for the first gas right away.
+          // Best effort: if free gas is off or already used, the server says no and the checklist explains.
+          say("Wallet linked. Sending free Sepolia ETH for gas…");
+          await fetch("/dashboard/wallet/gas", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
+              body: JSON.stringify({ csrf: card.dataset.csrf }) }).catch(() => {});
           location.reload();
           return;
         }
@@ -29,6 +91,9 @@
           status.innerHTML = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
             ? 'Phone browsers can\'t reach MetaMask. <a data-metamask-app>Open this page in the MetaMask app</a> and sign in to VeriGig there.'
             : 'MetaMask was not found in this browser. <a href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Install MetaMask ↗</a> and reload this page.';
+          if (window.vgEmailWallet && card.querySelector('[data-wallet="email"]'))
+            status.innerHTML = "No MetaMask here. Use <b>No MetaMask? Use your email</b> instead: no extension or app needed.";
+          progress(dialog, 1);
           status.querySelector("[data-metamask-app]")?.setAttribute("href", "https://metamask.app.link/dapp/" + location.host + location.pathname + location.search);
           return;
         }
@@ -45,11 +110,86 @@
         say("Wallet linked.");
         location.reload();
       } catch (error) {
-        say(error?.code === 4001 ? "You cancelled the request in MetaMask." : error.message || "Could not link the wallet.");
+        say(error?.code === 4001 ? (button.dataset.wallet === "email" ? error.message || "You cancelled the request. Nothing was changed." : "You cancelled the request in MetaMask.")
+          : error.message || "Could not link the wallet.");
+        if (dialog && dialog.dataset.step !== "4") {
+          progress(dialog, 1);
+          if (!dialog.open) { dialog.showModal(); if (cardStatus) cardStatus.textContent = ""; }
+        }
       } finally {
         for (const b of buttons) b.disabled = false;
       }
     });
+  }
+
+  // ---------- Connect wallet form: open, reset, and the MetaMask setup guide ----------
+  for (const opener of document.querySelectorAll("[data-wallet-open]")) {
+    const dialog = opener.closest("[data-csrf]")?.querySelector("[data-wallet-dialog]");
+    if (!dialog) continue;
+    opener.addEventListener("click", () => {
+      if (dialog.open) dialog.close();
+      progress(dialog, 1);
+      for (const choice of dialog.querySelectorAll(".vg-cw-choice")) choice.classList.remove("is-chosen");
+      dialog.querySelector("[data-wallet-status]").textContent = "";
+      // Wide screens show the setup guide beside the choices; phones fold it below them.
+      const guide = dialog.querySelector("[data-connect-guide]");
+      if (guide) guide.open = matchMedia("(min-width: 760px)").matches;
+      dialog.showModal();
+      check(dialog);
+    });
+    // A click on the dimmed backdrop closes the form; the phone option opens its own QR popup instead.
+    dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
+    dialog.querySelector("[data-handoff-qr]")?.addEventListener("click", () => dialog.close());
+    const guide = dialog.querySelector("[data-connect-guide]");
+    guide?.addEventListener("toggle", () => guide.open && check(dialog));
+    dialog.querySelector("[data-cs-network]")?.addEventListener("click", async event => {
+      const button = event.currentTarget, wanted = dialog.dataset.chain, ethereum = window.ethereum;
+      const status = dialog.querySelector("[data-wallet-status]");
+      button.disabled = true;
+      try {
+        try { await ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: wanted }] }); }
+        catch (error) {
+          if (error?.code !== 4902 || wanted !== "0xaa36a7") throw error;
+          await ethereum.request({ method: "wallet_addEthereumChain", params: [{ chainId: wanted, chainName: "Sepolia",
+            nativeCurrency: { name: "Sepolia ETH", symbol: "ETH", decimals: 18 },
+            rpcUrls: ["https://ethereum-sepolia-rpc.publicnode.com"], blockExplorerUrls: ["https://sepolia.etherscan.io"] }] });
+        }
+        status.textContent = "MetaMask is on Sepolia.";
+      } catch (error) {
+        status.textContent = error?.code === 4001 ? "You cancelled the network switch in MetaMask." : "Couldn't switch networks. Open MetaMask and choose Sepolia under networks.";
+      } finally { button.disabled = false; check(dialog); }
+    });
+    window.ethereum?.on?.("accountsChanged", () => dialog.open && check(dialog));
+    window.ethereum?.on?.("chainChanged", () => dialog.open && check(dialog));
+  }
+
+  // Ticks the guide's steps: MetaMask found, unlocked, on the escrow network. The first open step is highlighted.
+  async function check(dialog) {
+    const ethereum = window.ethereum, wanted = dialog.dataset.chain;
+    const found = !!ethereum?.request;
+    let unlocked = false, onChain = !wanted;
+    if (found) {
+      try { unlocked = (await ethereum.request({ method: "eth_accounts" })).length > 0 || !!(await ethereum._metamask?.isUnlocked?.()); } catch {}
+      try { onChain = !wanted || (await ethereum.request({ method: "eth_chainId" })).toLowerCase() === wanted.toLowerCase(); } catch {}
+    }
+    const mark = (key, done) => dialog.querySelector(`[data-step="${key}"]`)?.classList.toggle("is-done", done);
+    mark("install", found); mark("account", unlocked); mark("network", found && onChain);
+    const install = dialog.querySelector("[data-cs-install]");
+    if (install) {
+      install.hidden = found;
+      if (!found && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        install.textContent = "Open in the MetaMask app ↗";
+        install.href = "https://metamask.app.link/dapp/" + location.host + location.pathname;
+      }
+    }
+    const net = dialog.querySelector("[data-cs-network]");
+    if (net) net.hidden = !found || onChain;
+    const steps = [...dialog.querySelectorAll("[data-step]")];
+    const next = steps.find(li => !li.classList.contains("is-done"));
+    for (const li of steps) li.classList.toggle("is-current", li === next);
+    const left = steps.filter(li => !li.classList.contains("is-done")).length;
+    const count = dialog.querySelector("[data-cs-count]");
+    if (count) count.textContent = left ? `· ${left} ${left === 1 ? "step" : "steps"} left` : "· done ✓";
   }
 
   // ---------- Wallet panel: Sepolia balances and recent transfers (wallet-activity.js) ----------

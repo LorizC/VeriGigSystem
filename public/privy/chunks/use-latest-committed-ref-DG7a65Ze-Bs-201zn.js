@@ -1,0 +1,1 @@
+import{o as e}from"./rolldown-runtime-CeLK2vOq.js";import{n}from"./jsx-runtime-ClzDbNfR.js";var t=e(n(),1),r=Promise.withResolvers?.bind(Promise)??(()=>{let e,n;return{promise:new Promise(((t,r)=>{e=t,n=r})),resolve:e,reject:n}}),i=e=>{let n=t.useRef(e);return t.useInsertionEffect((()=>{n.current=e})),n};export{r as n,i as t};
