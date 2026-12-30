@@ -39,8 +39,17 @@ const Example = model("SkillExample", {
 const Count = model("SkillCount", { _id: String, n: Number });
 // Per word: examples containing it (n) and, per skill, examples tagged with that skill (s).
 const Word = model("SkillWord", { _id: String, n: Number, s: { type: Map, of: Number } });
-// One per project hire: the hired freelancer's AI match and rank among the applicants.
-const Hire = model("SkillHire", { _id: String, worker: String, score: Number, rank: Number, applicants: Number, at: Date });
+// One per hire: for project hires, the hired freelancer's AI match and rank among the applicants;
+// for bookings, just the booking. Work outcomes are read from the job when the stats are shown.
+const Hire = model("SkillHire", { _id: String, kind: String, worker: String, score: Number, rank: Number, applicants: Number, at: Date });
+// One per (project, applicant) a client decided on: the decision's weight and the skill pairs it
+// voted for, so a later decision replaces it.
+const Vote = model("SkillVote", { _id: String, client: { type: String, index: true }, level: String, weight: Number, pairs: [String], at: Date });
+// Counter-offer = interested (VeriGig has no separate shortlist), hire = chosen, and a rejection
+// counts against only when the client's reason is the skills.
+const VOTES = { offer: 3, hire: 5, reject: -2 };
+const SKILL_REJECTION = "Skills don't match the project";
+const PER_CLIENT_VOTES = 200, MAX_TAGS = 20, MAX_NEED = 10;
 
 const stopWords = new Set(require("./skill-tagger.json").stopWords);
 const TOKEN = /[\p{L}\p{N}_]{2,30}/gu;
@@ -97,6 +106,10 @@ async function forgetOwner(owner) {
       await Example.deleteOne({ _id: gone._id });
       if (gone.active) await apply(gone, -1);
     }
+    for (const gone of await Vote.find({ client: String(owner) }).lean()) {
+      await Vote.deleteOne({ _id: gone._id });
+      await shift(gone.pairs, -gone.weight);
+    }
   } catch (err) { console.error("Skill learning removal failed", err.name); }
 }
 
@@ -125,23 +138,65 @@ async function recordHire(config, job, worker) {
     const need = skillsOf(job.skills);
     const applicants = [...new Set((job.applications || []).filter(a => a.status !== "Rejected" || a.applicant === worker).map(a => a.applicant))];
     if (!need.length || !applicants.includes(worker)) return;
-    const offerings = await require("./offerings").Offering.find({ owner: { $in: applicants }, state: "Live", skills: { $nin: [null, ""] } })
-      .select("owner skills").lean();
-    const tags = new Map(applicants.map(a => [a, []]));
-    for (const o of offerings) tags.get(o.owner)?.push(...skillsOf(o.skills));
-    const score = a => Math.round(100 * skillMatcher([...new Set(tags.get(a))], [need], { related: true })(need));
+    const tags = await offeringTags(applicants);
+    const score = a => Math.round(100 * skillMatcher(tags.get(a), [need], { related: true })(need));
     const mine = score(worker);
     const rank = 1 + applicants.filter(a => a !== worker && score(a) > mine).length;
-    await Hire.updateOne({ _id: String(job._id) }, { $set: { worker, score: mine, rank, applicants: applicants.length, at: new Date() } }, { upsert: true });
+    await Hire.updateOne({ _id: String(job._id) }, { $set: { kind: "project", worker, score: mine, rank, applicants: applicants.length, at: new Date() } }, { upsert: true });
   } catch (err) { console.error("Hire measurement failed", err.name); }
+}
+
+// Each freelancer's skills as Find Projects matches them: the tags of their live offerings.
+async function offeringTags(owners) {
+  const rows = await require("./offerings").Offering.find({ owner: { $in: owners }, state: "Live", skills: { $nin: [null, ""] } })
+    .select("owner skills").lean();
+  const tags = new Map(owners.map(o => [o, new Set()]));
+  for (const row of rows) for (const s of skillsOf(row.skills)) tags.get(row.owner)?.add(s);
+  return new Map([...tags].map(([o, set]) => [o, [...set].slice(0, MAX_TAGS)]));
+}
+
+// A client's decision on an applicant ("offer", "hire" or "reject") votes for or against every
+// pair of (freelancer skill, project skill) that differ: exact matches already get full credit.
+// Each (project, applicant) counts once, at its latest decision; a hire is final.
+async function vote(config, job, worker, level, reason) {
+  try {
+    if (!config?.skillLearning || !Object.hasOwn(VOTES, level) || (level === "reject" && reason !== SKILL_REJECTION)) return;
+    const id = String(job._id) + ":" + worker, client = String(job.owner);
+    const prev = await Vote.findById(id).lean();
+    if (prev?.level === "hire" || prev?.level === level) return;
+    if (!await mongoose.model("User").exists({ _id: client, suspended: { $ne: true } })) return;
+    if (!prev && await Vote.countDocuments({ client }) >= PER_CLIENT_VOTES) return;
+    const need = skillsOf(job.skills).slice(0, MAX_NEED), have = (await offeringTags([worker])).get(worker);
+    const pairs = [...new Set(have.flatMap(a => need.filter(b => b !== a).map(b => learned.pairKey(a, b))))];
+    await Vote.updateOne({ _id: id }, { $set: { client, level, weight: VOTES[level], pairs, at: new Date() } }, { upsert: true });
+    await shift(prev?.pairs || [], -(prev?.weight || 0));
+    await shift(pairs, VOTES[level]);
+  } catch (err) { console.error("Skill vote failed", err.name); }
+}
+async function shift(pairs, weight) {
+  if (!pairs.length || !weight) return;
+  await Count.bulkWrite(pairs.map(p => ({ updateOne: { filter: { _id: "v:" + p }, update: { $inc: { n: weight } }, upsert: true } })), { ordered: false });
+  later();
+}
+
+// An accepted booking: the client's request text teaches the booked offering's tags, like a post,
+// and the booking is recorded for the work-outcome measurements.
+async function booked(config, job) {
+  try {
+    if (!config?.skillLearning || !job.offering) return;
+    const offering = await require("./offerings").Offering.findById(job.offering).select("skills").lean();
+    if (offering?.skills) await learn(config, "booking", job._id, { owner: String(job.owner), title: job.title, text: job.brief || "", skills: offering.skills });
+    await Hire.updateOne({ _id: String(job._id) }, { $set: { kind: "booking", worker: String(job.worker || job.invited), at: new Date() } }, { upsert: true });
+  } catch (err) { console.error("Booking learning failed", err.name); }
 }
 
 // ---- In-memory snapshot for skill-match.js --------------------------------------------------
 let loading = null, timer = null;
 async function refresh() {
-  const rows = await Count.find({ _id: /^(docs$|s:|p:)/ }).lean();
-  const next = { docs: 0, skills: new Map(), pairs: new Map() };
+  const rows = await Count.find({ _id: /^(docs$|s:|p:|v:)/ }).lean();
+  const next = { docs: 0, skills: new Map(), pairs: new Map(), votes: new Map() };
   for (const { _id, n } of rows) {
+    if (_id.startsWith("v:")) { if (n) next.votes.set(_id.slice(2), n); continue; }
     if (!(n > 0)) continue;
     if (_id === "docs") next.docs = n;
     else if (_id.startsWith("s:")) next.skills.set(_id.slice(2), n);
@@ -200,16 +255,13 @@ async function stats() {
   const [counts, sources, hires] = await Promise.all([
     Count.find({ _id: /^(docs$|fb:)/ }).lean(),
     Example.aggregate([{ $group: { _id: { source: "$source", active: "$active" }, n: { $sum: 1 } } }]),
-    Hire.find().select("_id score rank").lean(),
+    Hire.find().select("_id kind score rank").lean(),
   ]);
   const c = Object.fromEntries(counts.map(r => [r._id, r.n]));
   const by = (source, active) => sources.find(s => s._id.source === source && s._id.active === active)?.n || 0;
   const known = new Set(tagger.skills);
   const skills = [...learned.state.skills].filter(([, n]) => n > 0);
-  const Job = mongoose.model("Job");
-  const ids = hires.map(h => h._id).filter(id => mongoose.isObjectIdOrHexString(id));
-  const done = new Set((await Job.find({ $or: [{ _id: { $in: ids }, state: "Completed" }, { parent: { $in: ids }, state: "Completed" }] })
-    .select("_id parent").lean()).map(j => String(j.parent || j._id)));
+  const out = await outcomes(hires);
   return {
     examples: c.docs || 0, projects: by("job", true), offerings: by("offering", true),
     skipped: by("job", false) + by("offering", false),
@@ -219,13 +271,56 @@ async function stats() {
     pairs: learned.state.pairs.size, trust: Math.round(100 * Math.min(0.5, (c.docs || 0) / ((c.docs || 0) + SUGGEST_TRUST))),
     forms: c["fb:forms"] || 0, shown: c["fb:shown"] || 0, picked: c["fb:picked"] || 0, kept: c["fb:kept"] || 0,
     hires: hires.length, top1: hires.filter(h => h.rank === 1).length, top5: hires.filter(h => h.rank <= 5).length,
-    avgScore: hires.length ? Math.round(hires.reduce((sum, h) => sum + (h.score || 0), 0) / hires.length) : 0,
-    completed: hires.filter(h => done.has(h._id)).length,
+    avgScore: (p => p.length ? Math.round(p.reduce((sum, h) => sum + (h.score || 0), 0) / p.length) : 0)(hires.filter(h => h.kind !== "booking")),
+    projectHires: hires.filter(h => h.kind !== "booking").length, bookings: hires.filter(h => h.kind === "booking").length,
+    votes: Object.fromEntries(await Promise.all(Object.keys(VOTES).map(async l => [l, await Vote.countDocuments({ level: l })]))),
+    votePairs: learned.state.votes.size, ...out,
+  };
+}
+
+// Work outcomes of recorded hires and bookings, read from the jobs (a project's milestones are
+// child jobs with parent = the posting). Measurement only: none of this changes the AI.
+const BANDS = [[0, 39, "under 40%"], [40, 69, "40–69%"], [70, 100, "70% or more"]];
+async function outcomes(hires) {
+  const Job = mongoose.model("Job");
+  const ids = hires.map(h => h._id).filter(id => mongoose.isObjectIdOrHexString(id));
+  const jobs = await Job.find({ $or: [{ _id: { $in: ids } }, { parent: { $in: ids } }] })
+    .select("_id parent state rating dispute.openedAt chain.action revision").lean();
+  const per = new Map(ids.map(id => [String(id), { done: 0, open: 0, ended: 0, revisions: 0, disputed: false, ratings: [] }]));
+  for (const j of jobs) {
+    const o = per.get(String(j.parent || j._id));
+    if (!o) continue;
+    const parentOnly = !j.parent && jobs.some(c => String(c.parent) === String(j._id));
+    if (!parentOnly) {
+      if (j.state === "Completed") o.done++;
+      else if (["Dropped", "Refunded", "Cancelled", "Declined", "Withdrawn", "Expired", "Closed"].includes(j.state)) o.ended++;
+      else o.open++;
+    }
+    o.revisions += (j.chain || []).filter(c => c.action === "revise").length || (j.revision ? 1 : 0);
+    if (j.dispute?.openedAt) o.disputed = true;
+    if (j.rating >= 1) o.ratings.push(j.rating);
+  }
+  const rows = hires.map(h => ({ ...per.get(String(h._id)) || {}, score: h.score, kind: h.kind }));
+  const finished = rows.filter(r => r.done && !r.open);
+  const ratings = rows.flatMap(r => r.ratings || []);
+  const success = r => r.done > 0 && !r.disputed;
+  return {
+    completed: rows.filter(r => r.done > 0).length, finished: finished.length,
+    inProgress: rows.filter(r => r.open > 0).length, ended: rows.filter(r => r.ended > 0 && !r.done).length,
+    withRevisions: rows.filter(r => r.revisions > 0).length, revisions: rows.reduce((n, r) => n + (r.revisions || 0), 0),
+    disputed: rows.filter(r => r.disputed).length,
+    rated: ratings.length, avgRating: ratings.length ? Math.round(10 * ratings.reduce((a, b) => a + b, 0) / ratings.length) / 10 : 0,
+    // Success = at least one milestone completed with no dispute, by the AI match the hired
+    // freelancer had (project hires only; bookings have no match score).
+    bands: BANDS.map(([lo, hi, label]) => {
+      const inBand = rows.filter(r => r.kind !== "booking" && r.score >= lo && r.score <= hi && (r.done || r.ended || r.disputed));
+      return { label, n: inBand.length, ok: inBand.filter(success).length };
+    }),
   };
 }
 
 async function reset() {
-  await Promise.all([Example.deleteMany({}), Count.deleteMany({ _id: /^(docs$|s:|p:)/ }), Word.deleteMany({})]);
+  await Promise.all([Example.deleteMany({}), Vote.deleteMany({}), Count.deleteMany({ _id: /^(docs$|s:|p:|v:)/ }), Word.deleteMany({})]);
   await refresh();
 }
 
@@ -235,7 +330,7 @@ async function panel(req, esc, token, password) {
   const on = !!req.config.skillLearning;
   const pretty = require("./skill-catalog").pretty;
   return `<article class="panel"><h2>AI learning from VeriGig activity <small>Test · not final</small></h2>
-    <p>${on ? "On." : "Off: nothing new is learned or measured."} Saved project posts and skill offerings teach the AI skill suggestions and AI match;
+    <p>${on ? "On." : "Off: nothing new is learned or measured."} Posted projects, skill offerings, accepted bookings and clients' hiring decisions teach the AI skill suggestions and AI match;
       the trained models stay unchanged underneath. Turn it on or off with “Learn from saved projects, offerings and hires” above.</p>
     <h3>Learned</h3>
     <p>${s.examples} examples (${s.projects} projects, ${s.offerings} offerings)${s.skipped ? ` · ${s.skipped} skipped as repeats, too short, untagged, or over the per-account limit of ${PER_ACCOUNT}` : ""}</p>
@@ -244,11 +339,20 @@ async function panel(req, esc, token, password) {
     <h3>AI skill suggestions</h3>
     <p>${s.shown} suggestions shown on ${s.forms} saved forms · ${s.picked} added (${percent(s.picked, s.shown)}) · ${s.kept} kept after saving (${percent(s.kept, s.shown)})</p>
     <h3>AI match at hiring</h3>
-    <p>${s.hires} project hires · hired freelancer ranked 1st by AI match in ${percent(s.top1, s.hires)}, in the top 5 in ${percent(s.top5, s.hires)} · average match ${s.hires ? s.avgScore + "%" : "–"} · ${s.completed} reached a completed milestone</p>
+    <p>${s.projectHires} project hires · hired freelancer ranked 1st by AI match in ${percent(s.top1, s.projectHires)}, in the top 5 in ${percent(s.top5, s.projectHires)} · average match ${s.projectHires ? s.avgScore + "%" : "–"}</p>
+    <h3>Clients' decisions (teach the AI match)</h3>
+    <p>${s.votes.offer} counter-offers (+${VOTES.offer}) · ${s.votes.hire} hires (+${VOTES.hire}) · ${s.votes.reject} rejections for “${esc(SKILL_REJECTION)}” (${VOTES.reject}) ·
+      ${s.votePairs} freelancer-skill → project-skill pairs adjusted · ${s.bookings} accepted bookings taught their offering's tags</p>
+    <h3>Work outcomes <small>measurement only</small></h3>
+    <p>${s.hires} hires and bookings tracked · ${s.completed} completed at least one milestone · ${s.inProgress} still in progress · ${s.ended} ended without a completed milestone</p>
+    <p>${s.withRevisions} needed revisions (${s.revisions} in all) · ${s.disputed} had a dispute · ${s.rated} client ratings, average ${s.rated ? s.avgRating + " / 5" : "–"}</p>
+    <table><thead><tr><th>Hired freelancer's AI match</th><th>Hires with an outcome</th><th>Successful (completed, no dispute)</th></tr></thead>
+      <tbody>${s.bands.map(b => `<tr><td>${b.label}</td><td>${b.n}</td><td>${b.n ? b.ok + " (" + percent(b.ok, b.n) + ")" : "–"}</td></tr>`).join("")}</tbody></table>
     <h3>Reset what was learned</h3>
-    <p>Deletes the learned examples and counts; the trained models, suggestion and hiring measurements stay.</p>
+    <p>Deletes the learned examples, decision votes and counts; the trained models and all measurements stay.</p>
     <form class="grant" method="post" action="/dashboard/settings/skill-learning/reset">${token}${password}<button data-confirm="Reset everything the AI learned from VeriGig activity?">Reset learning</button></form>
   </article>`;
 }
 
-module.exports = { learn, forget, forgetOwner, feedback, recordHire, suggest, schedule, reload, refresh, stats, reset, panel, Example, Count, Word, Hire, PER_ACCOUNT };
+module.exports = { learn, forget, forgetOwner, feedback, recordHire, vote, booked, suggest, schedule, reload, refresh, stats, reset, panel,
+  Example, Count, Word, Hire, Vote, PER_ACCOUNT, VOTES, SKILL_REJECTION };

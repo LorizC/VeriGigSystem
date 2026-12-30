@@ -27,15 +27,22 @@ const norm = skills => Math.sqrt([...skills].reduce((sum, skill) => sum + square
 // strongest neighbours, so check both directions.
 // Learned pairs: how often two skills are tagged together on VeriGig (cosine of their counts),
 // trusted more as the pair is seen more often (c / (c + 10)), and never above maxCredit.
-const PAIR_MIN = 2, PAIR_TRUST = 10;
+// Clients' decisions then nudge it: offers and hires of freelancers with skill a for projects
+// needing skill b add credit, skill-based rejections take it away, by maxCredit * v / (|v| + 20).
+const PAIR_MIN = 2, PAIR_TRUST = 10, VOTE_TRUST = 20;
 function relation(a, b) {
-  const trained = Math.max(relatedData.related[a]?.[b] || 0, relatedData.related[b]?.[a] || 0);
-  const { skills, pairs } = learned.state;
-  const together = pairs.get(learned.pairKey(a, b)) || 0;
-  if (together < PAIR_MIN) return trained;
-  const similar = together / Math.sqrt((skills.get(a) || 1) * (skills.get(b) || 1));
-  const trust = together / (together + PAIR_TRUST);
-  return Math.min(relatedData.maxCredit, (1 - trust) * trained + trust * relatedData.maxCredit * Math.min(1, similar));
+  let credit = Math.max(relatedData.related[a]?.[b] || 0, relatedData.related[b]?.[a] || 0);
+  const { skills, pairs, votes } = learned.state;
+  const key = learned.pairKey(a, b);
+  const together = pairs.get(key) || 0;
+  if (together >= PAIR_MIN) {
+    const similar = together / Math.sqrt((skills.get(a) || 1) * (skills.get(b) || 1));
+    const trust = together / (together + PAIR_TRUST);
+    credit = (1 - trust) * credit + trust * relatedData.maxCredit * Math.min(1, similar);
+  }
+  const v = votes.get(key) || 0;
+  if (v) credit += relatedData.maxCredit * v / (Math.abs(v) + VOTE_TRUST);
+  return Math.max(0, Math.min(relatedData.maxCredit, credit));
 }
 
 // Binary term frequencies: each skill can contribute only once per listing.

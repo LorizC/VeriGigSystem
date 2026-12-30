@@ -5,13 +5,15 @@
 //   docs    learned examples (projects + offerings)
 //   skills  examples per skill
 //   pairs   examples per pair of skills, key "a|b" with a < b
-const state = { docs: 0, skills: new Map(), pairs: new Map(), epoch: 0 };
+//   votes   clients' decisions on applicants, per (freelancer skill, project skill) pair: net
+//           weight, negative when skill-based rejections outweigh offers and hires
+const state = { docs: 0, skills: new Map(), pairs: new Map(), votes: new Map(), epoch: 0 };
 
 // Replaces the snapshot; epoch changes only when the counts did, so cached match scores keyed by
 // the model version are recomputed only then.
 function set(next) {
-  const same = next.docs === state.docs && next.skills.size === state.skills.size && next.pairs.size === state.pairs.size &&
-    [...next.skills].every(([k, v]) => state.skills.get(k) === v) && [...next.pairs].every(([k, v]) => state.pairs.get(k) === v);
+  const equal = (a, b) => a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
+  const same = next.docs === state.docs && equal(next.skills, state.skills) && equal(next.pairs, state.pairs) && equal(next.votes, state.votes);
   Object.assign(state, next);
   if (!same) state.epoch++;
 }

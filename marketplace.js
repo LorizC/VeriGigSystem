@@ -467,7 +467,11 @@ async function submit(req, res) {
     message = await applyPrefund(result, config) ? "Freelancer selected. Your prefunded deposit now funds the first milestone in escrow."
       : "Freelancer selected. The prefunded deposit couldn't be applied and was refunded. Fund the first milestone with test credits to begin.";
   if (action === "select") await req.notify(result.worker, "jobAlerts", "You were selected for " + result.title);
-  if (action === "select") await learning.recordHire(config, result, result.worker);
+  // TESTING ONLY, NOT FINAL: the client's decisions teach the AI match which freelancer skills
+  // fit which project skills (skill-learning.js): counter-offer +3, hire +5, skill-based reject −2.
+  if (action === "select") { await learning.recordHire(config, result, result.worker); await learning.vote(config, result, result.worker, "hire"); }
+  if (action === "offerProposal") await learning.vote(config, result, req.body.worker, "offer");
+  if (action === "rejectProposal") await learning.vote(config, result, req.body.worker, "reject", req.body.reason);
   if (action === "apply") await attachments.claim(id, files, result._id);
   if (action === "rejectProposal") await req.notify(req.body.worker, "jobAlerts", "Your proposal for " + result.title + " wasn't selected");
   if (action === "offerProposal") await req.notify(req.body.worker, "jobAlerts", "New offer for " + result.title + ": " + Number(req.body.amount).toLocaleString("en-PH"));

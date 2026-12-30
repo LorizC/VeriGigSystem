@@ -238,6 +238,8 @@ async function submit(Job, req, res, done) {
     throw error;
   }
   if (!result) return res.sendStatus(409);
+  // TESTING ONLY, NOT FINAL: an accepted booking teaches the AI (skill-learning.js).
+  if (accepting) await require("./skill-learning").booked(config, result);
   await req.notify(client ? result.invited : result.owner, "jobAlerts", result.title + " · " + state);
   if (body.from === "dashboard") return done("", accepting ? "Booking accepted. The client can now fund escrow." : "Booking declined.");
   return done("bookings", "Booking updated.");
