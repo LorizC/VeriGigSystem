@@ -195,7 +195,7 @@ function render(ctx, workspacePanel, grantPanel) {
     <p>Latest 500 saves · ${esc(config.zone)}</p>
     ${changes.slice().reverse().map(event => `<details><summary>${esc(event.actor)} · ${event.at.toLocaleString(config.language, { timeZone: config.zone })}</summary>
       ${event.diff.map(d => `<p><strong>${esc(fields[d.key]?.label || d.key)}</strong><br>${format(d.before)} → ${format(d.after)}</p>`).join("")}</details>`).join("") || "<p>No changes yet.</p>"}</article>`;
-  return `<nav aria-label="System settings" class="config-tabs">${menu}</nav>
+  return `<nav aria-label="System settings" class="moderator-tabs log-categories settings-tabs">${menu}</nav>
     <div class="config-stack">${tab === "general" ? workspacePanel : ""}
     <article class="panel"><h2>${title}</h2>
     <form class="grant" action="/dashboard/settings/options" method="post">

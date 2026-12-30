@@ -2,19 +2,26 @@ async function load(section, User, Job, Credential, totalsOnly = false) {
   if (section === "matches") {
     // Join feedback to existing jobs only. Old catalog identifiers are not job IDs.
     const rows = await User.aggregate([
-      { $project: { votes: { $objectToArray: { $ifNull: ["$gigFeedback", {}] } }, saved: { $ifNull: ["$savedGigs", []] } } },
-      { $project: { entries: { $concatArrays: ["$votes", { $map: { input: "$saved", as: "id", in: { k: "$$id", v: "saved" } } }] } } },
+      // Freelancers' ratings (gigFeedback, keyed by project) and saves; clients' AI match ratings
+      // (matchFeedback, keyed "<project>-<freelancer>") are counted as cyes / cno.
+      { $match: { role: { $ne: "deleted" } } },
+      { $project: { votes: { $objectToArray: { $ifNull: ["$gigFeedback", {}] } }, saved: { $ifNull: ["$savedGigs", []] },
+        client: { $map: { input: { $objectToArray: { $ifNull: ["$matchFeedback", {}] } }, as: "x",
+          in: { k: { $substrCP: ["$$x.k", 0, 24] }, v: { $concat: ["c", "$$x.v"] } } } } } },
+      { $project: { entries: { $concatArrays: ["$votes", "$client", { $map: { input: "$saved", as: "id", in: { k: "$$id", v: "saved" } } }] } } },
       { $unwind: "$entries" },
       { $match: { "entries.k": /^[a-f0-9]{24}$/ } },
       { $group: { _id: { $toObjectId: "$entries.k" },
         yes: { $sum: { $cond: [{ $eq: ["$entries.v","yes"] },1,0] } },
         no: { $sum: { $cond: [{ $eq: ["$entries.v","no"] },1,0] } },
+        cyes: { $sum: { $cond: [{ $eq: ["$entries.v","cyes"] },1,0] } },
+        cno: { $sum: { $cond: [{ $eq: ["$entries.v","cno"] },1,0] } },
         saved: { $sum: { $cond: [{ $eq: ["$entries.v","saved"] },1,0] } },
       } },
       { $lookup: { from: Job.collection.name, localField: "_id", foreignField: "_id",
         pipeline: [{ $match: { parent: null, invited: null } }, { $project: { title: 1 } }], as: "job" } },
       { $unwind: "$job" }, totalsOnly
-        ? { $group: { _id: null, yes: { $sum: "$yes" }, no: { $sum: "$no" }, saved: { $sum: "$saved" } } }
+        ? { $group: { _id: null, yes: { $sum: "$yes" }, no: { $sum: "$no" }, cyes: { $sum: "$cyes" }, cno: { $sum: "$cno" }, saved: { $sum: "$saved" } } }
         : { $sort: { _id: -1 } },
     ]);
     return { rows };
@@ -39,13 +46,14 @@ function render({ insights, section, esc }, { cards }) {
   const sum = key => rows.reduce((n, row) => n + (row[key] || 0), 0);
   if (section === "matches") {
     const rate = (yes, no) => yes + no ? Math.round(100 * yes / (yes + no)) + "%" : "Unrated";
-    return heading("Recommendation feedback", "Published jobs") +
-      cards([["Ratings", sum("yes") + sum("no"), "Reports"], ["Good match", rate(sum("yes"), sum("no")), "check"],
-        ["Saved gigs", sum("saved"), "bookmark"]]) +
-      `<article class="panel monitor"><h2>Freelancer feedback</h2>
-      <p>Each account’s latest vote counts once per job. Good match is the share of Yes votes.</p>
-      ${rows.length ? table(["Job", "Saved", "Yes", "No", "Good match"],
-        rows.map(r => [esc(r.job.title), r.saved, r.yes, r.no, rate(r.yes, r.no)])) : "<p>No feedback yet.</p>"}</article>`;
+    // The page title and tabs already name this report, so only the print button stays.
+    return `<div class="intro rec-print"><button id="print-report">Print or save as PDF</button></div>` +
+      cards([["Freelancer ratings", sum("yes") + sum("no"), "Reports"], ["Client ratings", sum("cyes") + sum("cno"), "Reports"],
+        ["Rated good", rate(sum("yes") + sum("cyes"), sum("no") + sum("cno")), "check"], ["Saved gigs", sum("saved"), "bookmark"]]) +
+      `<article class="panel monitor"><h2>AI match ratings by project</h2>
+      <p>Freelancers and clients rate a project’s AI match from its AI Match tag. Each account’s latest rating counts once; a client rates each freelancer matched to their project separately. Rated good is the share of Good match ratings.</p>
+      ${rows.length ? table(["Job", "Saved", "Freelancers good", "Freelancers poor", "Clients good", "Clients poor", "Rated good"],
+        rows.map(r => [esc(r.job.title), r.saved, r.yes, r.no, r.cyes, r.cno, rate(r.yes + r.cyes, r.no + r.cno)])) : "<p>No feedback yet.</p>"}</article>`;
   }
   return heading("Verification summary", "Platform totals") +
     `<div class="panels"><article class="panel monitor"><h2>Moderator permissions</h2>

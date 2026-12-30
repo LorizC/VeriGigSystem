@@ -113,7 +113,7 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, ico
 
 function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
   const { stats, jobs, scores, steps, clients } = work;
-  const { money, credits: amount, walletCard } = require("./freelancer-pages");
+  const { money, credits: amount, walletCard, aiTag, voteOf } = require("./freelancer-pages");
   const currency = config.currency;
   const items = extra?.offerings || [];
   const skills = [...new Set(items.flatMap(item => list(item.state === "Live" ? item.skills || "" : "")))];
@@ -130,10 +130,13 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
   const projects = jobs.map(job => {
     const score = scores.get(String(job._id));
     const count = job.milestones?.length || 1;
-    const id = "apply-" + job._id;
+    const id = "apply-" + job._id, gig = String(job._id);
+    const ai = score ? aiTag({ key: gig, score, esc, need: list(job.skills || ""), have: skills, line: "Matched on your offering tags",
+      vote: voteOf(user.gigFeedback, gig), action: "/dashboard/gigs", fields: hidden("csrf", csrf) + hidden("gig", gig) + hidden("return", "/dashboard") }) : null;
     return `<article class="vg-card vg-project">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2><p>${client(job)}${job.category ? " · " + esc(job.category) : ""}</p></div>
-        ${score ? `<span class="vg-pill violet">${score}% AI Match</span>` : ""}<span class="vg-pill mint">Escrow Protected</span></div>
+        <div class="vg-pill-row">${ai ? ai.tag : ""}<span class="vg-pill mint">Escrow Protected</span></div></div>
+      ${ai ? ai.dialog : ""}
       <p class="vg-brief">${esc(job.brief || "")}</p>
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0,4).map(s => `<span class="vg-pill">${esc(s)}</span>`).join("")}</div>
         <b>${budget(job)} · ${count} Milestone${count === 1 ? "" : "s"}</b>

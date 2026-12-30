@@ -378,26 +378,34 @@ function trustLine(stat) {
     `${stat.completed} completed`, stat.disputeFree != null ? `${stat.disputeFree}% dispute-free` : ""].filter(Boolean).join(" · ");
 }
 
+// The client's AI match tag: a pill in the tag row beside Verified. It opens a popup that shows how the
+// score was worked out and asks whether it was a good match; the answer (User.matchFeedback, keyed
+// "<project>-<freelancer>") is a small vote for the related-skills model. `rate` = { csrf, feedback, back }.
+function matchTag({ score, job, worker, need, have, line, esc, rate }) {
+  const key = `${job}-${worker}`;
+  return fp.aiTag({ key, score, need, have, line, esc, whose: "their", vote: fp.voteOf(rate?.feedback, key),
+    hint: "Your answer helps tune the related-skills model.",
+    action: rate?.csrf ? "/dashboard/match-feedback" : "",
+    fields: rate?.csrf ? hidden(esc, "csrf", rate.csrf) + hidden(esc, "job", job) + hidden(esc, "worker", worker) + hidden(esc, "back", rate.back || "/dashboard/talent") : "" });
+}
+
 // Book with Escrow opens the freelancer's profile with the booking card already showing this offering.
 const bookHref = (view, item) => `/dashboard/member?role=freelancer&amp;id=${view.id}&amp;book=${item._id}`;
 // `booking` ({ csrf, config }) adds the freelancer's Book with Escrow card, so booking happens on this page.
-function talentCard(row, esc, currency, compact = false, booking = null) {
+function talentCard(row, esc, currency, compact = false, booking = null, rate = null) {
   const { view, stat, offerings: own } = row;
   const top = own[0];
+  const ai = row.match && row.project ? matchTag({ score: row.match, job: row.project.id, worker: view.id, esc, rate,
+    need: list(row.need || ""), have: list(view.jobSkills || ""),
+    line: `Best match for <b>${esc(row.project.title)}</b>${row.via ? ` · via their offering <b>${esc(row.via)}</b>` : ""}` }) : null;
   return `<article class="vg-card vg-talent">
     <div class="vg-rowline">${avatar("", view.name, esc)}
       <div class="vg-grow"><h2>${privacy.link(view, esc)}</h2>
         <p>${esc(view.headline || (view.jobSkills ? list(view.jobSkills).slice(0, 3).join(" · ") : "Freelancer"))}${view.city ? " · " + esc(view.city) : ""}</p></div>
-      ${stat.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div>
+      <div class="vg-pill-row">${ai ? ai.tag : ""}${stat.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div></div>
+    ${ai ? ai.dialog : ""}
     <p class="vg-trust">${starLine(stat)} · ${trustLine(stat)}</p>
-    ${row.match && row.project ? fp.aiMatch({ score: row.match, esc, whose: "their", need: list(row.need || ""), have: list(view.jobSkills || ""),
-      line: `Best match for <b>${esc(row.project.title)}</b>${row.via ? ` · via their offering <b>${esc(row.via)}</b>` : ""}` }) : ""}
-    ${!compact && view.jobSkills ? (() => {
-      // Skills already shown in the AI match panel aren't repeated here.
-      const needed = new Set(list(row.match && row.project ? row.need || "" : "").map(s => s.toLowerCase()));
-      const rest = list(view.jobSkills).filter(s => !needed.has(s.toLowerCase())).slice(0, 6);
-      return rest.length ? `<div class="vg-tags vg-talent-tags">${row.match && row.project ? "<small>Other skills</small>" : ""}${rest.map(s => pill(esc(s))).join("")}</div>` : "";
-    })() : ""}
+    ${!compact && view.jobSkills ? `<div class="vg-tags vg-talent-tags">${list(view.jobSkills).slice(0, 6).map(s => pill(esc(s))).join("")}</div>` : ""}
     ${!compact && own.length ? `<div class="vg-offer-list">${own.slice(0, 2).map(o => `<div class="vg-offer-mini">
       <div><b>${fp.offerButton(o, esc)}</b><small>${esc(o.category || "")} · ${esc(o.delivery || "")} · ${o.milestones || 1} ${o.milestones === 1 ? "milestone" : "milestones"}</small></div>
       <strong>From ${money(o.price, currency)}</strong>
@@ -647,7 +655,7 @@ function home(ctx) {
             <a href="#projects" data-feed="projects">My Projects (${extra.total})</a></div>
           <a class="vg-pill violet" href="/dashboard/talent" data-feed-link="talent">Matched to your project skills →</a>
           <a class="vg-pill violet" href="/dashboard/postings" data-feed-link="projects" hidden>All projects →</a></div>
-        <div class="vg-feed" id="talent" data-feed-panel>${talent.map(row => talentCard(row, esc, currency, true)).join("") ||
+        <div class="vg-feed" id="talent" data-feed-panel>${talent.map(row => talentCard(row, esc, currency, true, null, { csrf: ctx.csrf, feedback: ctx.user.matchFeedback, back: "/dashboard" })).join("") ||
           `<article class="vg-card"><h2>No bookable freelancers yet</h2><p class="vg-empty">Post a project and verified freelancers can send proposals. <a href="/dashboard/talent">Browse talent</a></p></article>`}</div>
         <div class="vg-feed" id="projects" data-feed-panel hidden>${extra.mine.map(job => myProject(job, esc, currency, extra.workerNames)).join("") ||
           `<article class="vg-card"><h2>No open or in-progress projects</h2><p class="vg-empty">Post a project and verified freelancers can send proposals. <a href="/dashboard/job-posting">Post a Project</a></p></article>`}</div>
@@ -702,7 +710,7 @@ function talent(ctx) {
         <button class="vg-btn light wide" form="talent-filters" data-filter-submit>Apply filters</button>
       </div>
       <div class="vg-feed">
-        ${extra.rows.map(row => talentCard(row, esc, config.currency, false, { csrf: ctx.csrf, config })).join("") || `<article class="vg-card"><h2>No freelancers found</h2>
+        ${extra.rows.map(row => talentCard(row, esc, config.currency, false, { csrf: ctx.csrf, config }, { csrf: ctx.csrf, feedback: ctx.user.matchFeedback, back: "/dashboard/talent" })).join("") || `<article class="vg-card"><h2>No freelancers found</h2>
           <p class="vg-empty">${query.size ? 'Try removing a filter. <a href="/dashboard/talent">Reset filters</a>' : "No freelancers accept direct bookings yet. Post a project to receive proposals."}</p></article>`}
         ${extra.page > 1 || extra.more ? `<div class="vg-rowline vg-between">${extra.page > 1 ? link(extra.page - 1, "← Previous") : "<span></span>"}${extra.more ? link(extra.page + 1, "Next →") : ""}</div>` : ""}
       </div>
@@ -860,11 +868,14 @@ function applicants(ctx) {
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${job.category ? esc(job.category) + " · " : ""}${money(job.budget, job.currency || currency)} · ${job.milestones?.length || 1} ${job.milestones?.length > 1 ? "milestones" : "milestone"} · Posted ${ago(job.createdAt)}</p></div>
         ${pill(open.length + (open.length === 1 ? " proposal" : " proposals") + (rejected.length ? ` · ${rejected.length} rejected` : ""), "violet")}</div>
-      <div class="vg-proposals">${open.map(({ a, view, stat, match }, index) => `<div class="vg-proposal-card">
+      <div class="vg-proposals">${open.map(({ a, view, stat, match }, index) => { const ai = match && view ? matchTag({ score: match, job: String(job._id), worker: view.id, esc,
+          need: list(job.skills || ""), have: list(view.jobSkills || ""), line: `Match for <b>${esc(job.title)}</b>`,
+          rate: { csrf, feedback: ctx.user.matchFeedback, back: "/dashboard/applicants" } }) : null; return `<div class="vg-proposal-card">
         <div class="vg-rowline">${avatar("", view?.name || "F", esc)}
           <div class="vg-grow"><b>${view ? privacy.link(view, esc) : "Private freelancer"}</b>
             <small>${stat ? starLine(stat) : "New on VeriGig"}${view?.city ? " · " + esc(view.city) : ""}</small></div>
-          ${match ? pill(match + "% Skill Match", "violet") : ""}${stat?.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div>
+          <div class="vg-pill-row">${ai ? ai.tag : ""}${stat?.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div></div>
+        ${ai ? ai.dialog : ""}
         ${stat ? `<p class="vg-trust">${trustLine(stat)}${stat.titles.length ? " · " + stat.titles.map(t => esc(t)).join(", ") : ""}</p>` : ""}
         ${a.bid || a.timeline ? `<div class="vg-offer-terms">${a.bid ? `<span>Offer <b>${money(a.bid, job.currency || currency)}</b>${a.bid !== job.budget ? ` <small>(posted ${money(job.budget, job.currency || currency)})</small>` : ""}</span>` : ""}${a.timeline ? `<span>Delivery <b>${esc(a.timeline)}</b></span>` : ""}</div>` : ""}
         <p class="vg-pitch">${esc(a.pitch)}</p>
@@ -878,7 +889,7 @@ function applicants(ctx) {
             ${hidden(esc, "csrf", csrf)}${hidden(esc, "action", "select")}${hidden(esc, "job", job._id)}${hidden(esc, "block", 0)}${hidden(esc, "worker", a.applicant)}
             <button class="vg-btn" data-confirm="Hire ${esc(view?.name || "this freelancer")} for “${esc(job.title)}”${a.offer?.state === "Accepted" ? ` at the agreed ${money(a.offer.amount, job.currency || currency)}` : ""}? This closes the listing to other proposals and opens its milestones in escrow.">${a.offer?.state === "Accepted" ? "Hire at " + money(a.offer.amount, job.currency || currency) : "Hire"}${index === 0 && open.length > 1 ? " · Top match" : ""}</button></form>`}
         </div>
-        ${proposalDialogs(job, a, view, { esc, csrf, config })}</div>`).join("")}</div>
+        ${proposalDialogs(job, a, view, { esc, csrf, config })}</div>`; }).join("")}</div>
       ${rejected.length ? `<details class="vg-rejected"><summary>Rejected proposals (${rejected.length})</summary>
         ${rejected.map(({ a, view }) => `<div class="vg-line"><div><b>${view ? esc(view.name) : "Private freelancer"}</b>
           <small>${esc(a.reason || "Rejected")}${a.decidedAt ? " · " + ago(a.decidedAt) : ""}${a.message ? " · “" + esc(a.message) + "”" : ""}</small></div>

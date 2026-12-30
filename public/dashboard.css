@@ -791,3 +791,23 @@ main, dialog { overflow-wrap:anywhere }
   body > #workspace > header { view-transition-name:top-bar }
   ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration:.16s }
 }
+
+/* AI Matching Performance page (skill-learning.js render) */
+.ai-perf .analytics { grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); align-items:start }
+.ai-perf .panel h2 small { display:inline; margin-left:8px }
+.ai-note { color:var(--muted); font-size:13px; margin:0 0 16px }
+.ai-table { border-collapse:collapse; width:100%; text-align:left; font-size:13px; margin:8px 0 4px }
+.ai-table th { color:var(--muted); font-weight:600; font-size:12px; padding:8px 10px 8px 0; border-bottom:1px solid var(--line) }
+.ai-table td { padding:9px 10px 9px 0; border-bottom:1px solid var(--line); vertical-align:top }
+.ai-table tr:last-child td { border-bottom:0 }
+.ai-table td:last-child, .ai-table th:last-child { padding-right:0 }
+.ai-table td span { display:block; color:var(--muted); font-size:12px; margin-top:2px }
+.ai-reset { display:flex; flex-wrap:wrap; align-items:end; gap:12px }
+.ai-reset label { display:grid; gap:6px; font-weight:600; flex:0 1 280px }
+.ai-reset input { border:1px solid var(--line); border-radius:8px; padding:10px; font:inherit; font-weight:400; background:var(--bg); color:inherit }
+.ai-reset button { background:#c0392b; color:white; border:0; border-radius:8px; padding:11px 18px; font:inherit; font-weight:600; cursor:pointer }
+.ai-reset { border:0; padding:0; margin:0 }
+@media (max-width:560px) { .ai-table td:first-child { min-width:110px; overflow-wrap:normal } .ai-table { font-size:12px } }
+
+/* Recommendation feedback: the print button alone, on the right above the cards. */
+.intro.rec-print { justify-content:flex-end; margin-bottom:12px }

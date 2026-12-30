@@ -60,9 +60,30 @@
   }
 
   // ---------- Gliding pill ----------
-  for (const tabs of document.querySelectorAll(".pref-tabs, .moderator-tabs[role=tablist], .vg-seg, .vg-proj-nav .vg-chips")) {
-    const selected = () => tabs.querySelector("[aria-selected=true], [aria-current=page]");
+  // Staff tab bars made of links (Security and System logs, Settings, Performance, date ranges, escrow
+  // filters) glide too: a click moves the pill to the chosen tab while its page loads.
+  for (const tabs of document.querySelectorAll(".pref-tabs, .moderator-tabs, .vg-seg, .vg-proj-nav .vg-chips, .staff .period")) {
+    const selected = () => tabs.querySelector("[aria-selected=true], [aria-current=page], [aria-current=true]");
     if (!selected()) continue;
+    const first = selected(), mark = first.getAttribute("aria-current");
+    if (mark && !tabs.matches(".vg-seg, .vg-proj-nav .vg-chips")) {
+      tabs.addEventListener("click", event => {
+        const link = event.target.closest("a[href]");
+        if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        const now = selected();
+        if (link === now) return;
+        now?.removeAttribute("aria-current");
+        link.setAttribute("aria-current", mark);
+      });
+      // Back to this page from the browser's cache: show the tab it really is on.
+      addEventListener("pageshow", event => {
+        if (!event.persisted || selected() === first) return;
+        selected()?.removeAttribute("aria-current");
+        first.setAttribute("aria-current", mark);
+      });
+      // A long bar (System settings) scrolls sideways: keep the current tab in view.
+      if (tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = first.offsetLeft - (tabs.clientWidth - first.offsetWidth) / 2;
+    }
     const pill = document.createElement("span");
     pill.className = "glide-pill";
     pill.setAttribute("aria-hidden", "true");

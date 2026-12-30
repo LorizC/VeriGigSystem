@@ -71,6 +71,8 @@ const User = mongoose.models.User || mongoose.model(
       lastLoginAt: Date,
       savedGigs: { type: [String], default: undefined },
       gigFeedback: { type: Map, of: { type: String, enum: ["yes", "no"] } },
+      // A client's rating of an AI match, keyed "<project id>-<freelancer id>".
+      matchFeedback: { type: Map, of: { type: String, enum: ["yes", "no"] } },
       accessUntil: { type: Date, index: true, sparse: true },
       accessHistory: { type: [{
         _id: false, at: Date, actor: String, action: String, role: String, permissions: [String],
@@ -1069,7 +1071,7 @@ app.get("/credentials", authenticated, async (req, res) => {
 async function authenticated(req, res, next) {
   if (req.session.userId) await expireAccess(User.collection);
   const u = req.session.userId ? await User.findById(req.session.userId)
-    .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback jobSkills matchCache city bookable privacy noticesSeen headline rate availability bio wallet" +
+    .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback matchFeedback jobSkills matchCache city bookable privacy noticesSeen headline rate availability bio wallet" +
       (req.method === "GET" ? " +profilePhoto" : "") +
       (req.params.section === "account" ? " +socialLinks" : "")) : null;
   if (u && req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress. Please try again later.");
@@ -1224,11 +1226,16 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const dmUnread = messaging ? await directMessages.unreadCount(u) : 0;
   const review = u.role === "moderator" ? await moderation.load(section, u) : null;
   const logs = owner && section === "system-logs" ? await systemLogs.query(req.query) : null;
+  // Performance has two tabs, Recommendation feedback and AI performance: moderators open it at
+  // /dashboard/matches (?view=ai for the report), the System Admin at /dashboard/ai-matching (?view=feedback).
+  const aiTab = section === "matches" && req.query.view === "ai";
+  const feedbackTab = section === "ai-matching" && req.query.view === "feedback";
+  const aiMatching = (section === "ai-matching" && !feedbackTab) || aiTab ? await require("./skill-learning").report() : null;
   const accountActivity = owner && section === "accounts" ? await systemLogs.query({ category: "accounts" }, { size: 15 }) : null;
   const credentialInsights = section === "cases" && req.pages.some(([key]) => key === "credential-review")
     ? await require("./admin-insights").load("credential-review", User, Job, credentials.Credential) : null;
-  const insights = section === "matches"
-    ? await require("./admin-insights").load(section, User, Job, credentials.Credential) : null;
+  const insights = (section === "matches" && !aiTab) || feedbackTab
+    ? await require("./admin-insights").load("matches", User, Job, credentials.Credential) : null;
   const overviewData = overview && (owner || u.role === "moderator")
     ? await require("./staff-overview").load(req, { User, Job, Credential: credentials.Credential, AuthEvent,
       Removal: operations.Removal, Settings, sessionCollection, preview }) : null;
@@ -1283,6 +1290,9 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
       .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * size).limit(size).lean();
     monitoring = { rows, total, query, page, pages, roleFilter, status, city: u.city };
     if (accounts) monitoring.removals = await operations.removalPanel(req, esc);
+    // Moderators who may delete accounts also review users' own deletion requests, in their city.
+    else if (!adminView && u.role === "moderator" && u.permissions.includes("deleteUsers"))
+      monitoring.removals = await operations.removalPanel(req, esc, { moderator: u });
   }
   const notice = req.session.notice;
   const noticeTone = req.session.noticeTone === "error" ? "error" : "success";
@@ -1317,7 +1327,7 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
     credentialPanel = "";
   }
   const chatUnread = staffChat.peerFilter(u) ? await staffChat.unreadCount(User, u) : 0;
-  res.send(renderDashboard({ logs, accountActivity, dm, dmUnread, chatUnread, extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, noticeTone, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
+  res.send(renderDashboard({ logs, aiMatching, accountActivity, dm, dmUnread, chatUnread, extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, noticeTone, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
 });
 app.post("/dashboard/gigs", authenticated, async (req, res) => {
   const workspace = userWorkspace();
@@ -1335,8 +1345,30 @@ app.post("/dashboard/gigs", authenticated, async (req, res) => {
   }, update, { runValidators: true });
   if (!result.matchedCount) return res.sendStatus(403);
   if (req.get("Accept") === "application/json") return res.json({ action });
+  // A match rating (yes, no or clear) from the AI match popup gets a confirmation message.
+  if (["yes", "no", "clear"].includes(action) && (req.body.return === "/dashboard" || typeof req.body.back === "string"))
+    req.session.notice = action === "clear" ? "Match rating cleared." : "Thanks, your match rating was saved.";
+  if (req.body.return === "/dashboard") return res.redirect(303, "/dashboard");
   const back = typeof req.body.back === "string" && /^(\?[\w=&%.+~-]{0,300})?$/.test(req.body.back) ? req.body.back : null;
   res.redirect(303, back !== null ? "/dashboard/board" + back : "/dashboard/gigs" + (saved === "1" ? "?saved=1" : ""));
+});
+// A client rates an AI match shown on Find Talent, Review Proposals or the dashboard: yes, no or clear.
+app.post("/dashboard/match-feedback", authenticated, async (req, res) => {
+  if (req.user.role !== "client") return res.sendStatus(403);
+  const { job: jobId, worker, action } = req.body;
+  if (![jobId, worker].every(id => typeof id === "string" && /^[a-f0-9]{24}$/.test(id)) || !["yes", "no", "clear"].includes(action))
+    return res.sendStatus(400);
+  const job = await mongoose.model("Job").findOne({ _id: jobId, owner: req.user.id, parent: null }).select("owner skills").lean();
+  if (!job || !await User.exists({ _id: worker, role: "freelancer" })) return res.sendStatus(404);
+  const key = "matchFeedback." + jobId + "-" + worker;
+  const result = await User.updateOne({
+    _id: req.user._id, sessionVersion: req.session.version, role: req.baseRole, suspended: { $ne: true },
+  }, action === "clear" ? { $unset: { [key]: 1 } } : { $set: { [key]: action } }, { runValidators: true });
+  if (!result.matchedCount) return res.sendStatus(403);
+  await require("./skill-learning").vote(req.config, job, worker, action === "yes" ? "good" : action === "no" ? "poor" : "clear");
+  const back = ["/dashboard", "/dashboard/talent", "/dashboard/applicants"].includes(req.body.back) ? req.body.back : "/dashboard/talent";
+  req.session.notice = action === "clear" ? "Match rating cleared." : "Thanks, your match rating was saved.";
+  res.redirect(303, back);
 });
 app.post("/dashboard/settings", authenticated, async (req, res) => {
   if (req.user.role !== "systemadmin") return res.sendStatus(403);

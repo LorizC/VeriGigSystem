@@ -4,7 +4,7 @@ const groups = [
   { title: "Reviews", icon: "list", keys: ["queue", "guidance", "verification"] },
   { title: "Credentials", icon: "shield", keys: ["credentials", "documents"] },
   { title: "Projects & escrow", icon: "wallet", keys: ["escrowMonitor"] },
-  { title: "Recommendations", icon: "search", keys: ["matches"] },
+  { title: "Performance", icon: "search", keys: ["matches"] },
   { title: "Announcements", icon: "bell", keys: ["postNotices"] },
   { title: "Reported content", icon: "people", keys: ["reportedUsers", "reportedProjects"] },
   { title: "Disputes", icon: "list", keys: ["disputes", "evidence", "resolutions", "resolutionHistory"] },

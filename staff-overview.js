@@ -266,7 +266,9 @@ function render(ctx, { bars, moderatorCoverage, icon, url, verbs, roles }) {
       ["locked","released","refunded"].map((key, i) => [key[0].toUpperCase()+key.slice(1), (amounts[key] || 0) / 100, [indigo,mint,amber][i]])));
   }
   if (data.feedback) {
-    const { yes = 0, no = 0, saved = 0 } = data.feedback.rows[0] || {};
+    // Freelancers' and clients' AI match ratings together.
+    const { yes: fy = 0, no: fn = 0, cyes = 0, cno = 0, saved = 0 } = data.feedback.rows[0] || {};
+    const yes = fy + cyes, no = fn + cno;
     rail.push(panel("Recommendation feedback", `<div class="match-rate">${yes + no ? Math.round(yes * 100 / (yes + no)) + "%" : "—"}</div>
       <p>${yes + no ? "Rated a good match" : "No match ratings yet."}</p>` +
       line("Good match", format(yes)) + line("Poor match", format(no)) + line("Saved gigs", format(saved))));

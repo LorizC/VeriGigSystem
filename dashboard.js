@@ -41,7 +41,7 @@ const icon = key => `<svg aria-hidden="true" viewBox="0 0 24 24"><path d="${path
 const roles = { systemadmin: "System Admin", moderator: "Moderator", freelancer: "Freelancer User", client: "Client", user: "Freelancer User", admin: "Moderator", superadmin: "System Admin" };
 
 const sidebarCategories = [
-  ["Platform", ["matches", "escrow", "credential-review"]],
+  ["Platform", ["ai-matching", "matches", "escrow", "credential-review"]],
   ["Administration", ["access", "accounts", "users", "settings", "announcements"]],
   ["Moderation", ["cases", "queue", "verification", "guidance", "project-reports", "disputes"]],
   ["Security", ["auth-logs", "system-logs", "activity", "alerts"]],
@@ -115,17 +115,20 @@ function staffHeader(pages, section, workspace, logo, role, avatar, unreadId, ch
   const labels = {
     overview: "Dashboard", accounts: "Accounts", access: "Moderators",
     settings: "Settings", "auth-logs": "Security", "system-logs": "System logs", escrow: "Escrow", users: "Accounts",
-    matches: "Matches", disputes: "Disputes"
+    matches: "Performance", disputes: "Disputes", "ai-matching": "Performance"
   };
   const primary = pages.filter(([key]) => !["notifications", "staff-profile", "messages", "my-log", "account", "preferences"].includes(key));
   const order = primary.some(([key]) => key === "accounts")
-    ? ["overview", "accounts", "access", "auth-logs", "settings"]
+    ? ["overview", "accounts", "access", "auth-logs", "ai-matching"]
     : ["overview", "cases", "queue", "credential-review", "users", "escrow", "disputes", "project-reports"];
   const rank = ([key]) => order.includes(key) ? order.indexOf(key) : order.length;
-  const tabs = primary.sort((a,b) => rank(a) - rank(b)).slice(0, 5);
-  const current = primary.find(entry => entry[0] === section);
-  if (current && !tabs.includes(current)) tabs[4] = current;
+  // Only the role's core pages sit in the top menu; every other page lives in the side menu.
+  const tabs = primary.filter(([key]) => order.includes(key)).sort((a,b) => rank(a) - rank(b)).slice(0, 5);
+  // The top menu stays the same on every page: a page opened from the side menu is highlighted there,
+  // not swapped into the top menu.
   const brand = workspace === "Orbit" ? "VeriGig" : workspace;
+  // A page from the side menu marks the account menu button instead.
+  const fromMenu = section !== "messages" && !tabs.some(([key]) => key === section);
   return `<header class="vg-top">
     <a class="vg-logo" href="/dashboard"><b>V</b>${brand}</a>
     <nav aria-label="Primary">${tabs.map(([key,[title]]) =>
@@ -134,13 +137,14 @@ function staffHeader(pages, section, workspace, logo, role, avatar, unreadId, ch
     <a class="vg-msg-link" href="/dashboard/messages" aria-label="Staff messages${chatUnread ? `, ${chatUnread} unread` : ""}" ${section === "messages" ? 'aria-current="page"' : ""}>${icon("chat")}${chatUnread ? `<span class="vg-msg-count" aria-hidden="true">${chatUnread > 9 ? "9+" : chatUnread}</span>` : ""}</a>
     <button popovertarget="notifications" aria-label="Notifications${unreadId ? ", unread updates" : ""}"
       ${unreadId ? `data-unread="${unreadId}"` : ""}>${icon("bell")}</button>
-    <button id="menu" popovertarget="sidebar" aria-controls="sidebar" aria-label="Account and workspace menu">${avatar} &#9662;</button>
+    <button id="menu" popovertarget="sidebar" aria-controls="sidebar" aria-label="Account and workspace menu"${fromMenu ? " data-current" : ""}>${avatar} &#9662;</button>
   </header>`;
 }
 
 const staffSubtitles = {
   announcements: "Send updates to the right audience and review past announcements.",
-  matches: "See how freelancers rate recommended jobs and which jobs they save.",
+  matches: "See how freelancers and clients rate AI matches, which jobs freelancers save, and how well the AI skill suggestions and AI match perform.",
+  "ai-matching": "How well VeriGig's AI skill suggestions and AI match perform: model accuracy, what it learned, hiring decisions and work outcomes.",
   escrow: "Track project progress, milestone payments and funds held in escrow.",
   accounts: "Find clients and freelancers, check account status and review deletion requests.",
   access: "Manage moderator permissions, access periods and assignments.",
@@ -431,9 +435,10 @@ function accountManagement(ctx) {
   const categories = [];
   if (section === "users") categories.push(["users", "User monitoring", "people",
     monitorPanel(monitoring, esc, section, csrf, user.permissions || [])]);
+  if (section === "users" && monitoring?.removals) categories.push(["deletions", `Deletion requests (${monitoring.removals.total})`, "list", monitoring.removals.html]);
   if (available) categories.push(["assign", "Assign moderator", "shield",
     promotionForm(csrf, available, true, user.accessUntil, ctx.grantsPaused, ctx.config?.grantDays)]);
-  return categoryPanels(categories, "Account management", ctx.requested === "access" ? "assign" : "users");
+  return categoryPanels(categories, "Account management", ctx.requested === "access" ? "assign" : monitoring?.removals?.page > 1 ? "deletions" : "users");
 }
 
 function securityLogs({ user, events, alerts, history, historyPage, requested, esc }) {
@@ -725,6 +730,16 @@ function pageContent(ctx) {
   if (workspaceUser && ctx.section === "contracts" && ctx.extra?.escrow)
     return require("./freelancer-pages").contracts(ctx, require("./marketplace").render({ ...ctx, escrowParts: true }, cards, icon));
   if (ctx.market) return require("./marketplace").render(ctx, cards, icon);
+  // Performance: AI match ratings and saves (Recommendation feedback) and the AI performance report, as
+  // two tabs in the same tab bar as the other staff pages. Only the System Admin can reset the learning.
+  if (["matches", "ai-matching"].includes(ctx.section) && (ctx.insights || ctx.aiMatching)) {
+    const ai = !ctx.insights, admin = ctx.section === "ai-matching";
+    const links = admin ? ["/dashboard/ai-matching?view=feedback", "/dashboard/ai-matching"] : ["/dashboard/matches", "/dashboard/matches?view=ai"];
+    const tab = (href, glyph, label, on) => `<a href="${href}"${on ? ' aria-current="page"' : ""}>${icon(glyph)}${label}</a>`;
+    return `<nav class="moderator-tabs log-categories perf-tabs" aria-label="Performance">${tab(links[0], "list", "Recommendation feedback", !ai)}${tab(links[1], "Reports", "AI performance", ai)}</nav>` +
+      (ai ? require("./skill-learning").render(ctx.aiMatching, { esc: ctx.esc, cards, csrf: ctx.csrf, on: !!ctx.config?.skillLearning, owner: admin && ctx.user.role === "systemadmin" })
+        : require("./admin-insights").render({ ...ctx, section: "matches" }, { cards }));
+  }
   if (ctx.insights) return require("./admin-insights").render(ctx, { cards });
   const { section, user, csrf, esc, history, monitoring, workspace = "Orbit" } = ctx;
   const freelancer = user.role === "freelancer" && userWorkspace();
@@ -741,6 +756,8 @@ function pageContent(ctx) {
     case "settings": return settingsPanel(ctx, workspace);
     case "inbox": return ctx.dm ? require("./messages").render(ctx) : "<p>Messages are available in the marketplace workspace.</p>";
     case "system-logs": return ctx.logs ? require("./system-logs").render(ctx.logs, ctx.esc, icon) : "";
+    case "ai-matching": return ctx.aiMatching ? require("./skill-learning").render(ctx.aiMatching,
+      { esc, cards, csrf: ctx.csrf, on: !!ctx.config?.skillLearning, owner: user.role === "systemadmin" }) : "";
     case "my-log": return require("./auth-events").renderAuthLog(ctx.events, esc, user.role);
     case "auth-logs":
     case "alerts":

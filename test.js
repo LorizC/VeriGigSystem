@@ -344,6 +344,20 @@ async function testDecisions(jobs, client, freelancer, other, tag, as, users) {
   const page = await request("/dashboard/applicants");
   assert.match(page, new RegExp(`id="reject-${job}-${other.id}"`));
   assert.match(page, new RegExp(`id="offer-${job}-${freelancer.id}"`));
+  // The client rates an AI match: saved on their account, cleared again, and only for their own projects.
+  await request("/dashboard/match-feedback", { job, worker: freelancer.id, action: "maybe" }, 400);
+  await request("/dashboard/match-feedback", { job, worker: freelancer.id, action: "yes", back: "/dashboard/applicants" }, 303);
+  assert.equal((await users.findOne({ _id: new (require("mongodb").ObjectId)(client.id) })).matchFeedback?.[job + "-" + freelancer.id], "yes");
+  await request("/dashboard/match-feedback", { job, worker: freelancer.id, action: "clear" }, 303);
+  assert.equal((await users.findOne({ _id: new (require("mongodb").ObjectId)(client.id) })).matchFeedback?.[job + "-" + freelancer.id], undefined);
+  as(freelancer);
+  await request("/dashboard/match-feedback", { job, worker: freelancer.id, action: "yes" }, 403);
+  // Freelancers rate a project's AI match from the same popup; it's saved as their gig feedback.
+  assert.equal(await request("/dashboard/gigs", { gig: job, action: "no", return: "/dashboard" }), "/dashboard");
+  assert.equal((await users.findOne({ _id: new (require("mongodb").ObjectId)(freelancer.id) })).gigFeedback?.[job], "no");
+  assert.equal(await request("/dashboard/gigs", { gig: job, action: "clear", back: "" }), "/dashboard/board");
+  assert.equal((await users.findOne({ _id: new (require("mongodb").ObjectId)(freelancer.id) })).gigFeedback?.[job], undefined);
+  as(client);
   await request("/dashboard/jobs", { action: "rejectProposal", job, worker: other.id, reason: "Not a reason" }, 400);
   await request("/dashboard/jobs", { action: "rejectProposal", job, worker: other.id, reason: "Budget doesn't fit", message: "Thanks <b>" }, 400);
   await request("/dashboard/jobs", { action: "rejectProposal", job, worker: other.id, reason: "Budget doesn't fit", message: "Thanks for applying" }, 303);
@@ -1703,13 +1717,23 @@ async function testAccess(email, password) {
     const example = await submitted.insertOne({ owner: String(insertedId), title: "Live <job>", state: "Open" });
     try {
       const jobId = String(example.insertedId);
-      await users.updateOne({ email: target }, { $set: { role: "freelancer", gigFeedback: { [jobId]: "yes", booking: "yes" } } });
+      await users.updateOne({ email: target }, { $set: { role: "freelancer", gigFeedback: { [jobId]: "yes", booking: "yes" },
+        matchFeedback: { [jobId + "-" + "a".repeat(24)]: "no" } } });
       const feedback = await request("/dashboard/matches");
-      assert.match(feedback, /Live &lt;job&gt;<\/td><td>0<\/td><td>1<\/td>/);
+      // Job · saved · freelancers good/poor · clients good/poor · rated good.
+      assert.match(feedback, /Live &lt;job&gt;<\/td><td>0<\/td><td>1<\/td><td>0<\/td><td>0<\/td><td>1<\/td><td>50%<\/td>/);
       assert.ok(!feedback.includes(target) && !feedback.includes("Booking dashboard"));
+      // AI performance is a tab of the Performance page for moderators, without the System Admin's reset.
+      assert.match(feedback, /href="\/dashboard\/matches\?view=ai"/);
+      const aiTab = await request("/dashboard/matches?view=ai");
+      assert.match(aiTab, /Trained models/);
+      assert.match(aiTab, /aria-current="page">(?:<svg[^]*?<\/svg>)?AI performance</);
+      assert.doesNotMatch(aiTab, /ai-reset|AI match ratings by project/);
+      assert.match(aiTab, /<h2>Match ratings<\/h2>/);
+      assert.match(aiTab, /<td>Clients<\/td><td>0<\/td><td>1<\/td>/);
     } finally {
       await submitted.deleteOne({ _id: example.insertedId });
-      await users.updateOne({ email: target }, { $unset: { gigFeedback: 1 } });
+      await users.updateOne({ email: target }, { $unset: { gigFeedback: 1, matchFeedback: 1 } });
     }
     const grouped = await request("/dashboard");
     assert.match(grouped, /aria-label="Breadcrumb"><span>Moderator<\/span><span aria-current="page">Dashboard/);
@@ -2219,6 +2243,23 @@ async function testAccounts(email, password) {
     ({ cookie, csrf } = adminSession);
     await asAdmin(["deleteUsers", "activity"]);
     assert.doesNotMatch(await request(search), /value="suspend"/);
+    // Moderators who may delete accounts review users' own deletion requests, never ones staff raised.
+    const removals = mongoose.connection.collection("removals");
+    const own = await removals.insertOne({ account: String(account._id), requestedBy: String(account._id), version: 2, reason: "Voluntary account closure", at: new Date() });
+    const raised = await removals.insertOne({ account: String(insertedId) + "0", requestedBy: String(insertedId), version: 0, reason: "Staff request", at: new Date() });
+    try {
+      const queue = await request(path);
+      assert.match(queue, /Deletion requests \(1\)/);
+      assert.match(queue, /action="\/dashboard\/users\/removals"/);
+      assert.doesNotMatch(queue, /Staff request/);
+      const decide = { id: String(own.insertedId), currentPassword: password };
+      await request("/dashboard/users/removals", { id: String(raised.insertedId), decision: "reject", currentPassword: password }, 403);
+      assert.equal(await request("/dashboard/users/removals", { ...decide, decision: "reject" }), "/dashboard/users#deletions");
+      assert.equal(await removals.countDocuments({ _id: own.insertedId }), 0);
+      assert.ok(await users.findOne({ email }));
+    } finally {
+      await removals.deleteMany({ _id: { $in: [own.insertedId, raised.insertedId] } });
+    }
     const remove = { ...body, action: "delete", reason: "Test account cleanup", version: "2", confirmEmail: email };
     await request(path, { ...remove, confirmEmail: adminEmail }, 409);
     await request(path, { ...remove, version: "0" }, 409);

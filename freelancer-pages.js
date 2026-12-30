@@ -320,6 +320,33 @@ function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI matc
   </div>`;
 }
 
+// The AI match tag: a "✦ N% AI Match" pill for a card's tag row that opens a popup with the match
+// details (aiMatch) and a Good match / Not a good match rating. The form posts action=yes|no, or clear
+// when the chosen answer is clicked again; `fields` are its hidden inputs (csrf included).
+function aiTag({ key, score, need = [], have = [], line = "", whose = "your", esc, vote, action, fields = "",
+  hint = "Your answer goes to VeriGig's recommendation feedback, which moderators use to improve matches." }) {
+  const id = "match-" + key;
+  const choice = (value, label) => `<button class="vg-btn small ${vote === value ? (value === "yes" ? "" : "danger-solid") : "light"}" name="action"
+    value="${vote === value ? "clear" : value}" aria-pressed="${vote === value}">${label}</button>`;
+  const mark = vote === "yes" ? `<span class="vg-match-vote" title="You rated this a good match">✓</span>`
+    : vote === "no" ? `<span class="vg-match-vote is-no" title="You rated this a poor match">✕</span>` : "";
+  return {
+    tag: `<button type="button" class="vg-pill violet vg-match-tag" data-dialog="${id}" title="See how this score was worked out, and rate it">✦ ${score}% AI Match${mark}</button>`,
+    dialog: `<dialog class="vg-modal vg-card-form vg-changes-card vg-match-card" id="${id}" aria-labelledby="${id}-title">
+      <div class="vg-form-head"><div><small>AI match</small><h2 id="${id}-title">${score}% match</h2></div>
+        <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
+      ${aiMatch({ score, esc, whose, need, have, line })}
+      ${action ? `<form method="post" action="${action}" class="vg-match-rate">${fields}
+        <b>Was this a good match?</b>
+        <div class="vg-match-choices">${choice("yes", "✓ Good match")}${choice("no", "✕ Not a good match")}</div>
+        <small>${vote ? "Click your answer again to clear it. " : ""}${hint}</small></form>` : ""}
+      <div class="vg-form-actions"><button type="button" class="vg-btn" data-dismiss>Close</button></div>
+    </dialog>`,
+  };
+}
+// A saved vote from a Map (Mongoose document) or a plain object (lean read).
+const voteOf = (map, key) => map instanceof Map ? map.get(key) : map?.[key];
+
 // "Connect wallet" popup form (public/freelancer.js): pick MetaMask, the email wallet or continuing on a
 // phone; a progress bar follows Choose → Connect → Sign → Linked. The MetaMask setup guide folds away
 // below the choices and ticks itself off as MetaMask is found, unlocked and on the escrow network.
@@ -771,15 +798,16 @@ function board(ctx, icon) {
     const saved = user.savedGigs?.includes(id);
     const skills = list(job.skills || "");
     // With an AI score, the project's skills show inside the AI match panel; otherwise in the tag row.
-    const ai = score ? aiMatch({ score, esc, need: skills, have: b.fromOfferings || [],
-      line: b.fits.has(id) ? `Fits your offering <b>${esc(b.fits.get(id))}</b>` : "Matched on your offering tags" }) : "";
-    const shown = score ? [] : skills.slice(0, 4);
+    const ai = score ? aiTag({ key: id, score, esc, need: skills, have: b.fromOfferings || [],
+      line: b.fits.has(id) ? `Fits your offering <b>${esc(b.fits.get(id))}</b>` : "Matched on your offering tags",
+      vote: voteOf(user.gigFeedback, id), action: "/dashboard/gigs", fields: hidden("csrf", csrf) + hidden("gig", id) + hidden("back", back) }) : null;
+    const shown = skills.slice(0, 4);
     return `<article class="vg-card vg-project">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
-        ${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div>
+        <div class="vg-pill-row">${ai ? ai.tag : ""}${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div></div>
+      ${ai ? ai.dialog : ""}
       <p class="vg-brief">${esc(job.brief || "")}</p>
-      ${ai}
       <div class="vg-rowline"><div class="vg-tags">${shown.map(s => pill(esc(s))).join("")}
         <small>${shown.length ? "· " : ""}${job.applications.length} ${job.applications.length === 1 ? "applicant" : "applicants"}</small></div>
         <b>${money(job.budget, job.currency || currency)} · ${steps} Milestone${steps === 1 ? "" : "s"}</b>
@@ -1285,4 +1313,4 @@ function member(ctx, icon) {
 }
 
 module.exports = { applyCard, bookingCard, escrowBoard, offerDetails, offerButton, escrowProjects, load, profileFields, nameFields, publicData, exportCsv, account, editProfile, skills, board, applications, projects, contracts, analytics, preview, member,
-  walletCard, connectDialog, aiMatch, onchainRows, jobTabs, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };
+  walletCard, connectDialog, aiMatch, aiTag, voteOf, onchainRows, jobTabs, money, credits, availabilities, helpers: { pill, intro, metric, avatar, ago, date, shortDate, confirmDialog } };

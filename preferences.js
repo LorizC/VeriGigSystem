@@ -125,7 +125,7 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
       <form method="post" action="/dashboard/deletion-request">${token}
       ${removal ? `<p>Your request is pending System Admin review. You can withdraw it before approval.</p>
         <button name="action" value="withdraw">Withdraw request</button>` :
-      `<p>A System Admin must approve your request within seven days. Approval permanently removes your account and credentials. Audit and work records remain.</p>
+      `<p>A System Admin or a moderator must approve your request within seven days. Approval permanently removes your account and credentials. Audit and work records remain.</p>
         <label>Current password<input type="password" required name="currentPassword" autocomplete="current-password" maxlength="50"></label>
         <button class="request-deletion" name="action" value="request">Request account deletion</button>`}
       </form>` : ""}

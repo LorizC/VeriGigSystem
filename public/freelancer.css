@@ -1566,3 +1566,26 @@ dialog.vg-confirm .vg-form-actions .vg-btn { width:100%; min-height:42px; justif
 }
 .vg-offer.is-profile .vg-offer-tags { display:flex; flex-wrap:wrap; justify-content:flex-start; gap:6px; margin-top:4px }
 .vg-offer.is-profile .vg-offer-tags .vg-pill { flex:none }
+
+/* Client AI match tag: a pill beside Verified that opens the match popup, where it can be rated. */
+.vg-pill-row { display:flex; flex-wrap:wrap; gap:6px; justify-content:flex-end; align-items:center; flex:none; max-width:100% }
+button.vg-pill.vg-match-tag { cursor:pointer; border:1px solid transparent; font:inherit; font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:6px; transition:border-color .15s, box-shadow .15s }
+button.vg-pill.vg-match-tag:hover, button.vg-pill.vg-match-tag:focus-visible { border-color:#6941c6; box-shadow:0 0 0 3px #6941c61f; outline:none }
+.vg-match-vote { display:inline-grid; place-items:center; width:16px; height:16px; border-radius:50%; background:#027a48; color:#fff; font-size:10px; line-height:1 }
+.vg-match-vote.is-no { background:#b42318 }
+dialog.vg-match-card { width:min(520px, calc(100vw - 32px)) }
+dialog.vg-match-card .vg-ai { margin:16px 0 0 }
+.vg-match-rate { margin-top:16px; padding:16px; border:1px solid #e4e0d8; border-radius:14px; background:#faf9f6; display:grid; gap:10px; text-align:center }
+.vg-match-rate b { font-size:14px }
+.vg-match-rate small { color:#5b5b66; font-size:12px }
+.vg-match-choices { display:grid; grid-template-columns:1fr 1fr; gap:8px }
+.vg-match-choices .vg-btn { width:100%; justify-content:center }
+@media (max-width:560px) {
+  .vg-talent > .vg-rowline, .vg-proposal-card > .vg-rowline { flex-wrap:wrap }
+  .vg-pill-row { justify-content:flex-start; width:100% }
+  .vg-match-choices { grid-template-columns:1fr }
+}
+dialog.vg-match-card .vg-match-rate { gap:10px; padding:14px 16px; align-content:start }
+dialog.vg-match-card .vg-match-rate > * { margin:0 }
+dialog.vg-match-card .vg-match-rate .vg-btn { min-height:38px; margin:0 }
+dialog.vg-match-card .vg-form-actions { margin-top:18px }

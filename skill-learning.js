@@ -47,7 +47,10 @@ const Hire = model("SkillHire", { _id: String, kind: String, worker: String, sco
 const Vote = model("SkillVote", { _id: String, client: { type: String, index: true }, level: String, weight: Number, pairs: [String], at: Date });
 // Counter-offer = interested (VeriGig has no separate shortlist), hire = chosen, and a rejection
 // counts against only when the client's reason is the skills.
-const VOTES = { offer: 3, hire: 5, reject: -2 };
+// good/poor are a client's direct rating of an AI match; they never replace a stronger signal
+// (an offer, hire or skill rejection) on the same project and freelancer.
+const VOTES = { offer: 3, hire: 5, reject: -2, good: 1, poor: -1 };
+const RATINGS = new Set(["good", "poor"]);
 const SKILL_REJECTION = "Skills don't match the project";
 const PER_CLIENT_VOTES = 200, MAX_TAGS = 20, MAX_NEED = 10;
 
@@ -160,9 +163,16 @@ async function offeringTags(owners) {
 // Each (project, applicant) counts once, at its latest decision; a hire is final.
 async function vote(config, job, worker, level, reason) {
   try {
-    if (!config?.skillLearning || !Object.hasOwn(VOTES, level) || (level === "reject" && reason !== SKILL_REJECTION)) return;
+    if (!config?.skillLearning) return;
     const id = String(job._id) + ":" + worker, client = String(job.owner);
+    if (level === "clear") {
+      const old = await Vote.findOneAndDelete({ _id: id, level: { $in: [...RATINGS] } }).lean();
+      if (old) await shift(old.pairs || [], -(old.weight || 0));
+      return;
+    }
+    if (!Object.hasOwn(VOTES, level) || (level === "reject" && reason !== SKILL_REJECTION)) return;
     const prev = await Vote.findById(id).lean();
+    if (prev && RATINGS.has(level) && !RATINGS.has(prev.level)) return;
     if (prev?.level === "hire" || prev?.level === level) return;
     if (!await mongoose.model("User").exists({ _id: client, suspended: { $ne: true } })) return;
     if (!prev && await Vote.countDocuments({ client }) >= PER_CLIENT_VOTES) return;
@@ -262,9 +272,11 @@ async function stats() {
   const known = new Set(tagger.skills);
   const skills = [...learned.state.skills].filter(([, n]) => n > 0);
   const out = await outcomes(hires);
+  const matchRatings = await ratings();
   return {
-    examples: c.docs || 0, projects: by("job", true), offerings: by("offering", true),
-    skipped: by("job", false) + by("offering", false),
+    matchRatings,
+    examples: c.docs || 0, projects: by("job", true), offerings: by("offering", true), bookingExamples: by("booking", true),
+    skipped: by("job", false) + by("offering", false) + by("booking", false),
     // Skills the trained suggester never learned (too rare in the training data, or new) that
     // VeriGig's own posts now teach it to suggest.
     skills: skills.length, newSkills: skills.filter(([s, n]) => n >= MIN_SKILL && !known.has(s)).map(([s]) => s),
@@ -276,6 +288,33 @@ async function stats() {
     votes: Object.fromEntries(await Promise.all(Object.keys(VOTES).map(async l => [l, await Vote.countDocuments({ level: l })]))),
     votePairs: learned.state.votes.size, ...out,
   };
+}
+
+// AI match ratings from the AI Match tag's popup: clients' (User.matchFeedback, "<project>-<freelancer>")
+// and freelancers' (User.gigFeedback, "<project>"). Measurement only here; a client's rating is also
+// counted as a small vote by vote() above.
+async function ratings() {
+  const User = mongoose.model("User"), Job = mongoose.model("Job");
+  const each = (field, side, id) => ({ $map: { input: { $objectToArray: { $ifNull: ["$" + field, {}] } }, as: "x",
+    in: { side, job: id, v: "$$x.v" } } });
+  const groups = await User.aggregate([
+    { $match: { role: { $ne: "deleted" }, $or: [{ matchFeedback: { $type: "object" } }, { gigFeedback: { $type: "object" } }] } },
+    { $project: { e: { $concatArrays: [each("matchFeedback", "client", { $substrCP: ["$$x.k", 0, 24] }), each("gigFeedback", "freelancer", "$$x.k")] } } },
+    { $unwind: "$e" },
+    { $match: { "e.job": /^[a-f0-9]{24}$/, "e.v": { $in: ["yes", "no"] } } },
+    { $group: { _id: { job: "$e.job", side: "$e.side", v: "$e.v" }, n: { $sum: 1 } } },
+  ]);
+  const blank = () => ({ yes: 0, no: 0 });
+  const sides = { client: blank(), freelancer: blank() }, jobs = new Map();
+  for (const { _id: { job, side, v }, n } of groups) {
+    sides[side][v] += n;
+    const row = jobs.get(job) || jobs.set(job, { client: blank(), freelancer: blank(), n: 0 }).get(job);
+    row[side][v] += n; row.n += n;
+  }
+  // Only projects that still exist are listed and counted; the totals keep every rating.
+  const titles = new Map((await Job.find({ _id: { $in: [...jobs.keys()] } }).select("title").lean()).map(j => [String(j._id), j.title]));
+  const live = [...jobs].filter(([id]) => titles.has(id)).sort((a, b) => b[1].n - a[1].n);
+  return { ...sides, projects: live.length, top: live.slice(0, 8).map(([id, row]) => ({ title: titles.get(id), ...row })) };
 }
 
 // Work outcomes of recorded hires and bookings, read from the jobs (a project's milestones are
@@ -325,34 +364,102 @@ async function reset() {
 }
 
 const percent = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
-async function panel(req, esc, token, password) {
+
+// Everything the Performance page shows (/dashboard/ai-matching).
+async function report() {
   const s = await stats();
-  const on = !!req.config.skillLearning;
-  const pretty = require("./skill-catalog").pretty;
-  return `<article class="panel"><h2>AI learning from VeriGig activity <small>Test · not final</small></h2>
-    <p>${on ? "On." : "Off: nothing new is learned or measured."} Posted projects, skill offerings, accepted bookings and clients' hiring decisions teach the AI skill suggestions and AI match;
-      the trained models stay unchanged underneath. Turn it on or off with “Learn from saved projects, offerings and hires” above.</p>
-    <h3>Learned</h3>
-    <p>${s.examples} examples (${s.projects} projects, ${s.offerings} offerings)${s.skipped ? ` · ${s.skipped} skipped as repeats, too short, untagged, or over the per-account limit of ${PER_ACCOUNT}` : ""}</p>
-    <p>${s.skills} skills and ${s.pairs} skill pairs seen · learned suggestions have ${s.trust}% of the say (at most 50%)</p>
-    <p>Skills the trained suggester didn't know, now learned from VeriGig (${MIN_SKILL}+ examples): ${s.newSkills.length ? s.newSkills.map(k => esc(pretty(k))).join(", ") : "none yet"}</p>
-    <h3>AI skill suggestions</h3>
-    <p>${s.shown} suggestions shown on ${s.forms} saved forms · ${s.picked} added (${percent(s.picked, s.shown)}) · ${s.kept} kept after saving (${percent(s.kept, s.shown)})</p>
-    <h3>AI match at hiring</h3>
-    <p>${s.projectHires} project hires · hired freelancer ranked 1st by AI match in ${percent(s.top1, s.projectHires)}, in the top 5 in ${percent(s.top5, s.projectHires)} · average match ${s.projectHires ? s.avgScore + "%" : "–"}</p>
-    <h3>Clients' decisions (teach the AI match)</h3>
-    <p>${s.votes.offer} counter-offers (+${VOTES.offer}) · ${s.votes.hire} hires (+${VOTES.hire}) · ${s.votes.reject} rejections for “${esc(SKILL_REJECTION)}” (${VOTES.reject}) ·
-      ${s.votePairs} freelancer-skill → project-skill pairs adjusted · ${s.bookings} accepted bookings taught their offering's tags</p>
-    <h3>Work outcomes <small>measurement only</small></h3>
-    <p>${s.hires} hires and bookings tracked · ${s.completed} completed at least one milestone · ${s.inProgress} still in progress · ${s.ended} ended without a completed milestone</p>
-    <p>${s.withRevisions} needed revisions (${s.revisions} in all) · ${s.disputed} had a dispute · ${s.rated} client ratings, average ${s.rated ? s.avgRating + " / 5" : "–"}</p>
-    <table><thead><tr><th>Hired freelancer's AI match</th><th>Hires with an outcome</th><th>Successful (completed, no dispute)</th></tr></thead>
-      <tbody>${s.bands.map(b => `<tr><td>${b.label}</td><td>${b.n}</td><td>${b.n ? b.ok + " (" + percent(b.ok, b.n) + ")" : "–"}</td></tr>`).join("")}</tbody></table>
-    <h3>Reset what was learned</h3>
-    <p>Deletes the learned examples, decision votes and counts; the trained models and all measurements stay.</p>
-    <form class="grant" method="post" action="/dashboard/settings/skill-learning/reset">${token}${password}<button data-confirm="Reset everything the AI learned from VeriGig activity?">Reset learning</button></form>
-  </article>`;
+  const { skills, pairs, votes } = learned.state;
+  const top = (map, n, keep = () => true) => [...map].filter(([k, v]) => keep(k, v)).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, n);
+  return { ...s, topSkills: top(skills, 10, (_, v) => v > 0), topPairs: top(pairs, 8, (_, v) => v >= 2), topVotes: top(votes, 10),
+    tagger: (() => { const t = require("./skill-tagger.json"); return { listings: t.listings, skills: t.skills.length, threshold: t.threshold, heldOut: t.heldOut, source: t.source }; })(),
+    related: (() => { const r = require("./skill-related.json"); return { method: r.method, listings: r.listings, maxCredit: r.maxCredit, heldOut: r.heldOut, skills: Object.keys(r.related).length }; })() };
 }
 
-module.exports = { learn, forget, forgetOwner, feedback, recordHire, vote, booked, suggest, schedule, reload, refresh, stats, reset, panel,
+// The page body. cards = the dashboard's KPI-card helper; reset needs the System Admin's password.
+function render(r, { esc, cards, csrf, on, owner }) {
+  const pretty = require("./skill-catalog").pretty;
+  const skill = k => esc(pretty(k));
+  const pair = k => k.split("|").map(skill).join(" ↔ ");
+  const pct = v => v == null ? "–" : Math.round(100 * v) + "%";
+  const table = (head, rows, empty) => rows.length
+    ? `<table class="ai-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+    : `<p>${empty}</p>`;
+  const h = r.tagger.heldOut || {}, rel = r.related.heldOut || {};
+  return `<div class="ai-perf"><p class="ai-note">All AI models and learning are <b>Test · not final</b>. ${on ? "Learning from VeriGig activity is on." : "Learning from VeriGig activity is <b>off</b>: nothing new is learned or measured."}
+    ${owner ? 'Turn it on or off in <a href="/dashboard/settings?tab=recommendations">System settings → Recommendations</a>.' : ""}</p>
+  ${cards([
+    ["Skill suggestion accuracy (top 1)", pct(h["precision@1"]), "shield"],
+    ["Related-skill recall@5", pct(rel[r.related.method]), "search"],
+    ["Suggestions added by users", percent(r.picked, r.shown), "plus"],
+    ["Hired freelancer in AI top 5", percent(r.top5, r.projectHires), "people"],
+    ["Hires completed", percent(r.completed, r.hires), "wallet"],
+    ["AI matches rated good", percent(r.matchRatings.client.yes + r.matchRatings.freelancer.yes, r.matchRatings.client.yes + r.matchRatings.client.no + r.matchRatings.freelancer.yes + r.matchRatings.freelancer.no), "check"],
+  ])}
+  <div class="analytics">
+  <article class="panel"><h2>Trained models</h2><p>Trained once, offline, on public freelance job listings. They don't change while the site runs.</p>
+    ${table(["Model", "Trained on", "Held-out result"], [
+      ["AI skill suggestions<span>TF-IDF + logistic regression</span>", `${r.tagger.listings.toLocaleString("en-PH")} listings · ${r.tagger.skills} skills`,
+        `Top suggestion correct ${pct(h["precision@1"])} · top 5 find ${pct(h["recall@5"])} of the right skills · F1 ${h["f1@threshold"] ?? "–"} at ${Math.round(100 * r.tagger.threshold)}% confidence`],
+      [`Related skills<span>${esc(r.related.method)}</span>`, `${r.related.listings.toLocaleString("en-PH")} listings · ${r.related.skills} skills`,
+        `Recall@5 ${pct(rel[r.related.method])} against ${pct(rel["popular baseline"])} for guessing popular skills · partial credit up to ${pct(r.related.maxCredit)}`],
+    ], "")}
+    <p class="ai-note">Data: ${esc(r.tagger.source || "")}</p></article>
+  <article class="panel"><h2>Learned from VeriGig activity</h2><p>Posted projects, skill offerings and accepted bookings teach the AI; it blends in more as examples build up.</p>
+    ${table(["Measure", "Value"], [
+      ["Examples learned", `${r.examples} (${r.projects} projects, ${r.offerings} offerings${r.bookingExamples ? ", " + r.bookingExamples + " bookings" : ""})`],
+      ["Skipped", `${r.skipped} repeats, too short, untagged or over ${PER_ACCOUNT} per account`],
+      ["Skills seen · skill pairs seen", `${r.skills} · ${r.pairs}`],
+      ["Say of learned suggestions", `${r.trust}% (at most 50%)`],
+      ["New skills learned (" + MIN_SKILL + "+ examples)", r.newSkills.length ? r.newSkills.map(skill).join(", ") : "none yet"],
+    ], "")}</article>
+  </div>
+  <div class="analytics">
+  <article class="panel"><h2>AI skill suggestions in use</h2>
+    ${table(["Measure", "Value"], [
+      ["Saved forms that showed suggestions", r.forms], ["Suggestions shown", r.shown],
+      ["Added by a click", `${r.picked} (${percent(r.picked, r.shown)})`], ["Still there after saving", `${r.kept} (${percent(r.kept, r.shown)})`],
+    ], "")}</article>
+  <article class="panel"><h2>AI match at hiring</h2><p>The hired freelancer's AI match and rank among the project's applicants when the client hired.</p>
+    ${table(["Measure", "Value"], [
+      ["Project hires", r.projectHires], ["Hired freelancer ranked 1st", `${r.top1} (${percent(r.top1, r.projectHires)})`],
+      ["Hired freelancer in the top 5", `${r.top5} (${percent(r.top5, r.projectHires)})`], ["Average AI match of hired freelancers", r.projectHires ? r.avgScore + "%" : "–"],
+    ], "")}</article>
+  </div>
+  <div class="analytics">
+  <article class="panel"><h2>Clients' decisions</h2><p>Each decision teaches the AI match which freelancer skills fit which project skills:
+      counter-offer +${VOTES.offer}, hire +${VOTES.hire}, rejection for “${esc(SKILL_REJECTION)}” ${VOTES.reject}, match rated good +${VOTES.good} or poor ${VOTES.poor}.</p>
+    ${table(["Decision", "Count"], [["Counter-offers", r.votes.offer], ["Hires", r.votes.hire], ["Skill-based rejections", r.votes.reject], ["Rated good matches", r.votes.good || 0], ["Rated poor matches", r.votes.poor || 0], ["Skill pairs adjusted", r.votePairs]], "")}
+    <h3>Most adjusted skill pairs</h3>
+    ${table(["Freelancer skill ↔ project skill", "Net votes"], r.topVotes.map(([k, v]) => [pair(k), (v > 0 ? "+" : "") + v]), "No decisions counted yet.")}</article>
+  <article class="panel"><h2>Work outcomes <small>measurement only</small></h2><p>What happened after ${r.hires} tracked hires and bookings. None of this changes the AI.</p>
+    ${table(["Outcome", "Value"], [
+      ["Completed at least one milestone", `${r.completed} (${percent(r.completed, r.hires)})`], ["Still in progress", r.inProgress],
+      ["Ended without a completed milestone", r.ended], ["Needed revisions", `${r.withRevisions} (${r.revisions} in all)`],
+      ["Had a dispute", `${r.disputed} (${percent(r.disputed, r.hires)})`], ["Client ratings", r.rated ? `${r.rated}, average ${r.avgRating} / 5` : "none yet"],
+    ], "")}
+    <h3>Success by AI match</h3>
+    ${table(["Hired freelancer's AI match", "Hires with an outcome", "Completed, no dispute"], r.bands.map(b => [b.label, b.n, b.n ? `${b.ok} (${percent(b.ok, b.n)})` : "–"]), "")}</article>
+  </div>
+  <div class="analytics">
+  <article class="panel"><h2>Match ratings</h2><p>Clients and freelancers rate an AI match from its AI Match tag: Good match or Not a good match.
+      A client's rating also adjusts the related-skills model (good +${VOTES.good}, poor ${VOTES.poor}); a freelancer's is feedback only.</p>
+    ${table(["Rated by", "Good match", "Not a good match", "Rated good"], [["Clients", r.matchRatings.client], ["Freelancers", r.matchRatings.freelancer]]
+      .map(([who, s]) => [who, s.yes, s.no, percent(s.yes, s.yes + s.no)]), "")}
+    <p class="ai-note">${r.matchRatings.projects} ${r.matchRatings.projects === 1 ? "project has" : "projects have"} at least one rating. Each account's latest rating counts once.</p></article>
+  <article class="panel"><h2>Most rated projects</h2>
+    ${table(["Project", "Clients (good · poor)", "Freelancers (good · poor)"], r.matchRatings.top.map(p =>
+      [esc(p.title), `${p.client.yes} · ${p.client.no}`, `${p.freelancer.yes} · ${p.freelancer.no}`]), "No ratings yet.")}</article>
+  </div>
+  <div class="analytics">
+  <article class="panel"><h2>Most learned skills</h2>${table(["Skill", "Examples"], r.topSkills.map(([k, v]) => [skill(k), v]), "Nothing learned yet.")}</article>
+  <article class="panel"><h2>Skills most often tagged together</h2>${table(["Skill pair", "Examples"], r.topPairs.map(([k, v]) => [pair(k), v]), "No pair seen twice yet.")}</article>
+  </div>
+  ${owner ? `<article class="panel"><h2>Reset what was learned</h2>
+    <p>Deletes the learned examples, decision votes and counts. The trained models and all measurements stay.</p>
+    <form class="ai-reset" method="post" action="/dashboard/settings/skill-learning/reset"><input type="hidden" name="csrf" value="${esc(csrf)}">
+      <label>Current password<input type="password" name="currentPassword" required autocomplete="current-password" maxlength="50"></label>
+      <button data-confirm="Reset everything the AI learned from VeriGig activity?">Reset learning</button></form></article>` : ""}</div>`;
+}
+
+module.exports = { learn, forget, forgetOwner, feedback, recordHire, vote, booked, suggest, schedule, reload, refresh, stats, reset, report, render,
   Example, Count, Word, Hire, Vote, PER_ACCOUNT, VOTES, SKILL_REJECTION };

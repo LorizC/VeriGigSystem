@@ -373,3 +373,32 @@
 .cr-skills li { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border:1px solid #d7dbe8; border-radius:999px; background:#fff; font-size:12.5px; font-weight:600; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .cr-skills li.is-ai { border-style:dashed; border-color:#a5a8f0; background:#f6f6ff }
 .cr-skills li small { font-size:10px; font-weight:700; color:#4f46e5; letter-spacing:.04em }
+
+/* One tab bar for every staff page: a white bar with the current tab in a dark pill that glides
+   (motion.js). A bar with many tabs, like System settings, stays on one row and scrolls sideways. */
+.staff .moderator-tabs { overflow-x:auto; scrollbar-width:none; overscroll-behavior-x:contain }
+.staff .moderator-tabs::-webkit-scrollbar { display:none }
+.staff .moderator-tabs :is(button,a) { white-space:nowrap }
+.staff .settings-tabs { grid-auto-columns:max-content; width:fit-content; max-width:100% }
+.staff .settings-tabs a { min-height:36px; padding:8px 14px; font-size:13px }
+.staff .moderator-tabs a:not([aria-current]):hover, .staff .moderator-tabs button[aria-selected=false]:hover { background:var(--bg); color:var(--ink) }
+@media (max-width:949px) {
+  .staff .settings-tabs a, .staff .perf-tabs a { flex-direction:row; padding:9px 14px; font-size:13px }
+  .staff .settings-tabs { grid-auto-columns:max-content }
+}
+/* Moving between staff pages: the old page fades out and the new one rises in under the fixed top bar. */
+@media (prefers-reduced-motion:no-preference) {
+  html:has(> body.staff)::view-transition-old(root) { animation:staff-page-out .12s ease-in both }
+  html:has(> body.staff)::view-transition-new(root) { animation:staff-page-in .26s cubic-bezier(.2,.8,.3,1) both }
+}
+@keyframes staff-page-out { to { opacity:0 } }
+@keyframes staff-page-in { from { opacity:0; translate:0 8px } }
+/* Performance has only two tabs: on phones share the row evenly and let a long label wrap instead of being cut off. */
+@media (max-width:560px) {
+  .staff .perf-tabs { display:grid; grid-template-columns:1fr 1fr; width:100% }
+  .staff .perf-tabs a { justify-content:center; white-space:normal; text-align:center; line-height:1.25; padding:8px 10px }
+}
+/* Phone tab labels such as "Authentication logs" wrap inside their tab instead of running past it. */
+@media (max-width:560px) {
+  .staff .moderator-tabs:not(.settings-tabs) a, .staff .moderator-tabs:not(.settings-tabs) button { white-space:normal; text-align:center; line-height:1.25; min-width:0; overflow-wrap:anywhere }
+}

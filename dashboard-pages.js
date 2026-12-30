@@ -1,7 +1,7 @@
 ﻿const pages = {
   overview: ["Overview", "Dashboard"],
   announcements: ["Announcements", "bell", "postNotices"],
-  matches: ["Recommendations", "search", "matches"],
+  matches: ["Performance", "search", "matches"],
   escrow: ["Projects & escrow", "wallet", "escrowMonitor"],
   "credential-review": ["Review credentials", "shield", "credentials"],
   access: ["Moderators", "people", "assignAdmins"],
@@ -10,6 +10,7 @@
   disputes: ["Escrow disputes", "wallet"],
   users: ["User monitoring", "people", "monitor"],
   metrics: ["Metrics", "Reports", "metrics"],
+  "ai-matching": ["Performance", "Reports", "matches"],
   queue: ["Review queue", "list", "queue"],
   cases: ["Reviews", "list"],
   alerts: ["Sign-in alerts", "shield", "alerts"],
@@ -55,7 +56,7 @@ function navigation(user) {
   });
   return Object.entries(pages).filter(([key]) => {
     if (key === "overview" || key === "account" || key === "preferences" || key === "my-log") return true;
-    if (user.role === "systemadmin") return ["access", "accounts", "settings", "auth-logs", "system-logs", "announcements"].includes(key);
+    if (user.role === "systemadmin") return ["access", "accounts", "settings", "ai-matching", "auth-logs", "system-logs", "announcements"].includes(key);
     if (key === "cases") return user.role === "moderator" && require("./moderation").hasCases(user.permissions);
     if (key === "disputes") return user.role === "moderator" &&
       ["disputes", "evidence", "resolutions", "authorizeEscrow", "resolutionHistory"].some(k => user.permissions?.includes(k));
@@ -114,7 +115,7 @@ async function accountStats(User, allAccounts, days, endDay, location = {}) {
 function moderatorPages(allowed, requested) {
   const groups = [
     ["Projects & escrow", "wallet", ["escrow"]],
-    ["Recommendations", "search", ["matches"]],
+    ["Performance", "search", ["matches"]],
     ["Announcements", "bell", ["announcements"]],
     ["Account management", "people", ["users", "access"]],
     ["Reviews", "list", ["cases", "queue", "verification", "guidance", "credential-review"]],
