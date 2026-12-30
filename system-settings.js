@@ -66,6 +66,7 @@ const tabs = {
     experienceWeight: number("Completed project weight", 20, 0, 100),
     ratingWeight: number("Client rating weight", 10, 0, 100),
     refreshHours: number("Refresh recommendations after hours · 0 refreshes on every visit", 0, 0, 168),
+    skillLearning: toggle("Learn from saved projects, offerings and hires · Test, not final", true),
   }],
   verification: ["Verification & disputes", "Credentials and case handling", {
     formats: choice("Allowed document formats", ["PDF, PNG, JPEG", "PDF", "PNG, JPEG"]),

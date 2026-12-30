@@ -61,6 +61,7 @@ const validId = id => typeof id === "string" && /^[a-f0-9]{24}$/.test(id);
 const reviewOptions = ["Dismissed", "Needs investigation"];
 const skillsOf = text => list(text.toLowerCase());
 const { skillMatcher, version } = require("./skill-match");
+const learning = require("./skill-learning");
 const { execute } = require("./escrow-chain");
 
 // A selected multi-milestone posting remains the application record. Each milestone
@@ -122,7 +123,7 @@ async function matchSkills(user) {
 async function scoreList(user, config) {
   const { skills, offerings } = await matchSkills(user);
   if ((!skills.length && !user.city) || !config.recommendations) return [];
-  const signature = JSON.stringify([version, skills, offerings, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
+  const signature = JSON.stringify([version(), skills, offerings, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
   const cache = user.matchCache;
   let scores;
   if (cache?.signature === signature && cache.at > Date.now() - config.refreshHours * 3600000) scores = cache.scores;
@@ -238,6 +239,7 @@ async function submit(req, res) {
         reports: { $not: { $elemMatch: { outcome: "Pending" } } } }).lean();
       if (!removed) return res.status(409).send("This listing can't be deleted. Listings with a hired freelancer, escrow history or a report under review stay on record.");
       for (const a of removed.applications) await req.notify(a.applicant, "jobAlerts", "A listing you applied to was removed: " + removed.title);
+      await learning.forget("job", removed._id);
       return done("postings", "Listing deleted.");
     }
     const input = listing();
@@ -260,6 +262,8 @@ async function submit(req, res) {
       { $set: set }, { returnDocument: "after" }).lean();
     if (!changed) return res.status(409).send("This listing changed while you were editing. Refresh the page and try again.");
     for (const a of changed.applications) await req.notify(a.applicant, "jobAlerts", "A listing you applied to was updated: " + changed.title);
+    await learning.learn(config, "job", changed._id, { owner: id, title: changed.title, text: changed.brief, skills: changed.skills });
+    await learning.feedback(config, req.body, changed.skills);
     return done("postings", "Listing updated.");
   }
   if (action === "publish" && client) {
@@ -270,9 +274,12 @@ async function submit(req, res) {
     if (config.maxJobs && await Job.countDocuments({ owner: id, state: "Open" }) >= config.maxJobs)
       return res.status(409).send("Close an existing posting before publishing another.");
     const { title, skills } = input.fields;
-    await Job.create({ owner: id, ...input.fields, budget: input.budget, currency: config.currency,
+    const created = await Job.create({ owner: id, ...input.fields, budget: input.budget, currency: config.currency,
       fee: config.fee, milestones: input.milestones, expires: config.listingDays ? new Date(Date.now() + config.listingDays * day) : null,
       ...(wantsPrefund && { prefund: { amount: firstDeposit(input), at: new Date(), state: "Held" } }) });
+    // TESTING ONLY, NOT FINAL: the post teaches the AI skill suggestions and match (skill-learning.js).
+    await learning.learn(config, "job", created._id, { owner: id, title, text: input.fields.brief, skills });
+    await learning.feedback(config, req.body, skills);
     if (config.jobAlerts && config.recommendations) {
       // Alerts go to freelancers whose live skill offerings share a tag with the posting.
       const { Offering, skillTags } = require("./offerings");
@@ -460,6 +467,7 @@ async function submit(req, res) {
     message = await applyPrefund(result, config) ? "Freelancer selected. Your prefunded deposit now funds the first milestone in escrow."
       : "Freelancer selected. The prefunded deposit couldn't be applied and was refunded. Fund the first milestone with test credits to begin.";
   if (action === "select") await req.notify(result.worker, "jobAlerts", "You were selected for " + result.title);
+  if (action === "select") await learning.recordHire(config, result, result.worker);
   if (action === "apply") await attachments.claim(id, files, result._id);
   if (action === "rejectProposal") await req.notify(req.body.worker, "jobAlerts", "Your proposal for " + result.title + " wasn't selected");
   if (action === "offerProposal") await req.notify(req.body.worker, "jobAlerts", "New offer for " + result.title + ": " + Number(req.body.amount).toLocaleString("en-PH"));

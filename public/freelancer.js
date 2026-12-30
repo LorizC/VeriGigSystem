@@ -628,8 +628,19 @@
       box.after(tray);
       const listBox = tray.querySelector(".vg-skill-suggest-list");
       let suggestions = [], timer, last = "", pending;
+      // Which suggestions were shown and which were clicked, sent with the form so VeriGig can
+      // measure how often AI suggestions are accepted (skill-learning.js). Nothing else is sent.
+      const shown = new Set(), picked = new Set();
+      form.addEventListener("submit", () => {
+        for (const [name, values] of [["aiShown", shown], ["aiPicked", picked]]) {
+          let field = form.querySelector(`input[type=hidden][name=${name}]`);
+          if (!field) { field = Object.assign(document.createElement("input"), { type: "hidden", name }); form.append(field); }
+          field.value = [...values].join(", ").slice(0, 600);
+        }
+      });
       const show = () => {
         const left = suggestions.filter(s => !chosen.some(c => key(c) === key(s)) && (free || known.has(key(s))));
+        for (const s of left) shown.add(s);
         listBox.replaceChildren(...left.map(s => {
           const chip = document.createElement("button");
           chip.type = "button"; chip.className = "vg-skill-suggestion";
@@ -658,7 +669,7 @@
       for (const el of sources) el.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(ask, 600); });
       listBox.addEventListener("click", event => {
         const chip = event.target.closest("[data-suggest]");
-        if (chip) pick(chip.dataset.suggest, true);
+        if (chip) { picked.add(chip.dataset.suggest); pick(chip.dataset.suggest, true); }
       });
       ask();
     }

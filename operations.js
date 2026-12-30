@@ -123,6 +123,7 @@ async function view(req, esc, preview) {
   if (tab === "escrow") result.extra = '<article class="panel"><h2>Contract network</h2><p>Local Ethereum VM · Chain 31337 · Test credits only. Review targets never move funds or block disputes.</p><a href="/dashboard/escrow">Open escrow monitor</a></article>';
   if (tab === "notifications") result.extra = `<article class="panel"><p>${preview ? "Optional email updates require SMTP. Console mode is active." : "SMTP configured."} Authentication and recovery emails are always enabled.</p></article>`;
   if (tab === "access") result.extra = '<a href="/dashboard/accounts#deletions">Manage deletion requests →</a>';
+  if (tab === "recommendations") result.extra = await require("./skill-learning").panel(req, esc, token, password);
   return result;
 }
 
@@ -168,6 +169,7 @@ function activeEscrow(account) {
 
 async function cleanDeletedAccount(account) {
   await require("./credentials").removeOwner(account);
+  await require("./skill-learning").forgetOwner(account);
   await mongoose.model("Job").updateMany({ owner: account, state: "Open" }, { $set: { state: "Closed" } });
   await Removal.deleteOne({ account });
 }
@@ -220,6 +222,14 @@ function install(app, auth, limit, confirm, Settings) {
     await logs().record({ actor: req.user.id, category: "security", action: "report", details: "Account, project and sign-in totals" });
     res.attachment("verigig-report.json").json({ at: new Date(), accounts: await counts("User", "role"),
       jobs: await counts("Job", "state"), authentication: await counts("AuthEvent", "type") });
+  });
+  // TESTING ONLY, NOT FINAL: clears what the AI learned from VeriGig activity (skill-learning.js).
+  app.post("/dashboard/settings/skill-learning/reset", secured, async (req, res) => {
+    if (!await confirm(req, res)) return;
+    await require("./skill-learning").reset();
+    await logs().record({ actor: req.user.id, category: "settings", action: "skill-learning-reset", details: "Learned skill data cleared" });
+    req.session.notice = "What the AI learned from VeriGig activity was reset. The trained models are unchanged.";
+    res.redirect(303, "/dashboard/settings?tab=recommendations");
   });
   app.post("/dashboard/settings/backup", secured, async (req, res) => {
     const key = req.body.passphrase;

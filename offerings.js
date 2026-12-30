@@ -65,6 +65,7 @@ async function submit(req, res) {
     const result = action === "delete" ? await Offering.deleteOne(filter)
       : await Offering.updateOne(filter, { $set: { state: action === "pause" ? "Paused" : "Live" } });
     if (!(result.deletedCount || result.matchedCount)) return res.sendStatus(404);
+    if (action === "delete") await require("./skill-learning").forget("offering", id);
     return done(action === "delete" ? "Skill offering deleted. Existing bookings keep their agreed terms." :
       action === "pause" ? "Listing paused. Clients can no longer book it." : "Listing is live again.");
   }
@@ -95,14 +96,21 @@ async function submit(req, res) {
     return done("Attach one of your verified credentials before publishing.", "/dashboard/skills#offering-form");
   const fields = { title, description, price, milestones, category: body.category, delivery: body.delivery, credential: body.credential,
     skills: skills.join(", ") };
+  // TESTING ONLY, NOT FINAL: the offering teaches the AI skill suggestions and match (skill-learning.js).
+  const teach = async ref => {
+    const learning = require("./skill-learning");
+    await learning.learn(config, "offering", ref, { owner: user.id, title, text: description, skills });
+    await learning.feedback(config, body, skills);
+  };
   if (validId(id)) {
     const result = await Offering.updateOne({ _id: id, owner: user.id }, { $set: fields });
     if (!result.matchedCount) return res.sendStatus(404);
+    await teach(id);
     return done("Skill offering updated. Bookings already made keep their agreed terms.");
   }
   if (await Offering.countDocuments({ owner: user.id }) >= limit)
     return done(`You can keep up to ${limit} skill offerings. Delete one to publish another.`);
-  await Offering.create({ owner: user.id, ...fields });
+  await teach((await Offering.create({ owner: user.id, ...fields }))._id);
   return done("Skill offering published. It is now live and searchable.");
 }
 

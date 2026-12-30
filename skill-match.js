@@ -1,24 +1,49 @@
 const weights = require("./skill-weights.json");
 // TESTING ONLY, NOT FINAL: related skills learned by train_related_skills.py (experimental).
 const relatedData = require("./skill-related.json");
-const version = require("node:crypto").createHash("sha256")
+// TESTING ONLY, NOT FINAL: counts learned from VeriGig's own saved projects and offerings.
+const learned = require("./skill-learned");
+const base = require("node:crypto").createHash("sha256")
   .update(JSON.stringify([weights, relatedData.related])).digest("hex");
-// Give site-specific skills a typical weight until the next model update.
+// Changes when the trained files change or the learned counts do; Find Projects caches scores by it.
+const version = () => base + ":" + learned.state.epoch;
+// Give site-specific skills a typical weight until they've been seen often enough.
 const sorted = Object.values(weights).sort((a, b) => a - b);
 const fallback = sorted[Math.floor(sorted.length / 2)];
-const weight = skill => Object.hasOwn(weights, skill) ? weights[skill] : fallback;
+// skill-weights.json holds scikit-learn's smoothed IDF, ln((1 + N) / (1 + df)) + 1, over the
+// training listings. Learned examples simply count as more listings: the same formula over both.
+const N0 = relatedData.listings || 0;
+const df0 = skill => Object.hasOwn(weights, skill) ? Math.max(0, (1 + N0) / Math.exp(weights[skill] - 1) - 1) : 0;
+const MIN_NEW = 3; // A skill the training data doesn't know needs this many learned examples.
+function weight(skill) {
+  const { docs, skills } = learned.state;
+  const seen = skills.get(skill) || 0;
+  if (!Object.hasOwn(weights, skill)) return seen >= MIN_NEW ? Math.log((1 + N0 + docs) / (1 + seen)) + 1 : fallback;
+  return docs ? Math.log((1 + N0 + docs) / (1 + df0(skill) + seen)) + 1 : weights[skill];
+}
 const square = skill => weight(skill) ** 2;
 const norm = skills => Math.sqrt([...skills].reduce((sum, skill) => sum + square(skill), 0));
 // How related two skills are, from 0 to relatedData.maxCredit (0.5). Each skill keeps only its
 // strongest neighbours, so check both directions.
-const relation = (a, b) => Math.max(relatedData.related[a]?.[b] || 0, relatedData.related[b]?.[a] || 0);
+// Learned pairs: how often two skills are tagged together on VeriGig (cosine of their counts),
+// trusted more as the pair is seen more often (c / (c + 10)), and never above maxCredit.
+const PAIR_MIN = 2, PAIR_TRUST = 10;
+function relation(a, b) {
+  const trained = Math.max(relatedData.related[a]?.[b] || 0, relatedData.related[b]?.[a] || 0);
+  const { skills, pairs } = learned.state;
+  const together = pairs.get(learned.pairKey(a, b)) || 0;
+  if (together < PAIR_MIN) return trained;
+  const similar = together / Math.sqrt((skills.get(a) || 1) * (skills.get(b) || 1));
+  const trust = together / (together + PAIR_TRUST);
+  return Math.min(relatedData.maxCredit, (1 - trust) * trained + trust * relatedData.maxCredit * Math.min(1, similar));
+}
 
 // Binary term frequencies: each skill can contribute only once per listing.
 // With related: true (TESTING ONLY, NOT FINAL), a required skill the freelancer lacks still earns
 // partial credit from their most related skill, so React partly matches a JavaScript job.
 // An exact skill always counts for more than a related one.
 function skillMatcher(profile, listings, { related = false } = {}) {
-  const vocabulary = new Set([...Object.keys(weights), ...listings.flat()]);
+  const vocabulary = new Set([...Object.keys(weights), ...learned.state.skills.keys(), ...listings.flat()]);
   const query = new Set(profile.filter(skill => vocabulary.has(skill)));
   const length = norm(query);
   return skills => {

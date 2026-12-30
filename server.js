@@ -1177,13 +1177,14 @@ app.post("/dashboard/jobs", authenticated, rateLimit({
 // It only returns suggestions. The skill picker shows them, and the person chooses.
 app.post("/dashboard/skill-suggest", authenticated, rateLimit({
   windowMs: 60000, limit: 60, keyGenerator: req => req.user.id,
-}), (req, res) => {
+}), async (req, res) => {
   if (!["client", "freelancer"].includes(req.user.role)) return res.sendStatus(403);
   const text = req.body.text;
   if (typeof text !== "string" || text.length > 1200) return res.sendStatus(400);
   const { pretty } = require("./skill-catalog");
   const lower = value => policy.list(value || "").map(s => s.toLowerCase());
-  const suggestions = require("./skill-tagger").suggest(text,
+  // TESTING ONLY, NOT FINAL: the trained tagger blended with what VeriGig learned (skill-learning.js).
+  const suggestions = await require("./skill-learning").suggest(text,
     { allowed: lower(req.config.skills), exclude: lower(req.body.chosen) });
   res.json({ status: "test", suggestions: suggestions.map(s => ({ skill: pretty(s.skill), score: Math.round(s.score * 100) })) });
 });
@@ -1542,6 +1543,8 @@ app.post(["/dashboard/users", "/dashboard/accounts"], authenticated, confirmatio
   const result = await User.collection.updateOne(filter, update);
   if (!result.modifiedCount) return res.sendStatus(409);
   if (deleting) await operations.cleanDeletedAccount(id);
+  // A suspended account's posts stop teaching the AI (skill-learning.js); deletion does this too.
+  if (action === "suspend") await require("./skill-learning").forgetOwner(id);
   req.session.notice = { delete: "Account deleted.", suspend: "Account suspended.",
     reactivate: "Account reactivated." }[action];
   return res.status(204).end();
@@ -1656,6 +1659,7 @@ const ready = (async () => {
   const maintenance = () => operations.cleanup(Settings, preview ? null : transport).catch(err => console.error("Retention update failed", err.name));
   setInterval(maintenance, 60000).unref();
   require("./escrow-sync").schedule();
+  require("./skill-learning").schedule();
   // Older credential records keep their files inline; move them to file storage in the background.
   (async () => { while (await credentials.migrateFiles(25)); })().catch(err => console.error("Credential file migration failed", err.name));
   await maintenance();
