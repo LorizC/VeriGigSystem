@@ -7,7 +7,8 @@
   ],
   "functions": {
     "server.js": {
-      "includeFiles": "node_modules/{tesseract.js,tesseract.js-core,@tesseract.js-data/eng,wasm-feature-detect,zlibjs,bmp-js,is-url,regenerator-runtime,idb-keyval,node-fetch,whatwg-url,tr46,webidl-conversions}/**"
+      "includeFiles": "{models/**,node_modules/{tesseract.js,tesseract.js-core,@tesseract.js-data/eng,wasm-feature-detect,zlibjs,bmp-js,is-url,regenerator-runtime,idb-keyval,node-fetch,whatwg-url,tr46,webidl-conversions,onnxruntime-common,onnxruntime-node}/**}",
+      "excludeFiles": "{node_modules/onnxruntime-node/bin/napi-v6/{darwin,win32,linux/arm64}/**,node_modules/onnxruntime-node/bin/napi-v6/linux/x64/*providers*}"
     }
   }
 }

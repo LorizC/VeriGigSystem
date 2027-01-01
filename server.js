@@ -1329,6 +1329,23 @@ app.get(["/dashboard", "/dashboard/:section"], authenticated, async (req, res) =
   const chatUnread = staffChat.peerFilter(u) ? await staffChat.unreadCount(User, u) : 0;
   res.send(renderDashboard({ logs, aiMatching, accountActivity, dm, dmUnread, chatUnread, extra, overviewData, staffProfile, pageId: req.pageId, idleMs: req.idleMs, notifications, inbox, posts, removal, credentialPanel, config: req.config, settingsView, user: u, admins, csrf: req.session.csrf, esc, notice, noticeTone, history, historyPage, workspace: settings?.workspace, available, grantsPaused, monitoring, stats, pages, section, requested, events, alerts, insights, market, work, review, savedOnly: req.query.saved === "1" }));
 });
+// The freelancer ticks a milestone task done or not done (freelancer-pages.js milestonePlan) while
+// the milestone is funded or being revised. The client sees the progress on their Escrow page.
+app.post("/dashboard/milestone-task", authenticated, async (req, res) => {
+  if (req.user.role !== "freelancer" || !userWorkspace()) return res.sendStatus(403);
+  const { job, task, done } = req.body;
+  if (typeof job !== "string" || !/^[a-f0-9]{24}$/.test(job) || typeof task !== "string" || !/^[0-7]$/.test(task) || !["0", "1"].includes(done))
+    return res.sendStatus(400);
+  const index = Number(task);
+  const result = await mongoose.model("Job").updateOne(
+    { _id: job, worker: req.user.id, state: { $in: ["In progress", "Revision requested"] }, [`tasks.${index}`]: { $exists: true } },
+    done === "1" ? { $set: { [`tasks.${index}.done`]: true, [`tasks.${index}.doneAt`]: new Date() } }
+      : { $set: { [`tasks.${index}.done`]: false }, $unset: { [`tasks.${index}.doneAt`]: 1 } });
+  if (!result.matchedCount) return res.sendStatus(409);
+  const step = await mongoose.model("Job").findById(job).select("parent").lean();
+  res.redirect(303, "/dashboard/contracts" + (step?.parent ? "?project=" + step.parent : "") + "#ms-" + job);
+});
+
 app.post("/dashboard/gigs", authenticated, async (req, res) => {
   const workspace = userWorkspace();
   if (req.user.role !== "freelancer" || !workspace) return res.sendStatus(403);

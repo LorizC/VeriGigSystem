@@ -63,6 +63,8 @@ const tabs = {
     minScore: number("Minimum match score (%)", 0, 0, 100),
     matchCount: number("Recommendations per freelancer", 5, 1, 20),
     skillWeight: number("Skill match weight", 70, 0, 100),
+    semanticWeight: number("Meaning match share of the AI Match (%) · compares project and offering descriptions · 0 turns it off", 30, 0, 100),
+    credentialWeight: number("Verified credential share of the AI Match (%) · required skills shown on verified credentials", 15, 0, 100),
     experienceWeight: number("Completed project weight", 20, 0, 100),
     ratingWeight: number("Client rating weight", 10, 0, 100),
     refreshHours: number("Refresh recommendations after hours · 0 refreshes on every visit", 0, 0, 168),
@@ -136,7 +138,8 @@ function parse(tab, body, previous) {
   if (!next.freelancerDescription || !next.clientDescription) return;
   if (Math.max(next.minimumDeposit, next.minBudget) > next.maxBudget ||
       !list(next.categories).length ||
-      !next.skillWeight && !next.ratingWeight && !next.experienceWeight) return;
+      !next.skillWeight && !next.ratingWeight && !next.experienceWeight ||
+      next.semanticWeight + next.credentialWeight > 100) return;
   return next;
 }
 

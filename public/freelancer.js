@@ -758,6 +758,8 @@
       row.querySelector(".vg-ms-index").textContent = "M" + (i + 1);
       row.querySelector("[name=stepTitle]").setAttribute("aria-label", `Milestone ${i + 1} name`);
       row.querySelector("[name=stepBudget]").setAttribute("aria-label", `Milestone ${i + 1} amount`);
+      row.querySelector("[name=stepTasks]")?.setAttribute("aria-label", `Milestone ${i + 1} tasks`);
+      row.querySelector("[name=stepDue]")?.setAttribute("aria-label", `Milestone ${i + 1} deadline in days after hire`);
       row.querySelector("[data-ms-remove]")?.setAttribute("aria-label", `Remove milestone ${i + 1}`);
     });
     const spread = () => {

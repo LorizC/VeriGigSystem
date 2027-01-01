@@ -14,6 +14,9 @@ const Credential = mongoose.model("Credential", new mongoose.Schema({
   // OCR result for image certificates and scanned PDFs (credential-ocr.js), cached per file hash.
   scan: { type: new mongoose.Schema({ version: Number, sha256: String, text: String, confidence: Number, pages: Number,
     error: String, at: Date }, { _id: false }), select: false },
+  // Skills the file shows (lowercase keys), saved when a moderator verifies it. AI Match counts the
+  // required skills a freelancer's verified, unexpired credentials show (ai-match.js).
+  skills: { type: [String], default: undefined },
 }, { timestamps: true }));
 const check = require("./credential-check");
 const store = require("./credential-files");
@@ -208,6 +211,7 @@ function install(app, authenticated, limit) {
       req.session.noticeTone = "error";
       return res.redirect(303, reviewUrl(from, 1, 1, ""));
     }
+    if (decision === "Verified") await saveSkills(doc, req.body.badge).catch(err => console.error("Credential skills not saved", err.message));
     await req.notify(doc.owner, "securityAlerts", "Credential review completed. Check Credentials for the result.");
     if (from) req.session.notice = decision === "Verified"
       ? `“${doc.title || "Credential"}” verified as “${req.body.badge}”.` : `“${doc.title || "Credential"}” rejected.`;
@@ -438,4 +442,42 @@ async function removeOwner(owner) {
   await store.remove(docs.map(doc => doc.fileId));
 }
 const migrateFiles = limit => store.migrate(Credential, limit);
-module.exports = { Credential, install, verified, panel, own, locked, removeOwner, migrateFiles };
+// Skills a credential shows, from its text (or a VC's title and description) plus its badge and
+// title, saved on the record for AI Match.
+async function saveSkills(doc, badge = doc.badge) {
+  const full = await Credential.findById(doc._id).select("+fileId +file +scan").lean();
+  if (!full) return [];
+  let text = "";
+  try {
+    const file = await bytes(full);
+    if (full.format === "VC") {
+      const vc = await check.analyzeVc(file);
+      text = [vc?.fields?.title, vc?.fields?.description].filter(Boolean).join(". ");
+    } else text = (await readText(full, file))?.text || "";
+  } catch (err) { console.error("Credential text not read for skills", err.message); }
+  const named = [badge, full.title, full.kind].filter(Boolean).join(". ");
+  const found = [...ocr.skills(text), ...ocr.skills(named.length >= 15 ? named : named + " certificate course")]
+    .map(s => s.skill.toLowerCase());
+  const skills = [...new Set(found)].slice(0, 12);
+  await Credential.updateOne({ _id: doc._id }, { $set: { skills } });
+  return skills;
+}
+
+// Skills shown by each freelancer's verified, unexpired credentials: Map owner → [skill]. Verified
+// credentials saved before skills were recorded get theirs worked out once.
+async function verifiedSkills(owners) {
+  const ids = [...new Set(owners.map(String))].filter(Boolean);
+  const out = new Map(ids.map(id => [id, []]));
+  if (!ids.length) return out;
+  const docs = await Credential.find({ owner: { $in: ids }, status: "Verified", $or: [{ expires: null }, { expires: { $gt: new Date() } }] })
+    .select("owner skills badge title kind format").lean();
+  for (const doc of docs) {
+    let skills = doc.skills;
+    if (!Array.isArray(skills)) skills = await saveSkills(doc).catch(() => []);
+    out.get(doc.owner)?.push(...skills);
+  }
+  for (const [id, skills] of out) out.set(id, [...new Set(skills)]);
+  return out;
+}
+
+module.exports = { Credential, install, verified, panel, own, locked, removeOwner, migrateFiles, verifiedSkills, saveSkills };

@@ -206,12 +206,39 @@ async function load({ Job, user, section, query, config, market, session }) {
 
 // Active escrow work grouped by project: a multi-milestone posting and all its milestone contracts
 // (paid, in progress and upcoming), or a single-milestone project or booking on its own.
+// A milestone's deadline and task checklist on the Escrow page. The freelancer ticks tasks off
+// while the milestone is funded or being revised (POST /dashboard/gigs action=task); the client
+// sees the progress. Deadlines are set in days after the hire when the client posts the job.
+function milestonePlan(m, { client, done, esc, csrf }) {
+  const tasks = m.tasks || [];
+  if (!tasks.length && !m.due) return "";
+  const finished = tasks.filter(t => t.done).length;
+  let due = "";
+  if (m.due) {
+    const left = Math.ceil((new Date(m.due) - Date.now()) / 86400000);
+    const when = new Date(m.due).toLocaleDateString("en", { month: "short", day: "numeric", year: "numeric" });
+    const late = !done && left < 0;
+    due = `<span class="vg-ms-deadline${late ? " is-late" : !done && left <= 2 ? " is-soon" : ""}">Due ${when}${done ? "" : late ? ` · ${-left} day${left === -1 ? "" : "s"} overdue` : left === 0 ? " · today" : ` · ${left} day${left === 1 ? "" : "s"} left`}</span>`;
+  }
+  const canTick = !client && ["In progress", "Revision requested"].includes(m.state);
+  const item = (t, index) => canTick
+    ? `<li><form method="post" action="/dashboard/milestone-task"><input type="hidden" name="csrf" value="${esc(csrf)}">
+        <input type="hidden" name="job" value="${m._id}"><input type="hidden" name="task" value="${index}"><input type="hidden" name="done" value="${t.done ? "0" : "1"}">
+        <button class="vg-task${t.done ? " is-done" : ""}" aria-pressed="${!!t.done}" title="${t.done ? "Mark as not done" : "Mark as done"}"><i aria-hidden="true"></i><span>${esc(t.text)}</span></button></form></li>`
+    : `<li><span class="vg-task${t.done ? " is-done" : ""}"><i aria-hidden="true"></i><span>${esc(t.text)}</span><span class="sk-say">${t.done ? " (done)" : " (not done)"}</span></span></li>`;
+  return `<div class="vg-ms-plan-view">
+    <div class="vg-rowline vg-between">${tasks.length ? `<b>Tasks · ${finished} of ${tasks.length} done</b>` : "<b>Deadline</b>"}${due}</div>
+    ${tasks.length ? `<div class="vg-task-bar" aria-hidden="true"><span style="width:${Math.round(100 * finished / tasks.length)}%"></span></div>
+    <ul class="vg-tasks">${tasks.map(item).join("")}</ul>` : ""}
+  </div>`;
+}
+
 async function escrowProjects(Job, user, rows, side = "worker") {
   const keys = [...new Set(rows.map(job => job.parent || String(job._id)))];
   const chain = "chain.action chain.role chain.at chain.hash chain.block chain.address chain.locked chain.released chain.refunded";
   const [heads, steps] = await Promise.all([
     Job.find({ _id: { $in: keys.filter(id => /^[a-f0-9]{24}$/.test(id)) }, [side]: user.id }).select("title owner worker milestones budget currency bookingType parent state drop").lean(),
-    Job.find({ parent: { $in: keys }, [side]: user.id }).select("title owner worker state budget currency parent updatedAt " + chain).lean()]);
+    Job.find({ parent: { $in: keys }, [side]: user.id }).select("title owner worker state budget currency parent updatedAt tasks due " + chain).lean()]);
   const active = new Map(rows.map(job => [String(job._id), job]));
   return keys.map(key => {
     const head = heads.find(job => String(job._id) === key) || active.get(key);
@@ -299,8 +326,8 @@ const stars = value => value ? Number(value).toFixed(1) + " ★" : "—";
 // TESTING ONLY, NOT FINAL, hence the Test label). Tags: ✓ exact match, ≈ covered by a related skill
 // (named in the tooltip), plain: not covered.
 // How the score is made, in the words the site uses wherever it explains AI Match.
-const howScored = "Skill-based matching with a learned related-skills model: skills are compared tag by tag, rarer skills count more, and a related skill (learned from real freelance job listings) earns up to half the credit of an exact match.";
-function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI match", whose = "your" }) {
+const howScored = "AI Match blends three parts: skill tags (compared tag by tag, rarer skills count more, a related skill earns up to half the credit of an exact match), meaning (project and offering descriptions compared by a sentence-embedding model), and the required skills shown on the freelancer's verified credentials.";
+function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI match", whose = "your", parts = null, config = null }) {
   const { relatedTo } = require("./skill-match");
   const key = s => s.trim().toLowerCase();
   const own = new Set(have.map(key));
@@ -316,6 +343,7 @@ function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI matc
       <span class="vg-pill gold vg-ai-test" title="${howScored} The related-skills model is still being tested: scores may change.">Test</span>
       <small class="vg-ai-note">${exact.length} of ${wanted.length} skills matched${near.size ? ` · ${near.size} related` : ""}</small></div>
     ${line ? `<p class="vg-ai-line">${line}</p>` : ""}
+    ${parts ? require("./ai-match").breakdown(parts, config, esc) : ""}
     ${order.length ? `<div class="vg-ai-tags">${order.map(tag).join("")}</div>` : ""}
   </div>`;
 }
@@ -323,7 +351,7 @@ function aiMatch({ score, line = "", need = [], have = [], esc, label = "AI matc
 // The AI match tag: a "✦ N% AI Match" pill for a card's tag row that opens a popup with the match
 // details (aiMatch) and a Good match / Not a good match rating. The form posts action=yes|no, or clear
 // when the chosen answer is clicked again; `fields` are its hidden inputs (csrf included).
-function aiTag({ key, score, need = [], have = [], line = "", whose = "your", esc, vote, action, fields = "",
+function aiTag({ key, score, need = [], have = [], line = "", whose = "your", esc, vote, action, fields = "", parts = null, config = null,
   hint = "Your answer goes to VeriGig's recommendation feedback, which moderators use to improve matches." }) {
   const id = "match-" + key;
   const choice = (value, label) => `<button class="vg-btn small ${vote === value ? (value === "yes" ? "" : "danger-solid") : "light"}" name="action"
@@ -335,7 +363,7 @@ function aiTag({ key, score, need = [], have = [], line = "", whose = "your", es
     dialog: `<dialog class="vg-modal vg-card-form vg-changes-card vg-match-card" id="${id}" aria-labelledby="${id}-title">
       <div class="vg-form-head"><div><small>AI match</small><h2 id="${id}-title">${score}% match</h2></div>
         <button type="button" class="vg-x" data-dismiss aria-label="Close">×</button></div>
-      ${aiMatch({ score, esc, whose, need, have, line })}
+      ${aiMatch({ score, esc, whose, need, have, line, parts, config })}
       ${action ? `<form method="post" action="${action}" class="vg-match-rate">${fields}
         <b>Was this a good match?</b>
         <div class="vg-match-choices">${choice("yes", "✓ Good match")}${choice("no", "✕ Not a good match")}</div>
@@ -799,7 +827,7 @@ function board(ctx, icon) {
     const skills = list(job.skills || "");
     // With an AI score, the project's skills show inside the AI match panel; otherwise in the tag row.
     const ai = score ? aiTag({ key: id, score, esc, need: skills, have: b.fromOfferings || [],
-      line: b.fits.has(id) ? `Fits your offering <b>${esc(b.fits.get(id))}</b>` : "Matched on your offering tags",
+      line: b.fits.has(id) ? `Fits your offering <b>${esc(b.fits.get(id))}</b>` : "Matched on your offering tags", parts: b.parts?.get(id) && { ...b.parts.get(id), ranking: true }, config,
       vote: voteOf(user.gigFeedback, id), action: "/dashboard/gigs", fields: hidden("csrf", csrf) + hidden("gig", id) + hidden("back", back) }) : null;
     const shown = skills.slice(0, 4);
     return `<article class="vg-card vg-project">
@@ -823,7 +851,7 @@ function board(ctx, icon) {
   };
   const radio = (name, val, label, current) => `<label class="vg-check"><input type="radio" form="board-filters" name="${name}" value="${val}" ${current === val ? "checked" : ""}>${label}</label>`;
   return `<section class="vg-home vg-page">
-    ${intro("Find Client Projects", "Projects posted by clients, ranked by skill-based matching with a learned related-skills model against your skill offering tags.", "",
+    ${intro("Find Client Projects", "Projects posted by clients, ranked by AI Match: your skill offering tags, what your offerings describe, and the skills on your verified credentials.", "",
       b.matched ? "" : `<a class="vg-pill gold" href="/dashboard/skills">Add skill tags to your skill offerings to get AI matches →</a>`)}
     <form class="vg-card vg-search" id="board-filters" action="/dashboard/board" role="search">
       <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search projects by skill, keyword, or title (e.g. website, React, Figma)…" value="${esc(market.search)}">
@@ -1011,7 +1039,8 @@ function applyCard(job, ctx, client, back = "/dashboard/board") {
       <div><small>Escrow milestones</small><b>${steps.length}</b></div>
       <div><small>Payment</small><b>${job.prefund?.state === "Held" ? "✓ Prefunded" : "Funded on hire"}</b></div>
     </div>
-    <ol class="vg-deal-steps">${steps.map(step => `<li><span>${esc(step.title)}</span><b>${money(step.budget, currency)}</b></li>`).join("")}</ol>
+    <ol class="vg-deal-steps">${steps.map(step => `<li><span>${esc(step.title)}${step.dueDays ? `<small class="vg-deal-due">Due ${step.dueDays} day${step.dueDays === 1 ? "" : "s"} after hire</small>` : ""}${
+      step.tasks?.length ? `<ul class="vg-deal-tasks">${step.tasks.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</span><b>${money(step.budget, currency)}</b></li>`).join("")}</ol>
     ${job.brief ? `<p class="vg-deal-brief">${esc(job.brief)}</p>` : ""}
     <form method="post" action="/dashboard/jobs" class="vg-form">
       <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="action" value="apply">
@@ -1174,7 +1203,7 @@ function escrowBoard(ctx, controls, role = "freelancer") {
       ["Funded", "Submitted", m.state === "Resolved" ? "Settled" : "Released"].map((name, n) => `<li${n < stage ? ' class="is-on"' : ""}>
         <i aria-hidden="true"><svg viewBox="0 0 16 16"><path pathLength="1" d="M4 8.4l2.7 2.7L12 5.6"/></svg></i><span>${name}<span class="sk-say">${n < stage ? " (done)" : " (not yet)"}</span></span></li>`).join("")}</ol>`;
     return `<article class="vg-card vg-milestone ${done(m) ? "is-done" : m.state === "Awaiting deposit" && !(client && !waits(m, previous)) ? "is-upcoming" : "is-active"}" id="ms-${m._id}">
-      <div class="vg-rowline vg-between"><h2>${label}</h2>${status(m, previous)}</div>${steps}${body}</article>`;
+      <div class="vg-rowline vg-between"><h2>${label}</h2>${status(m, previous)}</div>${steps}${milestonePlan(m, { client, done: done(m), esc, csrf: ctx.csrf })}${body}</article>`;
   };
   let main = client
     ? '<article class="vg-card"><h2>No active escrow projects</h2><p class="vg-empty">Projects appear here with their milestones once you hire a freelancer. <a href="/dashboard/job-posting">Post a job</a> or <a href="/dashboard/talent">find talent →</a></p></article>'

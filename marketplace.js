@@ -14,7 +14,10 @@ const schema = new mongoose.Schema({
   offering: String, review: String,
   // A booking request the freelancer asked to change, and when the client last edited it.
   changeRequest: { _id: false, note: String, at: Date }, edited: Date,
-  milestones: [{ title: String, budget: Number }], materialized: Boolean,
+  // Each milestone can list its tasks and a deadline in days after the hire (dueDays).
+  milestones: [{ title: String, budget: Number, tasks: [String], dueDays: Number }], materialized: Boolean,
+  // On a milestone's own record: its task checklist (the freelancer ticks tasks off) and its deadline.
+  tasks: [{ _id: false, text: String, done: Boolean, doneAt: Date }], due: Date,
   // Escrow prefunding: the first milestone's deposit, committed when the listing is posted.
   // Held while open, Applied when hiring funds the first milestone, Refunded if it ends unfilled.
   prefund: { _id: false, amount: Number, at: Date, state: { type: String, enum: ["Held", "Applied", "Refunded"] },
@@ -68,8 +71,11 @@ const { execute } = require("./escrow-chain");
 // gets its own independently funded contract. Stable IDs allow a retry after interruption.
 async function createMilestones(job) {
   const onchain = job.network ? { network: job.network, clientWallet: job.clientWallet, workerWallet: job.workerWallet } : {};
+  const start = job.hiredAt ? new Date(job.hiredAt) : new Date();
   for (const step of job.milestones) {
-    await Job.updateOne({ _id: step._id }, { $setOnInsert: { owner: job.owner, worker: job.worker, ...onchain,
+    const plan = { tasks: (step.tasks || []).map(text => ({ text, done: false })),
+      ...(step.dueDays && { due: new Date(start.getTime() + step.dueDays * day) }) };
+    await Job.updateOne({ _id: step._id }, { $setOnInsert: { owner: job.owner, worker: job.worker, ...onchain, ...plan,
       parent: String(job._id), state: "Awaiting deposit", budget: step.budget, currency: job.currency,
       category: job.category, skills: job.skills, fee: job.fee, brief: job.brief, title: job.title + " · " + step.title } },
       { upsert: true, timestamps: false });
@@ -111,11 +117,11 @@ const releasePrefunds = filter => Job.updateMany({ ...filter, "prefund.state": "
 // live skill offerings (offerings.js). Paused offerings don't count.
 async function matchSkills(user) {
   const offerings = await require("./offerings").Offering.find({ owner: user.id, state: "Live", skills: { $nin: [null, ""] } })
-    .sort({ createdAt: 1 }).select("title skills").lean();
+    .sort({ createdAt: 1 }).select("title skills category description").lean();
   const fromOfferings = [...new Set(offerings.flatMap(o => skillsOf(o.skills)))];
   // Matching uses the tags of the freelancer's live skill offerings only.
   const skills = fromOfferings;
-  return { skills, fromOfferings, offerings: offerings.map(o => ({ title: o.title, skills: skillsOf(o.skills) })) };
+  return { skills, fromOfferings, offerings: offerings.map(o => ({ title: o.title, skills: skillsOf(o.skills), category: o.category, description: o.description })) };
 }
 
 // Every open job that clears the minimum score, best first. Cached per skill set and settings.
@@ -123,29 +129,41 @@ async function matchSkills(user) {
 async function scoreList(user, config) {
   const { skills, offerings } = await matchSkills(user);
   if ((!skills.length && !user.city) || !config.recommendations) return [];
-  const signature = JSON.stringify([version(), skills, offerings, user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.minScore, config.matchCount]);
+  const credentialSkills = (await require("./credentials").verifiedSkills([user.id])).get(String(user.id)) || [];
+  const signature = JSON.stringify([version(), 2, skills, offerings, credentialSkills, require("./semantic-match").status() === "unavailable",
+    user.city, config.skillWeight, config.ratingWeight, config.experienceWeight, config.semanticWeight, config.credentialWeight, config.minScore, config.matchCount]);
   const cache = user.matchCache;
   let scores;
   if (cache?.signature === signature && cache.at > Date.now() - config.refreshHours * 3600000) scores = cache.scores;
   else {
     const [history] = await Job.aggregate([{ $match: { worker: user.id, $or: [{ state: "Completed" }, { rating: { $gte: 1 } }] } },
       { $group: { _id: null, count: { $sum: { $cond: [{ $eq: ["$state", "Completed"] }, 1, 0] } }, rating: { $avg: "$rating" } } }]);
-    const jobs = await Job.find({ state: "Open", owner: { $ne: user.id } }).sort({ createdAt: -1 }).limit(500).select("skills city").lean();
+    const jobs = await Job.find({ state: "Open", owner: { $ne: user.id } }).sort({ createdAt: -1 }).limit(500).select("title category brief skills city").lean();
     const total = config.skillWeight + config.experienceWeight + config.ratingWeight;
     const listings = jobs.map(job => skillsOf(job.skills || ""));
     // TESTING ONLY, NOT FINAL: related skills earn partial credit (see skill-match.js).
     const similarity = skillMatcher(skills, listings, { related: true });
     const perOffering = offerings.map(o => ({ title: o.title, score: skillMatcher(o.skills, listings, { related: true }) }));
+    // Meaning (semantic-match.js) and verified credentials join the skill tags in the AI Match (ai-match.js).
+    const aiMatch = require("./ai-match");
+    const meanings = await aiMatch.meanings(jobs, offerings);
     scores = jobs.map((job, index) => {
-      const match = similarity(listings[index]);
+      const meaning = meanings[index];
+      const credential = aiMatch.credentialPart(credentialSkills, listings[index]);
+      const parts = { skill: similarity(listings[index]), meaning: meaning ? meaning.score : null, credential: credential.score, shown: credential.shown };
+      const match = aiMatch.combine(parts, config);
       let fit = null, best = 0;
       for (const o of perOffering) { const value = o.score(listings[index]); if (value > best) { best = value; fit = o.title; } }
+      // No offering shares enough tags, but one describes the same kind of work.
+      if (!(fit && best >= 0.25) && meaning && meaning.score >= 0.5) { fit = offerings[meaning.index].title; best = 1; }
       const score = Math.round(100 * (match * config.skillWeight +
         Math.min((history?.count || 0) / 10, 1) * config.experienceWeight +
         (history?.rating || 0) / 5 * config.ratingWeight) / total);
       const local = !!user.city && bookings.cityKey(user.city) === bookings.cityKey(job.city);
-      return { id: String(job._id), local, score: Math.min(100, score + (local ? 15 : 0)), ...(fit && best >= 0.25 && { fit }) };
-    }).filter(row => (skills.length || row.local) && row.score > 0 && row.score >= config.minScore).sort((a,b) => b.score - a.score || Number(b.local) - Number(a.local));
+      return { id: String(job._id), local, score: Math.min(100, score + (local ? 15 : 0)), ...(fit && best >= 0.25 && { fit }),
+        parts: { skill: Math.round(parts.skill * 100) / 100, meaning: parts.meaning == null ? null : Math.round(parts.meaning * 100) / 100,
+          credential: Math.round(parts.credential * 100) / 100, shown: parts.shown } };
+    }).filter(row => (skills.length || offerings.length || row.local) && row.score > 0 && row.score >= config.minScore).sort((a,b) => b.score - a.score || Number(b.local) - Number(a.local));
     if (config.refreshHours) await mongoose.model("User").updateOne({ _id: user.id },
       { $set: { matchCache: { signature, at: Date.now(), scores } } });
   }
@@ -209,7 +227,10 @@ async function submit(req, res) {
     let rows;
     if (req.body.stepTitle !== undefined) {
       const titles = many(req.body.stepTitle), amounts = many(req.body.stepBudget);
-      rows = titles.map((title, i) => ({ title: title.trim(), amount: (amounts[i] || "").trim() })).filter(row => row.title || row.amount);
+      const taskLists = many(req.body.stepTasks), dues = many(req.body.stepDue);
+      rows = titles.map((title, i) => ({ title: title.trim(), amount: (amounts[i] || "").trim(),
+        tasks: (taskLists[i] || "").split(/\r?\n/).map(t => t.trim()).filter(Boolean), due: (dues[i] || "").trim() }))
+        .filter(row => row.title || row.amount);
     } else rows = (typeof req.body.steps === "string" ? req.body.steps.split(/\r?\n/) : []).map(v => ({ title: v.trim(), amount: "" })).filter(row => row.title);
     if (!rows.length) return budget < config.minimumDeposit ? { error: `The budget must be at least ${config.minimumDeposit} credits.` } : { milestones: [] };
     if (rows.length > config.milestones) return { error: `Use at most ${config.milestones} milestones.` };
@@ -221,7 +242,19 @@ async function submit(req, res) {
       : rows.map((_, i) => Math.floor(budget / rows.length) + (i < budget % rows.length ? 1 : 0));
     if (amounts.reduce((a, b) => a + b, 0) !== budget) return { error: "Milestone amounts must add up to the budget." };
     if (amounts.some(amount => amount < config.minimumDeposit)) return { error: `Each milestone must be at least ${config.minimumDeposit} credits.` };
-    return { milestones: rows.map((row, i) => ({ title: row.title, budget: amounts[i] })) };
+    // Tasks: up to 8 a milestone, 3-120 characters each, with the same characters as titles.
+    for (const [i, row] of rows.entries()) {
+      row.tasks = row.tasks || [];
+      if (row.tasks.length > 8) return { error: `Milestone ${i + 1} has more than 8 tasks.` };
+      const bad = row.tasks.find(task => task.length < 3 || task.length > 120 || titleProblem(task));
+      if (bad) return { error: `Milestone ${i + 1} task “${bad.slice(0, 40)}”: use 3-120 letters, numbers and basic punctuation.` };
+    }
+    // Deadlines: days after the hire, 1-365, each no earlier than the one before.
+    const dueDays = rows.map(row => row.due ? (/^[1-9]\d{0,2}$/.test(row.due) && +row.due <= 365 ? +row.due : NaN) : null);
+    if (dueDays.some(Number.isNaN)) return { error: "Milestone deadlines must be whole days from 1 to 365." };
+    const set = dueDays.filter(Boolean);
+    if (set.some((value, i) => i && value < set[i - 1])) return { error: "Each milestone's deadline must be on or after the one before it." };
+    return { milestones: rows.map((row, i) => ({ title: row.title, budget: amounts[i], tasks: row.tasks, ...(dueDays[i] && { dueDays: dueDays[i] }) })) };
   }
   // Prefunding stays on the local simulation, so it is off while new hires go on the Sepolia escrow.
   const wantsPrefund = req.body.prefund === "1" && !require("./chain-escrow").enabled();
@@ -390,7 +423,7 @@ async function submit(req, res) {
         update.$set.milestones = posting.milestones.map((step, index, all) => {
           const share = index === all.length - 1 ? left : Math.round(agreed.amount * step.budget / posting.budget);
           left -= share;
-          return { _id: step._id, title: step.title, budget: share };
+          return { _id: step._id, title: step.title, budget: share, tasks: step.tasks || [], ...(step.dueDays && { dueDays: step.dueDays }) };
         });
       }
     }
@@ -493,7 +526,7 @@ async function load(user, section, query, config, session) {
     if (member.showRating) member.reputation = await bookings.reputation(Job, member.id, member.side === "client");
     if (member.showHistory) member.history = await bookings.workHistory(Job, member.id, member.side === "client", query.historyPage, member.showRating);
     if (member.side === "freelancer") member.public = await require("./freelancer-pages").publicData(Job, member, session);
-    else if (workspaceOn()) member.public = await require("./client-pages").publicData(Job, member, user);
+    else if (workspaceOn()) member.public = await require("./client-pages").publicData(Job, member, user, config);
     return { member };
   }
   if (["bookings","account"].includes(section) && ["client","freelancer"].includes(user.role))
@@ -584,7 +617,7 @@ async function boardFilters(filter, user, query, config) {
   if (ids.length) filter._id = { $in: ids.reduce((a, b) => a.filter(id => b.includes(id))) };
   const { fromOfferings } = await matchSkills(user);
   return { category, match, ranges, saved, prefunded, milestoned, scores: scoreMap, local: new Set(scores.filter(s => s.local).map(s => s.id)), matched: scores.length,
-    fits: new Map(scores.filter(s => s.fit).map(s => [s.id, s.fit])), fromOfferings };
+    fits: new Map(scores.filter(s => s.fit).map(s => [s.id, s.fit])), parts: new Map(scores.filter(s => s.parts).map(s => [s.id, s.parts])), fromOfferings };
 }
 
 const { greetingName } = require("./dashboard-pages");

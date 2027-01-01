@@ -49,6 +49,7 @@ async function load(Job, user, config, open) {
     verified(user.id),
   ]);
   const scores = new Map(suggestions.map(s => [s.id, s.score]));
+  const parts = new Map(suggestions.filter(s => s.parts).map(s => [s.id, { ...s.parts, fit: s.fit }]));
   const available = { ...open, invited: null, "applications.applicant": { $ne: user.id },
     ["applications." + (config.maxProposals - 1)]: { $exists: false } };
   const select = "title owner brief skills budget currency milestones.title milestones.budget category city";
@@ -89,7 +90,7 @@ async function load(Job, user, config, open) {
       .select("title owner budget currency starts bookingType offering note").lean()]);
   const clients = await profiles(Job, user, [...jobs, ...projects.map(p => p.head), ...toRate, ...requests].map(job => job.owner));
   const wallet = await require("./wallet-page").load(Job, user, 5);
-  return { jobs, clients, scores, steps: projects.flatMap(p => p.steps), projects, toRate, requests, stats, wallet, verified: !!credential };
+  return { jobs, clients, scores, parts, steps: projects.flatMap(p => p.steps), projects, toRate, requests, stats, wallet, verified: !!credential };
 }
 
 function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, icon, unread) {
@@ -112,7 +113,7 @@ function header({ user, esc, section, notifications, dmUnread = 0 }, avatar, ico
 }
 
 function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
-  const { stats, jobs, scores, steps, clients } = work;
+  const { stats, jobs, scores, parts, steps, clients } = work;
   const { money, credits: amount, walletCard, aiTag, voteOf } = require("./freelancer-pages");
   const currency = config.currency;
   const items = extra?.offerings || [];
@@ -131,7 +132,8 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
     const score = scores.get(String(job._id));
     const count = job.milestones?.length || 1;
     const id = "apply-" + job._id, gig = String(job._id);
-    const ai = score ? aiTag({ key: gig, score, esc, need: list(job.skills || ""), have: skills, line: "Matched on your offering tags",
+    const ai = score ? aiTag({ key: gig, score, esc, need: list(job.skills || ""), have: skills,
+      line: parts?.get(gig)?.fit ? `Fits your offering <b>${esc(parts.get(gig).fit)}</b>` : "Matched on your offering tags", parts: parts?.get(gig) && { ...parts.get(gig), ranking: true }, config,
       vote: voteOf(user.gigFeedback, gig), action: "/dashboard/gigs", fields: hidden("csrf", csrf) + hidden("gig", gig) + hidden("return", "/dashboard") }) : null;
     return `<article class="vg-card vg-project">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2><p>${client(job)}${job.category ? " · " + esc(job.category) : ""}</p></div>

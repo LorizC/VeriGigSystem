@@ -37,17 +37,24 @@ function skillScore(need, have) {
   if (!wanted.length || !owned.length) return 0;
   return Math.round(skillMatcher(owned, [wanted], { related: true })(wanted) * 100);
 }
-// The freelancer's best match among the client's open projects, and which of their live offerings
-// fits that project best (via), when one covers at least a quarter of it.
-function bestMatch(projects, have, offerings = []) {
-  let best = { match: 0, project: null, need: "", via: "" };
-  for (const project of projects) {
-    const match = skillScore(project.skills, have);
-    if (match > best.match) best = { match, project: { id: String(project._id), title: project.title }, need: project.skills || "", via: "" };
-  }
+// The freelancer's best AI Match among the client's open projects (ai-match.js: skill tags, meaning
+// and verified credentials), and which of their live offerings fits that project best (via): the one
+// sharing the most tags, or the one whose description is closest in meaning.
+async function bestMatch(projects, have, offerings = [], credentialSkills = [], config = {}) {
+  const aiMatch = require("./ai-match");
+  let best = { match: 0, project: null, need: "", via: "", parts: null };
+  const meanings = await aiMatch.meanings(projects, offerings);
+  projects.forEach((project, index) => {
+    const meaning = meanings[index];
+    const parts = aiMatch.parts({ need: project.skills, have, meaning: meaning ? meaning.score : null, credentialSkills });
+    const match = aiMatch.percent(parts, config);
+    if (match > best.match) best = { match, project: { id: String(project._id), title: project.title }, need: project.skills || "", via: "", parts,
+      near: meaning && meaning.score >= 0.5 ? offerings[meaning.index]?.title : "" };
+  });
   if (best.project) {
     let top = 24;
     for (const o of offerings) { const value = skillScore(best.need, o.skills || ""); if (value > top) { top = value; best.via = o.title; } }
+    if (!best.via) best.via = best.near || "";
   }
   return best;
 }
@@ -157,12 +164,12 @@ async function load({ Job, user, section, query, config, market }) {
   if (section === "overview") {
     const [sums, open, submitted, items] = await Promise.all([
       escrowSums(Job, user.id),
-      Job.find({ owner: user.id, state: "Open", parent: null }).select("title skills applications createdAt budget currency").sort({ createdAt: -1 }).limit(20).lean(),
+      Job.find({ owner: user.id, state: "Open", parent: null }).select("title category brief skills applications createdAt budget currency").sort({ createdAt: -1 }).limit(20).lean(),
       Job.find({ owner: user.id, state: "Submitted" }).select("title worker budget currency delivery updatedAt").sort({ updatedAt: -1 }).limit(3).lean(),
       projects(Job, user),
     ]);
     const proposals = open.reduce((sum, job) => sum + job.applications.length, 0);
-    const talent = (await talentList(Job, user, { projects: open })).slice(0, 4);
+    const talent = (await talentList(Job, user, { projects: open, config })).slice(0, 4);
     const names = await privacy.profiles(Job, user, submitted.map(job => job.worker));
     const months = await monthly(Job, user.id, 2);
     const activeProjects = items.filter(item => item.group === "progress").slice(0, 10);
@@ -192,8 +199,8 @@ async function load({ Job, user, section, query, config, market }) {
   }
   if (section === "talent") {
     const filters = talentFilters(query, config);
-    const mine = await Job.find({ owner: user.id, parent: null, state: "Open" }).select("title skills").sort({ createdAt: -1 }).limit(20).lean();
-    const all = await talentList(Job, user, { projects: mine, ...filters });
+    const mine = await Job.find({ owner: user.id, parent: null, state: "Open" }).select("title category brief skills").sort({ createdAt: -1 }).limit(20).lean();
+    const all = await talentList(Job, user, { projects: mine, ...filters, config });
     const page = /^[1-9]\d{0,4}$/.test(String(query.page)) ? Number(query.page) : 1;
     return { ...base, filters, total: all.length, rows: all.slice((page - 1) * 10, page * 10), page, more: all.length > page * 10,
       projects: mine };
@@ -230,7 +237,22 @@ async function load({ Job, user, section, query, config, market }) {
       .map(f => [f.id, f]));
     // With the Sepolia escrow on, both sides need a linked wallet before a hire (chain-escrow.hireWallets).
     const wallets = await require("./chain-escrow").linked([...ids, user.id]);
-    return { ...base, stats: await freelancerStats(Job, ids), views, files, wallets };
+    // AI Match of each proposal (ai-match.js): the project against the applicant's live offerings and verified credentials.
+    const aiMatch = require("./ai-match");
+    const [items, credentialSkills] = await Promise.all([
+      ids.length ? offerings.Offering.find({ owner: { $in: ids }, state: "Live" }).select("owner title category description skills").lean() : [],
+      require("./credentials").verifiedSkills(ids)]);
+    const byOwner = new Map();
+    for (const item of items) (byOwner.get(item.owner) || byOwner.set(item.owner, []).get(item.owner)).push(item);
+    const matches = new Map();
+    for (const job of market?.rows || []) for (const a of job.applications) {
+      const own = byOwner.get(a.applicant) || [];
+      const [meaning] = await aiMatch.meanings([job], own);
+      const parts = aiMatch.parts({ need: job.skills, have: views.get(a.applicant)?.jobSkills || "", meaning: meaning ? meaning.score : null,
+        credentialSkills: credentialSkills.get(a.applicant) || [] });
+      matches.set(String(job._id) + "-" + a.applicant, { match: aiMatch.percent(parts, config), parts });
+    }
+    return { ...base, stats: await freelancerStats(Job, ids), views, files, wallets, matches };
   }
   if (section === "contracts") {
     const [sums, recent, groups] = await Promise.all([escrowSums(Job, user.id), releases(Job, user.id, 4, true),
@@ -292,7 +314,7 @@ function talentFilters(query, config) {
 
 // Freelancers who accept direct bookings and share their profile with the marketplace,
 // with their live skill offerings, verified credentials, rating and a skill match score.
-async function talentList(Job, user, { projects = [], q = "", category = "", verifiedOnly = false, price = "", local = false } = {}) {
+async function talentList(Job, user, { projects = [], q = "", category = "", verifiedOnly = false, price = "", local = false, config = {} } = {}) {
   const views = [...(await privacy.profiles(Job, user, [], { directory: true })).values()].filter(view => view.bookable);
   const ids = views.map(view => view.id);
   const [stats, items] = await Promise.all([freelancerStats(Job, ids),
@@ -312,14 +334,15 @@ async function talentList(Job, user, { projects = [], q = "", category = "", ver
   const ranges = { low: [0, 10000], mid: [10000, 30000], high: [30000, Infinity] };
   const needle = q.toLowerCase();
   const city = (user.city || "").trim().toLowerCase();
-  const rows = views.map(view => {
+  const credentialSkills = projects.length ? await require("./credentials").verifiedSkills(ids) : new Map();
+  const rows = (await Promise.all(views.map(async view => {
     const own = byOwner.get(view.id) || [];
     const stat = stats.get(view.id);
     const from = own.length ? own[0].price : view.rate || 0;
-    const { match, project, need, via } = bestMatch(projects, view.jobSkills, own);
-    return { view, offerings: own, stat, from, match, project, need, via,
+    const { match, project, need, via, parts } = await bestMatch(projects, view.jobSkills, own, credentialSkills.get(view.id) || [], config);
+    return { view, offerings: own, stat, from, match, project, need, via, parts,
       local: !!city && (view.city || "").trim().toLowerCase() === city };
-  }).filter(row => {
+  }))).filter(row => {
     if (verifiedOnly && !row.stat.verified) return false;
     if (category && !row.offerings.some(o => o.category === category)) return false;
     if (price && !(row.from >= ranges[price][0] && row.from < ranges[price][1])) return false;
@@ -381,9 +404,9 @@ function trustLine(stat) {
 // The client's AI match tag: a pill in the tag row beside Verified. It opens a popup that shows how the
 // score was worked out and asks whether it was a good match; the answer (User.matchFeedback, keyed
 // "<project>-<freelancer>") is a small vote for the related-skills model. `rate` = { csrf, feedback, back }.
-function matchTag({ score, job, worker, need, have, line, esc, rate }) {
+function matchTag({ score, job, worker, need, have, line, esc, rate, parts = null }) {
   const key = `${job}-${worker}`;
-  return fp.aiTag({ key, score, need, have, line, esc, whose: "their", vote: fp.voteOf(rate?.feedback, key),
+  return fp.aiTag({ key, score, need, have, line, esc, whose: "their", vote: fp.voteOf(rate?.feedback, key), parts, config: rate?.config,
     hint: "Your answer helps tune the related-skills model.",
     action: rate?.csrf ? "/dashboard/match-feedback" : "",
     fields: rate?.csrf ? hidden(esc, "csrf", rate.csrf) + hidden(esc, "job", job) + hidden(esc, "worker", worker) + hidden(esc, "back", rate.back || "/dashboard/talent") : "" });
@@ -396,7 +419,7 @@ function talentCard(row, esc, currency, compact = false, booking = null, rate = 
   const { view, stat, offerings: own } = row;
   const top = own[0];
   const ai = row.match && row.project ? matchTag({ score: row.match, job: row.project.id, worker: view.id, esc, rate,
-    need: list(row.need || ""), have: list(view.jobSkills || ""),
+    need: list(row.need || ""), have: list(view.jobSkills || ""), parts: row.parts,
     line: `Best match for <b>${esc(row.project.title)}</b>${row.via ? ` · via their offering <b>${esc(row.via)}</b>` : ""}` }) : null;
   return `<article class="vg-card vg-talent">
     <div class="vg-rowline">${avatar("", view.name, esc)}
@@ -486,11 +509,17 @@ function milestoneFields(ctx, job, locked) {
       <input name="stepTitle" maxlength="90" placeholder="Milestone name, e.g. Wireframes" aria-label="Milestone ${index + 1} name" value="${esc(step.title || "")}"${lock}>
       <span class="vg-ms-amount"><i aria-hidden="true">${esc(symbol)}</i><input name="stepBudget" type="number" min="${config.minimumDeposit}" step="1" inputmode="numeric" placeholder="Amount" aria-label="Milestone ${index + 1} amount" value="${step.budget || ""}"${lock}></span>
       ${locked ? "" : `<button type="button" class="vg-ms-remove" data-ms-remove aria-label="Remove milestone ${index + 1}">×</button>`}
+      <div class="vg-ms-plan">
+        <label class="vg-ms-tasks"><span>Tasks <small>one per line · up to 8</small></span>
+          <textarea name="stepTasks" rows="2" maxlength="1000" placeholder="e.g. Homepage layout&#10;Mobile version" aria-label="Milestone ${index + 1} tasks"${lock}>${esc((step.tasks || []).join("\n"))}</textarea></label>
+        <label class="vg-ms-due"><span>Deadline <small>optional</small></span>
+          <span class="vg-ms-due-field"><input name="stepDue" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="14" aria-label="Milestone ${index + 1} deadline in days after hire" value="${step.dueDays || ""}"${lock}><i>days after hire</i></span></label>
+      </div>
     </div>`;
   const steps = job?.milestones || [];
   return `<fieldset class="vg-milestones" data-milestones data-max="${config.milestones}" data-min="${config.minimumDeposit}" data-symbol="${esc(symbol)}">
     <legend>Escrow Milestones (optional)</legend>
-    <p class="vg-hint">Pay in one go, or split the budget into up to ${config.milestones} milestones. Each is funded and approved on its own, so the freelancer is paid as work is delivered. Each milestone must be at least ${money(config.minimumDeposit, config.currency)}.</p>
+    <p class="vg-hint">Pay in one go, or split the budget into up to ${config.milestones} milestones. Each is funded and approved on its own, so the freelancer is paid as work is delivered. Each milestone must be at least ${money(config.minimumDeposit, config.currency)}. List each milestone's tasks and, if you like, a deadline in days after you hire.</p>
     <div class="vg-ms-rows" data-ms-rows>${steps.map(row).join("")}</div>
     <template data-ms-template>${row()}</template>
     ${locked ? "" : `<div class="vg-ms-tools">
@@ -655,7 +684,7 @@ function home(ctx) {
             <a href="#projects" data-feed="projects">My Projects (${extra.total})</a></div>
           <a class="vg-pill violet" href="/dashboard/talent" data-feed-link="talent">Matched to your project skills →</a>
           <a class="vg-pill violet" href="/dashboard/postings" data-feed-link="projects" hidden>All projects →</a></div>
-        <div class="vg-feed" id="talent" data-feed-panel>${talent.map(row => talentCard(row, esc, currency, true, null, { csrf: ctx.csrf, feedback: ctx.user.matchFeedback, back: "/dashboard" })).join("") ||
+        <div class="vg-feed" id="talent" data-feed-panel>${talent.map(row => talentCard(row, esc, currency, true, null, { csrf: ctx.csrf, feedback: ctx.user.matchFeedback, back: "/dashboard", config: ctx.config })).join("") ||
           `<article class="vg-card"><h2>No bookable freelancers yet</h2><p class="vg-empty">Post a project and verified freelancers can send proposals. <a href="/dashboard/talent">Browse talent</a></p></article>`}</div>
         <div class="vg-feed" id="projects" data-feed-panel hidden>${extra.mine.map(job => myProject(job, esc, currency, extra.workerNames)).join("") ||
           `<article class="vg-card"><h2>No open or in-progress projects</h2><p class="vg-empty">Post a project and verified freelancers can send proposals. <a href="/dashboard/job-posting">Post a Project</a></p></article>`}</div>
@@ -691,7 +720,7 @@ function talent(ctx) {
   const link = (page, label) => { const q = new URLSearchParams(query); q.set("page", page); return `<a class="vg-btn light small" href="/dashboard/talent?${esc(q.toString())}">${label}</a>`; };
   const symbol = money(0, config.currency).replace(/[\d.,\s]/g, "") || config.currency + " ";
   return `<section class="vg-home vg-page">
-    ${intro("Find Verified Talent", "Freelancers who accept direct bookings, ranked by skill-based matching with a learned related-skills model against your open projects' required skills.", "",
+    ${intro("Find Verified Talent", "Freelancers who accept direct bookings, ranked by AI Match against your open projects: required skills, what their offerings describe, and the skills on their verified credentials.", "",
       pill(`${extra.total} ${extra.total === 1 ? "freelancer" : "freelancers"} available`, "violet"))}
     <form class="vg-card vg-search" id="talent-filters" action="/dashboard/talent" role="search">
       <input type="search" name="q" maxlength="60" aria-label="Search talent" placeholder="Search by skill, service or name (e.g. React, logo design, Figma)…" value="${esc(f.q)}">
@@ -710,7 +739,7 @@ function talent(ctx) {
         <button class="vg-btn light wide" form="talent-filters" data-filter-submit>Apply filters</button>
       </div>
       <div class="vg-feed">
-        ${extra.rows.map(row => talentCard(row, esc, config.currency, false, { csrf: ctx.csrf, config }, { csrf: ctx.csrf, feedback: ctx.user.matchFeedback, back: "/dashboard/talent" })).join("") || `<article class="vg-card"><h2>No freelancers found</h2>
+        ${extra.rows.map(row => talentCard(row, esc, config.currency, false, { csrf: ctx.csrf, config }, { csrf: ctx.csrf, feedback: ctx.user.matchFeedback, back: "/dashboard/talent", config })).join("") || `<article class="vg-card"><h2>No freelancers found</h2>
           <p class="vg-empty">${query.size ? 'Try removing a filter. <a href="/dashboard/talent">Reset filters</a>' : "No freelancers accept direct bookings yet. Post a project to receive proposals."}</p></article>`}
         ${extra.page > 1 || extra.more ? `<div class="vg-rowline vg-between">${extra.page > 1 ? link(extra.page - 1, "← Previous") : "<span></span>"}${extra.more ? link(extra.page + 1, "Next →") : ""}</div>` : ""}
       </div>
@@ -860,7 +889,7 @@ function applicants(ctx) {
   const currency = config.currency;
   const card = job => {
     const ranked = job.applications.map(a => ({ a, view: extra.views.get(a.applicant), stat: extra.stats.get(a.applicant) }))
-      .map(item => ({ ...item, match: skillScore(job.skills, item.view?.jobSkills || "") }))
+      .map(item => ({ ...item, match: extra.matches?.get(String(job._id) + "-" + item.a.applicant)?.match ?? skillScore(job.skills, item.view?.jobSkills || "") }))
       .sort((x, y) => (y.stat?.verified ? 1 : 0) - (x.stat?.verified ? 1 : 0) || y.match - x.match ||
         (y.stat?.stars || 0) - (x.stat?.stars || 0) || (y.stat?.completed || 0) - (x.stat?.completed || 0));
     const open = ranked.filter(item => item.a.status !== "Rejected"), rejected = ranked.filter(item => item.a.status === "Rejected");
@@ -870,7 +899,7 @@ function applicants(ctx) {
         ${pill(open.length + (open.length === 1 ? " proposal" : " proposals") + (rejected.length ? ` · ${rejected.length} rejected` : ""), "violet")}</div>
       <div class="vg-proposals">${open.map(({ a, view, stat, match }, index) => { const ai = match && view ? matchTag({ score: match, job: String(job._id), worker: view.id, esc,
           need: list(job.skills || ""), have: list(view.jobSkills || ""), line: `Match for <b>${esc(job.title)}</b>`,
-          rate: { csrf, feedback: ctx.user.matchFeedback, back: "/dashboard/applicants" } }) : null; return `<div class="vg-proposal-card">
+          rate: { csrf, feedback: ctx.user.matchFeedback, back: "/dashboard/applicants", config }, parts: extra.matches?.get(String(job._id) + "-" + view.id)?.parts }) : null; return `<div class="vg-proposal-card">
         <div class="vg-rowline">${avatar("", view?.name || "F", esc)}
           <div class="vg-grow"><b>${view ? privacy.link(view, esc) : "Private freelancer"}</b>
             <small>${stat ? starLine(stat) : "New on VeriGig"}${view?.city ? " · " + esc(view.city) : ""}</small></div>
@@ -1106,21 +1135,28 @@ function editProfile(ctx) {
 // ---------- Client profile as freelancers see it ----------
 
 // Open listings, escrow record and rating for one client. Open listings are already public on Find Projects.
-async function publicData(Job, view, viewer) {
+async function publicData(Job, view, viewer, config = {}) {
   const now = new Date();
   const [sums, posted, open] = await Promise.all([
     escrowSums(Job, view.id),
     Job.countDocuments({ owner: view.id, parent: null, invited: null }),
     Job.find({ owner: view.id, parent: null, invited: null, state: "Open", $or: [{ expires: null }, { expires: { $gt: now } }] })
-      .select("title category city skills budget currency milestones applications.applicant createdAt").sort({ createdAt: -1 }).limit(4).lean(),
+      .select("title category brief city skills budget currency milestones applications.applicant createdAt").sort({ createdAt: -1 }).limit(4).lean(),
   ]);
   const openCount = open.length < 4 ? open.length : await Job.countDocuments({ owner: view.id, parent: null, invited: null, state: "Open",
     $or: [{ expires: null }, { expires: { $gt: now } }] });
   // The viewing freelancer's skills are the tags of their live skill offerings.
   const mine = (await require("./offerings").skillTags([viewer.id])).get(String(viewer.id)) || "";
-  return { sums, posted, openCount, open: open.map(job => ({ ...job,
+  // AI Match (ai-match.js) also reads the viewer's offering descriptions and verified credentials.
+  const aiMatch = require("./ai-match");
+  const [own, credentialSkills] = await Promise.all([
+    require("./offerings").Offering.find({ owner: viewer.id, state: "Live" }).select("title category description skills").lean(),
+    require("./credentials").verifiedSkills([viewer.id])]);
+  const meanings = await aiMatch.meanings(open, own);
+  return { sums, posted, openCount, open: open.map((job, index) => ({ ...job,
     applied: job.applications.some(a => a.applicant === viewer.id), count: job.applications.length,
-    match: skillScore(job.skills, mine) })) };
+    match: mine || own.length ? aiMatch.percent(aiMatch.parts({ need: job.skills, have: mine, meaning: meanings[index] ? meanings[index].score : null,
+      credentialSkills: credentialSkills.get(String(viewer.id)) || [] }), config) : 0 })) };
 }
 
 function publicProfile(ctx, icon, { view = ctx.market.member, preview = false } = {}) {

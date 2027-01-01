@@ -1589,3 +1589,36 @@ dialog.vg-match-card .vg-match-rate { gap:10px; padding:14px 16px; align-content
 dialog.vg-match-card .vg-match-rate > * { margin:0 }
 dialog.vg-match-card .vg-match-rate .vg-btn { min-height:38px; margin:0 }
 dialog.vg-match-card .vg-form-actions { margin-top:18px }
+
+/* Milestone deadline and task checklist (freelancer-pages.js milestonePlan). */
+.vg-ms-plan-view { display:grid; gap:8px; margin:12px 0 4px; padding:12px 14px; border:1px solid var(--line, #e7e5df); border-radius:14px; background:#fbfaf7 }
+.vg-ms-plan-view b { font-size:13px }
+.vg-ms-deadline { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; background:#eef2ff; color:#3730a3; font-size:12px; font-weight:600; white-space:nowrap }
+.vg-ms-deadline.is-soon { background:#fef3c7; color:#92400e }
+.vg-ms-deadline.is-late { background:#fee2e2; color:#b91c1c }
+.vg-task-bar { height:6px; border-radius:999px; background:#ebe8e1; overflow:hidden }
+.vg-task-bar span { display:block; height:100%; border-radius:inherit; background:#4f46e5; transition:width .4s ease }
+.vg-tasks { display:grid; gap:4px; margin:0; padding:0; list-style:none }
+.vg-tasks form { margin:0 }
+.vg-task { display:flex; width:100%; align-items:flex-start; gap:10px; padding:7px 8px; border:0; border-radius:10px; background:transparent; color:inherit; font:inherit; font-size:14px; text-align:left; line-height:1.4 }
+button.vg-task { cursor:pointer }
+button.vg-task:hover { background:#f1efe9 }
+.vg-task > i { flex:none; width:18px; height:18px; margin-top:1px; border:1.5px solid #c7c2b8; border-radius:6px; background:#fff; display:grid; place-items:center }
+.vg-task.is-done > i { border-color:#4f46e5; background:#4f46e5 }
+.vg-task.is-done > i::after { content:""; width:9px; height:5px; border:2px solid #fff; border-top:0; border-right:0; transform:translateY(-1px) rotate(-45deg) }
+.vg-task.is-done > span:first-of-type { color:#6b6b76; text-decoration:line-through }
+.vg-task > span { min-width:0; overflow-wrap:anywhere }
+.vg-deal-steps .vg-deal-due { display:block; margin-top:2px; color:#4338ca; font-size:12px; font-weight:600 }
+.vg-deal-steps .vg-deal-tasks { margin:4px 0 0; padding-left:16px; color:var(--muted, #6b6b76); font-size:12.5px; font-weight:500; line-height:1.5 }
+.vg-milestone .vg-tasks form, .vg-milestone .vg-tasks li { margin:0; padding:0; border:0; background:none; box-shadow:none }
+/* AI Match breakdown in the match popup (ai-match.js breakdown). */
+.vg-ai-parts { display:grid; gap:10px; margin:12px 0 4px; padding:0; list-style:none }
+.vg-ai-parts li { display:grid; gap:5px; padding:10px 12px; border-radius:12px; background:#fff; border:1px solid #e6e3f7 }
+.vg-ai-part-head { display:flex; align-items:baseline; gap:8px }
+.vg-ai-part-head span { font-size:13.5px; font-weight:700 }
+.vg-ai-part-head small { color:var(--muted, #6b6b76); font-size:12px }
+.vg-ai-part-head b { margin-left:auto; font-size:14px; color:#4338ca }
+.vg-ai-part-bar { height:6px; border-radius:999px; background:#eceaf8; overflow:hidden }
+.vg-ai-part-bar span { display:block; height:100%; border-radius:inherit; background:#4f46e5 }
+.vg-ai-part-note { color:var(--muted, #6b6b76); font-size:12px; line-height:1.4 }
+.vg-ai-part-foot { margin:6px 0 0; color:var(--muted, #6b6b76); font-size:12px; line-height:1.45 }

@@ -567,6 +567,44 @@ async function testPrefund(jobs, client, freelancer, tag, as, owner) {
   await request(path, { ...rows, stepBudget: ["2000", "4000"] }, 303);
   assert.deepEqual((await jobs.findOne({ title: "Rows " + title })).milestones.map(m => [m.title, m.budget]), [["Design", 2000], ["Build", 4000]]);
   await jobs.deleteMany({ title: { $in: ["Rows " + title, "Single row " + title] } });
+  // Tasks and a deadline per milestone: checked on posting, copied onto each milestone at hire with a
+  // due date, shown in the proposal card, and ticked off by the freelancer on the Escrow page.
+  const planned = { ...rows, title: "Planned " + title, stepBudget: ["2000", "4000"], stepTasks: ["Wireframes\nStyle guide", "Homepage\nMobile layout"], stepDue: ["7", "21"] };
+  await request(path, { ...planned, stepDue: ["21", "7"] }, 400);
+  await request(path, { ...planned, stepDue: ["7", "400"] }, 400);
+  await request(path, { ...planned, stepTasks: ["ok", "Homepage"] }, 400);
+  await request(path, { ...planned, stepTasks: ["<script>", "Homepage"] }, 400);
+  await request(path, planned, 303);
+  const plannedJob = await jobs.findOne({ title: "Planned " + title });
+  assert.deepEqual(plannedJob.milestones.map(m => [m.title, m.tasks, m.dueDays]), [["Design", ["Wireframes", "Style guide"], 7], ["Build", ["Homepage", "Mobile layout"], 21]]);
+  as(freelancer);
+  const plannedBoard = await request("/dashboard/board?q=" + encodeURIComponent("Planned " + title));
+  assert.match(plannedBoard, /Due 7 days after hire<\/small><ul class="vg-deal-tasks"><li>Wireframes<\/li><li>Style guide<\/li>/);
+  await request(path, { job: String(plannedJob._id), action: "apply", note: "Planned proposal for this project" }, 303);
+  as(client);
+  await request(path, { action: "select", job: String(plannedJob._id), worker: freelancer.id }, 303);
+  const plannedSteps = await jobs.find({ parent: String(plannedJob._id) }).sort({ _id: 1 }).toArray();
+  assert.deepEqual(plannedSteps.map(step => step.tasks.map(t => [t.text, t.done])), [[["Wireframes", false], ["Style guide", false]], [["Homepage", false], ["Mobile layout", false]]]);
+  const hiredAt = (await jobs.findOne({ _id: plannedJob._id })).hiredAt;
+  assert.equal(Math.round((plannedSteps[0].due - hiredAt) / 86400000), 7);
+  assert.equal(Math.round((plannedSteps[1].due - hiredAt) / 86400000), 21);
+  as(freelancer);
+  const taskForm = { job: String(plannedSteps[0]._id), task: "1", done: "1" };
+  await request("/dashboard/milestone-task", taskForm, 409); // not funded yet
+  await jobs.updateOne({ _id: plannedSteps[0]._id }, { $set: { state: "In progress" } });
+  await request("/dashboard/milestone-task", { ...taskForm, task: "5" }, 409);
+  await request("/dashboard/milestone-task", taskForm, 303);
+  assert.equal((await jobs.findOne({ _id: plannedSteps[0]._id })).tasks[1].done, true);
+  const plannedEscrow = await request("/dashboard/contracts?project=" + plannedJob._id);
+  assert.match(plannedEscrow, /Tasks · 1 of 2 done/);
+  assert.match(plannedEscrow, /action="\/dashboard\/milestone-task"/);
+  assert.match(plannedEscrow, /class="vg-ms-deadline[^"]*">Due [A-Z][a-z]{2} \d{1,2}, \d{4} · (6|7) days left/);
+  as(client);
+  await request("/dashboard/milestone-task", taskForm, 403);
+  const clientEscrow = await request("/dashboard/contracts?project=" + plannedJob._id);
+  assert.match(clientEscrow, /Tasks · 1 of 2 done/);
+  assert.doesNotMatch(clientEscrow, /action="\/dashboard\/milestone-task"/);
+  await jobs.deleteMany({ $or: [{ _id: plannedJob._id }, { parent: String(plannedJob._id) }] });
   const fixture = (name, extra = {}) => ({ owner: String(owner._id), title: name + " " + title, skills: "CSS", budget: 6000, brief: name,
     state: "Open", applications: [], milestones: [], createdAt: new Date(), ...extra });
   const held = { prefund: { amount: 6000, at: new Date(), state: "Held" } };
@@ -834,8 +872,11 @@ async function testSettings(email, password) {
       await request("/dashboard");
       const apply = { job: String(job._id), action: "apply", note: "Test proposal for this job" };
       await request("/dashboard/jobs", apply, 403);
-      await request("/dashboard/jobs", { action: "skills", skills: "CSS" }, 303);
-      assert.match(await request("/dashboard/board"), /70%/);
+      // Matching reads live offering tags (and descriptions); the AI Match blends them with meaning and credentials.
+      await db.collection("offerings").insertOne({ owner: worker, title: "CSS styling", category: "Tech & Web", description: "Clean CSS for any site.",
+        skills: "CSS", state: "Live", price: 1000, createdAt: new Date(), updatedAt: new Date() });
+      assert.match(await request("/dashboard/board"), /✦ \d+% AI Match/);
+      await db.collection("offerings").deleteMany({ owner: worker });
       const upload = await fetch(base + "/dashboard/documents", { method: "POST",
         headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify({
           csrf, title: "Certificate", format: "PDF", file: Buffer.from("%PDF-1.4\n%%EOF").toString("base64"),
@@ -881,7 +922,7 @@ async function testSettings(email, password) {
       await db.collection("credentials").deleteOne({ _id: extra[2] });
       // Skill offering descriptions follow the listing rules: long enough and no contact details.
       const offer = { action: "save", title: "I can build a responsive business website", category: "Tech & Web", price: "1000",
-        delivery: require("./offerings").deliveries[0], milestones: "2", credential: String(doc._id) };
+        delivery: require("./offerings").deliveries[0], milestones: "2", credential: String(doc._id), skills: "React, CSS" };
       const offers = db.collection("offerings");
       for (const description of ["Too short", "I build sites <script>alert(1)</script> fast", "Logo work {{7*7}} and more", "I build fast business websites with React. Call me on 0917 123 4567 to talk about your project.",
         "I build fast business websites with React. Email me at someone@example.com to talk about your project."])
@@ -1618,6 +1659,11 @@ async function testAccess(email, password) {
         assert.equal(seen.compare.find(row => row.label === "Credential title").ok, true);
         for (const skill of ["React", "Node.js", "MongoDB", "REST API"]) assert.ok(seen.skills.some(s => s.skill === skill && s.source === "Named in the file"), skill);
         assert.match((await credentialRows.findOne({ _id: imageDoc })).scan.text, /Code Academy/);
+        // Verifying saves the skills the certificate shows, which AI Match counts (ai-match.js).
+        assert.equal(await request("/dashboard/document-review", { id: String(imageDoc), decision: "Verified", badge: "Course Completion", from: "cases" }), "/dashboard/cases#credential-review");
+        const savedSkills = (await credentialRows.findOne({ _id: imageDoc })).skills;
+        for (const skill of ["react", "node.js", "mongodb"]) assert.ok(savedSkills.includes(skill), skill + " in " + savedSkills);
+        assert.ok((await require("./credentials").verifiedSkills([String(insertedId)])).get(String(insertedId)).includes("react"));
         // Deciding from the Result page returns to the queue; a second decision is refused there.
         assert.equal(await request("/dashboard/document-review", { id: String(textDoc), decision: "Rejected", from: "cases" }), "/dashboard/cases#credential-review");
         assert.equal((await credentialRows.findOne({ _id: textDoc })).status, "Rejected");
