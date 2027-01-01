@@ -858,8 +858,8 @@ function board(ctx, icon) {
         <button type="button" class="vg-btn light" data-open="view-${id}">View</button>
         ${applyAction}
       </div>
-      <div class="vg-rowline vg-card-foot">${report ? `<small>Report status · ${esc(report.outcome)}</small>` : `<button type="button" class="vg-link small" data-open="report-${id}">Report listing</button>`}</div>
-      ${projectCard(job, ctx, view?.name || "Private client", applyAction)}
+      ${projectCard(job, ctx, view?.name || "Private client", applyAction,
+        report ? `<small>Report status · ${esc(report.outcome)}</small>` : `<button type="button" class="vg-btn light danger" data-open="report-${id}">Report listing</button>`)}
       ${own || verifiedRequired ? "" : applyCard(job, ctx, view?.name)}
       ${report ? "" : modal("report-" + id, "Report “" + esc(job.title) + "”", csrf, id, "report", "Send report", "What should a moderator investigate?")}
     </article>`;
@@ -1042,7 +1042,7 @@ const manilaDay = date => new Date(+date + 8 * 3600000).toISOString().slice(0, 1
 // The proposal card form, shared by Find Projects and the dashboard's recommended projects.
 // View: the whole project in a popup (description, skills, milestones with their tasks and
 // deadlines), so Apply Now's card only holds the proposal form. `action` is the footer button.
-function projectCard(job, ctx, client, action = "") {
+function projectCard(job, ctx, client, action = "", report = "") {
   const { esc, config } = ctx;
   const id = String(job._id);
   const currency = job.currency || config.currency;
@@ -1065,7 +1065,7 @@ function projectCard(job, ctx, client, action = "") {
     <section class="vg-pv-section"><h3>Milestones</h3>
       <ol class="vg-deal-steps">${steps.map(step => `<li><span>${esc(step.title)}${step.dueDays ? `<small class="vg-deal-due">Due ${step.dueDays} day${step.dueDays === 1 ? "" : "s"} after hire</small>` : ""}${
         step.tasks?.length ? `<ul class="vg-deal-tasks">${step.tasks.map(t => `<li>${esc(t)}</li>`).join("")}</ul>` : ""}</span><b>${money(step.budget, currency)}</b></li>`).join("")}</ol></section>
-    <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Close</button>${action}</div>
+    <div class="vg-form-actions">${report ? `<span class="vg-pv-report">${report}</span>` : ""}<button type="button" class="vg-btn light" data-close>Close</button>${action}</div>
   </dialog>`;
 }
 

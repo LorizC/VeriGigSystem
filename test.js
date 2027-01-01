@@ -1759,7 +1759,7 @@ async function testAccess(email, password) {
       assert.doesNotMatch(await request("/dashboard"), /data-unread=/);
       assert.match(first, /Inbox entry 10<\/p>/);
       assert.doesNotMatch(first, /Inbox entry 0<\/p>/);
-      assert.match(first, /href="\?page=2">Next/);
+      assert.match(first, /href="\?page=2">Older →/);
       const second = await request("/dashboard/notifications?page=2");
       assert.match(second, /Inbox entry 0<\/p>/);
       assert.match(second, /Only for moderators/);

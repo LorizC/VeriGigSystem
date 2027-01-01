@@ -49,6 +49,30 @@ const noticeTitles = [
   [/^Sign-in temporarily locked/, "Sign-in locked"],
   [/deletion request was declined/, "Deletion request declined"],
 ];
+// Where a notification leads: the page the person acts on. Worked out from the message,
+// so notices saved before links existed open the right page too. Announcements have none.
+function noticeLink(notice, role) {
+  if (notice.authorRole) return "";
+  const m = notice.message || "", client = role === "client";
+  const rules = [
+    [/^New message from/, "/dashboard/inbox"],
+    [/^Booking request|^Changes requested for| · (Awaiting deposit|Declined|Withdrawn)$/, "/dashboard/bookings"],
+    [/recorded for |^Milestone review overdue|^Submission details added|^Drop request|^Project dropped:/, "/dashboard/contracts"],
+    [/^New proposal for|^Offer declined/, "/dashboard/applicants"],
+    [/^Offer accepted|^You were selected for/, "/dashboard/contracts"],
+    [/wasn't selected$|^New offer for|^A listing you applied to/, "/dashboard/applications"],
+    [/^A new posting matches/, "/dashboard/board"],
+    [/^Credential review completed/, "/credentials"],
+    [/^Google sign-in|^Sign-in temporarily locked|opened on a phone with a sign-in link/, "/dashboard/preferences#security"],
+    [/deletion request/, "/dashboard/preferences#security"],
+  ];
+  const link = rules.find(([pattern]) => pattern.test(m))?.[1] || "";
+  // Role pages: freelancers have no proposals page, clients no job board or applications.
+  if (client && ["/dashboard/applications", "/dashboard/board", "/credentials"].includes(link)) return "";
+  if (!client && link === "/dashboard/applicants") return "";
+  if (["moderator", "systemadmin"].includes(role) && !link.startsWith("/dashboard/preferences")) return "";
+  return link;
+}
 const staffNames = { systemadmin: "System Admin", superadmin: "System Admin", moderator: "Moderator", admin: "Moderator" };
 function noticeTitle(notice) {
   if (notice.authorRole) return (staffNames[notice.authorRole] || "Staff") + " announcement";
@@ -308,4 +332,4 @@ function install(app, auth, limit, confirm, Settings) {
     res.redirect(303, (staff ? "/dashboard/users" : "/dashboard/accounts") + "#deletions");
   });
 }
-module.exports = { Notice, Removal, noticeTitle, install, view, deletionUpdate, cleanup, notify, removalPanel, activeEscrow, cleanDeletedAccount };
+module.exports = { Notice, Removal, noticeTitle, noticeLink, install, view, deletionUpdate, cleanup, notify, removalPanel, activeEscrow, cleanDeletedAccount };

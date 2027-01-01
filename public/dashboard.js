@@ -251,6 +251,91 @@ document.querySelector("#notifications")?.addEventListener("toggle", event => {
 });
 if (document.querySelector(".notice-inbox")) markNotificationsSeen();
 
+// ---------- Live updates: new notifications and unread messages arrive without a reload ----------
+(() => {
+  const popup = document.getElementById("notifications");
+  if (!notificationBell || !popup) return;
+  let known = popup.querySelector("[data-notice]")?.dataset.notice || "";
+  let busy = false, failures = 0;
+  const badge = (link, count) => {
+    if (!link) return;
+    let dot = link.querySelector(".vg-msg-count");
+    if (!count) { dot?.remove(); return; }
+    if (!dot) link.append(dot = Object.assign(document.createElement("span"), { className: "vg-msg-count" }));
+    dot.setAttribute("aria-hidden", "true");
+    dot.textContent = count > 9 ? "9+" : String(count);
+  };
+  const label = (link, name, count) => link?.setAttribute("aria-label", name + (count ? `, ${count} unread` : ""));
+  const region = Object.assign(document.createElement("div"), { className: "vg-toasts" });
+  region.setAttribute("role", "status");
+  region.setAttribute("aria-live", "polite");
+  document.body.append(region);
+  const toast = item => {
+    const card = document.createElement(item.href ? "a" : "div");
+    card.className = "vg-toast";
+    if (item.href) card.href = item.href;
+    const text = document.createElement("span");
+    text.className = "vg-toast-text";
+    const title = Object.assign(document.createElement("strong"), { textContent: item.title });
+    const body = Object.assign(document.createElement("small"), { textContent: item.message });
+    text.append(title, body);
+    const close = Object.assign(document.createElement("button"), { type: "button", className: "vg-toast-close", textContent: "×" });
+    close.setAttribute("aria-label", "Dismiss");
+    close.onclick = event => { event.preventDefault(); event.stopPropagation(); card.remove(); };
+    const glyph = Object.assign(document.createElement("span"), { className: "vg-toast-icon" });
+    const svg = notificationBell.querySelector("svg")?.cloneNode(true);
+    if (svg) glyph.append(svg);
+    glyph.setAttribute("aria-hidden", "true");
+    card.append(glyph, text, close);
+    region.append(card);
+    while (region.children.length > 3) region.firstElementChild.remove();
+    setTimeout(() => { card.classList.add("is-leaving"); setTimeout(() => card.remove(), 300); }, 7000);
+  };
+  async function check() {
+    if (busy || document.hidden) return;
+    busy = true;
+    try {
+      const response = await fetch("/dashboard/notifications/poll", { headers: { Accept: "application/json" }, cache: "no-store" });
+      if (!response.ok || !(response.headers.get("content-type") || "").includes("json")) { failures++; return; }
+      failures = 0;
+      const data = await response.json();
+      if (data.latest !== known) {
+        const preview = popup.querySelector(".notice-preview");
+        if (preview) preview.innerHTML = data.html;
+        const head = popup.querySelector(".notice-head");
+        let pill = head?.querySelector(".notice-count");
+        if (data.count && head) {
+          if (!pill) head.append(pill = Object.assign(document.createElement("span"), { className: "notice-count" }));
+          pill.textContent = data.count + " new";
+        } else pill?.remove();
+        if (data.newest && data.newest.id === data.latest) toast(data.newest);
+        known = data.latest;
+      }
+      if (data.unread) {
+        notificationBell.dataset.unread = data.unread;
+        notificationBell.setAttribute("aria-label", "Notifications, unread updates");
+        if (popup.matches(":popover-open")) markNotificationsSeen();
+      } else if (notificationBell.dataset.unread) {
+        delete notificationBell.dataset.unread;
+        notificationBell.setAttribute("aria-label", "Notifications");
+      }
+      const inbox = document.querySelector('a.vg-msg-link[href="/dashboard/inbox"]');
+      badge(inbox, data.messages); label(inbox, "Messages", data.messages);
+      const staff = document.querySelector('a.vg-msg-link[href="/dashboard/messages"]');
+      badge(staff, data.chat); label(staff, "Staff messages", data.chat);
+    } catch {
+      failures++;
+    } finally {
+      busy = false;
+    }
+  }
+  // Every 10 seconds while the tab is visible; straight away when it comes back into view.
+  // After repeated failures (signed out, offline) it slows down instead of hammering the server.
+  let wait = 0;
+  setInterval(() => { if (wait-- > 0) return; wait = Math.min(failures, 6); check(); }, 10000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) check(); });
+})();
+
 const recipients = [...document.querySelectorAll('.audience-options input')];
 function validateRecipients() {
   recipients[0].setCustomValidity(recipients.some(box => box.checked) ? "" : "Choose at least one audience.");

@@ -1135,6 +1135,31 @@ app.post("/dashboard/notifications/seen", authenticated, async (req, res) => {
   res.sendStatus(204);
 });
 
+// Live updates for the header: open pages ask every few seconds for the latest notifications and
+// unread message counts, so new ones show without a reload. Read-only and cheap: two small queries.
+app.get("/dashboard/notifications/poll", authenticated, async (req, res) => {
+  const u = req.user;
+  res.set("Cache-Control", "no-store");
+  req.baseRole = u.role;
+  const role = ["client", "freelancer"].includes(u.role) && ["client", "freelancer"].includes(req.session.workspaceRole)
+    ? req.session.workspaceRole : u.role;
+  const rows = req.config.inApp ? await operations.Notice.find(notificationScope(req)).sort({ at: -1, _id: -1 }).limit(5).lean() : [];
+  const view = require("./dashboard");
+  const fresh = rows.filter(n => view.noticeNew(n, u.noticesSeen));
+  const messaging = privacy.roles.includes(role) && userWorkspace();
+  const messages = messaging ? await directMessages.unreadCount({ id: u.id, role }) : 0;
+  const chat = staffChat.peerFilter(u) ? await staffChat.unreadCount(User, u) : 0;
+  res.json({
+    latest: rows[0] ? String(rows[0]._id) : "",
+    unread: fresh.length ? String(rows[0]._id) : "",
+    count: fresh.length,
+    newest: fresh[0] ? { id: String(fresh[0]._id), title: operations.noticeTitle(fresh[0]), message: fresh[0].message,
+      href: operations.noticeLink(fresh[0], role) } : null,
+    html: view.noticeRows(rows, req.config, esc, u.noticesSeen, role),
+    messages, chat,
+  });
+});
+
 app.post("/session/:mode", async (req, res) => {
   const { mode } = req.params;
   const { page } = req.body;

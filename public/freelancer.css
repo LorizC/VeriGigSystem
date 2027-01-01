@@ -1657,3 +1657,10 @@ button.vg-task:hover { background:#f1efe9 }
 @media (max-width:560px) { .vg-project-view .vg-form-actions { flex-wrap:wrap } }
 .vg-offer-list > .vg-offer-pages { margin-top:6px; padding-top:10px }
 .vg-offer-list > .vg-view-more { justify-self:center; align-self:center; margin:4px auto 0; display:block; min-width:160px }
+/* Report listing sits on the left of the project popup's buttons. */
+.vg-project-view .vg-pv-report { margin-right:auto; display:flex; align-items:center }
+.vg-project-view .vg-pv-report small { color:#6b6b76; font-size:12px }
+@media (max-width:560px) { .vg-project-view .vg-pv-report { flex-basis:100%; margin:0 } .vg-project-view .vg-pv-report .vg-btn { flex:1 } }
+/* The notification popup lays out its own header, list and footer edge to edge. */
+.vg-shell #notifications { width:min(400px,94vw); padding:0; overflow:hidden }
+.vg-shell #notifications:popover-open { display:flex; flex-direction:column }

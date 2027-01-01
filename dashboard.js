@@ -287,8 +287,9 @@ ${freelancer ? require("./freelancer-home").header(context, avatar, icon, unread
   <button popovertarget="settings" aria-label="Settings">${icon("settings")}</button>
   <a href="/dashboard/account" aria-label="Account Profile">${avatar}</a>
 </header>`}
-<section popover id="notifications"><h2>Notifications</h2>
-  <div class="notice-preview">${noticeRows(context.notifications, config, esc)}</div>
+<section popover id="notifications"><div class="notice-head"><h2>Notifications</h2>
+    ${config.inApp && context.notifications?.length ? (n => n ? `<span class="notice-count">${n} new</span>` : "")(context.notifications.filter(x => noticeNew(x, seen)).length) : ""}</div>
+  <div class="notice-preview">${noticeRows(context.notifications, config, esc, seen, user.role)}</div>
   <a class="notice-link" href="/dashboard/notifications">View all notifications ${icon("arrow")}</a>
 </section>
 ${vg ? "" : `<section popover id="settings"><h2>Settings</h2>
@@ -506,7 +507,7 @@ function accountMenu(pages, current, badges = {}) {
   return { groups, settings: icon("settings"), logout: icon("logout"), chat: icon("chat"), bell: icon("bell") };
 }
 
-module.exports = { renderDashboard, accountMenu };
+module.exports = { renderDashboard, accountMenu, noticeRows: (...a) => noticeRows(...a), noticeNew: (...a) => noticeNew(...a) };
 
 const accessDate = value => value ? value.toLocaleString("en-PH", { timeZone: "Asia/Manila", dateStyle: "medium", timeStyle: "short" }) : "Permanent";
 const verbs = { suspend: "Suspended", reactivate: "Reactivated", delete: "Deleted", expire: "Expired", grant: "Granted", update: "Updated", revoke: "Revoked", migrate: "Migrated Auditor to" };
@@ -685,12 +686,49 @@ function announcements({ posts, user, csrf, esc, config }) {
       <small>${roles[post.authorRole]} · ${post.at.toLocaleString(config.language, { timeZone: config.zone })}</small></div>`).join("") || "<p>No announcements yet.</p>"}</article></div>`;
 }
 
-function noticeRows(rows, config, esc) {
-  if (!config.inApp) return "<p>In-app notifications are disabled.</p>";
-  return rows?.map(n => `<article class="notice-item">
-    <strong>${esc(require("./operations").noticeTitle(n))}</strong>
-    <time datetime="${n.at.toISOString()}">${n.at.toLocaleString(config.language, { timeZone: config.zone })}</time>
-    <p>${esc(n.message)}</p></article>`).join("") || "<p>No notifications yet.</p>";
+// Notifications: each row gets an icon for its kind (from its title), a short time ("3h ago",
+// full date on hover) and a dot while it's newer than what the person last opened.
+const noticeKinds = [
+  [/message/i, "chat", "blue"], [/booking/i, "Calendar", "violet"], [/dispute|overdue/i, "flag", "red"],
+  [/milestone|payment|funded|released|deposit/i, "wallet", "green"], [/credential/i, "shield", "green"],
+  [/proposal|offer|hired|selected|listing|project/i, "Projects", "violet"], [/drop/i, "close", "amber"],
+  [/announcement/i, "bell", "amber"], [/sign-in|deletion|locked/i, "lock", "amber"],
+];
+function noticeWhen(at, config) {
+  const mins = Math.floor((Date.now() - at) / 60000);
+  if (mins < 1) return "Just now";
+  if (mins < 60) return mins + "m ago";
+  if (mins < 24 * 60) return Math.floor(mins / 60) + "h ago";
+  if (mins < 48 * 60) return "Yesterday";
+  if (mins < 7 * 24 * 60) return Math.floor(mins / 1440) + "d ago";
+  return at.toLocaleDateString(config.language, { timeZone: config.zone, month: "short", day: "numeric", year: "numeric" });
+}
+const noticeNew = (n, seen) => !seen?.at || n.at > seen.at || (+n.at === +seen.at && String(n._id) > String(seen.id));
+function noticeRows(rows, config, esc, seen, role) {
+  if (!config.inApp) return '<p class="notice-empty">In-app notifications are turned off.</p>';
+  return rows?.map(n => {
+    const title = require("./operations").noticeTitle(n);
+    const [, glyph, tone] = noticeKinds.find(([pattern]) => pattern.test(title)) || [null, "bell", "gray"];
+    const fresh = noticeNew(n, seen);
+    const href = require("./operations").noticeLink(n, role);
+    const tag = href ? "a" : "article";
+    return `<${tag} class="notice-item${fresh ? " is-new" : ""}${href ? " is-link" : ""}"${href ? ` href="${esc(href)}"` : ""} data-notice="${n._id}">
+    <span class="notice-icon tone-${tone}" aria-hidden="true">${icon(glyph)}</span>
+    <div class="notice-body"><div class="notice-top"><strong>${esc(title)}</strong>
+      <time datetime="${n.at.toISOString()}" title="${esc(n.at.toLocaleString(config.language, { timeZone: config.zone, dateStyle: "medium", timeStyle: "short" }))}">${noticeWhen(n.at, config)}</time></div>
+      <p>${esc(n.message)}</p></div>${fresh ? '<span class="notice-dot" aria-label="New"></span>' : ""}</${tag}>`;
+  }).join("") || `<div class="notice-empty">${icon("bell")}<b>You're all caught up</b><p>Updates about your projects, escrow and messages appear here.</p></div>`;
+}
+// The inbox page groups rows by day: Today, Yesterday, then the date.
+function noticeGroups(rows, config, esc, seen, role) {
+  if (!config.inApp || !rows?.length) return noticeRows(rows, config, esc, seen, role);
+  const day = d => d.toLocaleDateString("en-CA", { timeZone: config.zone });
+  const today = day(new Date()), yesterday = day(new Date(Date.now() - 864e5));
+  const groups = new Map();
+  for (const n of rows) { const key = day(n.at); groups.set(key, [...(groups.get(key) || []), n]); }
+  return [...groups].map(([key, list]) => `<section class="notice-day"><h3>${key === today ? "Today" : key === yesterday ? "Yesterday" :
+    esc(list[0].at.toLocaleDateString(config.language, { timeZone: config.zone, weekday: "long", month: "long", day: "numeric" }))}</h3>
+    ${noticeRows(list, config, esc, seen, role)}</section>`).join("");
 }
 
 function pageContent(ctx) {
@@ -700,12 +738,15 @@ function pageContent(ctx) {
   }
   if (ctx.section === "notifications") {
     const { page, pages, rows } = ctx.inbox;
-    return `<section class="panel notice-inbox"><h2>All notifications</h2>
-      ${noticeRows(rows, ctx.config, ctx.esc)}
+    const seen = ctx.inbox.seen ?? ctx.user.noticesSeen;
+    const fresh = ctx.config.inApp ? rows.filter(n => noticeNew(n, seen)).length : 0;
+    return `<section class="panel notice-inbox"><div class="notice-head"><h2>All notifications</h2>
+        ${fresh ? `<span class="notice-count">${fresh} new</span>` : ""}</div>
+      ${noticeGroups(rows, ctx.config, ctx.esc, seen, ctx.user.role)}
       ${pages > 1 ? `<nav aria-label="Notification pages">
-        ${page > 1 ? `<a href="?page=${page - 1}">Previous</a>` : ""}
+        ${page > 1 ? `<a href="?page=${page - 1}">← Newer</a>` : "<span></span>"}
         <span>Page ${page} of ${pages}</span>
-        ${page < pages ? `<a href="?page=${page + 1}">Next</a>` : ""}
+        ${page < pages ? `<a href="?page=${page + 1}">Older →</a>` : "<span></span>"}
       </nav>` : ""}</section>`;
   }
   const workspaceUser = ctx.user.role === "freelancer" && userWorkspace();
