@@ -74,7 +74,16 @@ const summary = doc => ({
   badge: doc.status === "Verified" ? doc.badge || "" : "",
   status: doc.status === "Verified" && doc.expires && doc.expires <= new Date() ? "Expired" : doc.status,
   submitted: (doc.updatedAt || doc.createdAt)?.toISOString() || "",
+  ...(doc.status === "Verified" && { skills: shownSkills(doc.skills) }),
 });
+// The skills saved on a verified credential, as people read them ("Node.js", not "node.js").
+const shownSkills = list => (Array.isArray(list) ? list : []).map(s => require("./skill-catalog").pretty(s));
+// Verified credentials saved before skills were recorded get theirs worked out once (saveSkills).
+async function withSkills(docs) {
+  for (const doc of docs)
+    if (doc.status === "Verified" && !Array.isArray(doc.skills)) doc.skills = await saveSkills(doc).catch(() => []);
+  return docs;
+}
 // A verified, unexpired credential backs a public badge that opens the file a moderator checked.
 const locked = doc => doc.status === "Verified" && (!doc.expires || doc.expires > new Date());
 // Only a submission still waiting for review can have its file replaced. A reviewed one (verified,
@@ -86,8 +95,8 @@ async function publicDoc(viewer, doc) {
   const view = (await require("./market-privacy").profiles(mongoose.model("Job"), viewer, [doc.owner], { detail: true })).get(doc.owner);
   return !!view?.showCredentials;
 }
-const own = owner => Credential.find({ owner }).select("title kind format status expires badge createdAt updatedAt")
-  .sort({ createdAt: 1 }).limit(30).lean().then(docs => docs.map(summary));
+const own = owner => Credential.find({ owner }).select("title kind format status expires badge skills createdAt updatedAt")
+  .sort({ createdAt: 1 }).limit(30).lean().then(withSkills).then(docs => docs.map(summary));
 
 function install(app, authenticated, limit) {
   app.post("/dashboard/documents", authenticated, limit, async (req, res) => {
@@ -480,4 +489,4 @@ async function verifiedSkills(owners) {
   return out;
 }
 
-module.exports = { Credential, install, verified, panel, own, locked, removeOwner, migrateFiles, verifiedSkills, saveSkills };
+module.exports = { Credential, install, verified, panel, own, locked, removeOwner, migrateFiles, verifiedSkills, saveSkills, withSkills, shownSkills };

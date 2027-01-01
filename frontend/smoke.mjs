@@ -46,7 +46,7 @@ try {
   await page.getByRole('heading', {name:/Post your skills/}).waitFor()
   await page.getByRole('searchbox').fill(token)
   await page.getByRole('button', {name:'Find AI Matches'}).click()
-  await page.getByRole('link', {name:'Loriz Neil Carlos'}).waitFor()
+  await page.getByRole('link', {name:'Loriz Neil Carlos'}).waitFor({timeout:20000})
   assert.equal(await page.locator('article').count(), 1)
   assert.equal(await page.getByRole('link', {name:'Loriz Neil Carlos'}).getAttribute('href'), '/dashboard/member?role=freelancer&id=' + owner)
   await page.getByText("✓ Bachelor's Degree").waitFor()

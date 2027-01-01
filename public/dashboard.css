@@ -811,3 +811,5 @@ main, dialog { overflow-wrap:anywhere }
 
 /* Recommendation feedback: the print button alone, on the right above the cards. */
 .intro.rec-print { justify-content:flex-end; margin-bottom:12px }
+.vg-file-info dd.vg-file-skills { display:flex; flex-wrap:wrap; gap:6px; font-weight:600; font-size:12px }
+.vg-file-skills span { padding:4px 10px; border-radius:999px; background:#ecfdf5; color:#047857; border:1px solid #a7f3d0 }

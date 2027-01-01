@@ -108,7 +108,8 @@ const home = document.querySelector("section.vg-home");
 if (home) {
   const wirePopups = root => {
     for (const button of root.querySelectorAll("[data-open]"))
-      button.onclick = () => document.getElementById(button.dataset.open).showModal();
+      // A button inside a popup that opens another (View → Apply Now) swaps them, so they don't stack.
+      button.onclick = () => { const next = document.getElementById(button.dataset.open); button.closest("dialog")?.close(); next.showModal(); };
     for (const button of root.querySelectorAll("[data-close]"))
       button.onclick = () => button.closest("dialog").close();
   };

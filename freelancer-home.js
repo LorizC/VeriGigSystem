@@ -135,15 +135,17 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
     const ai = score ? aiTag({ key: gig, score, esc, need: list(job.skills || ""), have: skills,
       line: parts?.get(gig)?.fit ? `Fits your offering <b>${esc(parts.get(gig).fit)}</b>` : "Matched on your offering tags", parts: parts?.get(gig) && { ...parts.get(gig), ranking: true }, config,
       vote: voteOf(user.gigFeedback, gig), action: "/dashboard/gigs", fields: hidden("csrf", csrf) + hidden("gig", gig) + hidden("return", "/dashboard") }) : null;
+    const applyAction = config.requireCredential && !work.verified ? '<a class="vg-btn" href="/credentials">Verify to apply</a>' :
+      `<button type="button" class="vg-btn" data-open="${id}">Apply Now</button>`;
     return `<article class="vg-card vg-project">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2><p>${client(job)}${job.category ? " · " + esc(job.category) : ""}</p></div>
         <div class="vg-pill-row">${ai ? ai.tag : ""}<span class="vg-pill mint">Escrow Protected</span></div></div>
       ${ai ? ai.dialog : ""}
-      <p class="vg-brief">${esc(job.brief || "")}</p>
+      <p class="vg-brief is-short">${esc(job.brief || "")}</p>
       <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0,4).map(s => `<span class="vg-pill">${esc(s)}</span>`).join("")}</div>
         <b>${budget(job)} · ${count} Milestone${count === 1 ? "" : "s"}</b>
-        ${config.requireCredential && !work.verified ? '<a class="vg-btn" href="/credentials">Verify to apply</a>' :
-          `<button class="vg-btn" data-open="${id}">Apply Now</button>`}</div>
+        <button type="button" class="vg-btn light" data-open="view-${gig}">View</button>${applyAction}</div>
+      ${require("./freelancer-pages").projectCard(job, { esc, config }, clients.get(job.owner)?.name || "Private client", applyAction)}
       ${config.requireCredential && !work.verified ? "" : require("./freelancer-pages").applyCard(job, { csrf, esc, config }, clients.get(job.owner)?.name || "Private client", "/dashboard")}
     </article>`;
   }).join("");

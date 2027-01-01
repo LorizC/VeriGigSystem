@@ -28,8 +28,27 @@
     if (v.match(blocked)) return allowedMessage;
     return "";
   }
-  if (typeof module === "object" && module.exports) { module.exports = { descriptionProblem, titleProblem }; return; }
-  root.listingRules = { descriptionProblem, titleProblem };
+  // A milestone's tasks (Job Posting): one per line, optional, up to 8, each 3-120 characters with
+  // the same characters as titles, and no task listed twice.
+  const taskLines = value => String(value ?? "").split(/\r?\n/).map(t => t.trim()).filter(Boolean);
+  function tasksProblem(value, { max = 8 } = {}) {
+    const tasks = taskLines(value);
+    if (tasks.length > max) return `Keep it to ${max} tasks or fewer, one per line.`;
+    const seen = new Set();
+    for (const task of tasks) {
+      const short = task.length > 30 ? task.slice(0, 30) + "…" : task;
+      if (task.length < 3) return `Task “${short}” is too short: use at least 3 characters.`;
+      if (task.length > 120) return `Task “${short}” is too long: keep each task to 120 characters.`;
+      if (task.match(blocked)) return allowedMessage;
+      if (/(.)\1{4,}/u.test(task)) return `Task “${short}”: remove repeated characters.`;
+      const key = task.toLowerCase();
+      if (seen.has(key)) return `Task “${short}” is listed twice.`;
+      seen.add(key);
+    }
+    return "";
+  }
+  if (typeof module === "object" && module.exports) { module.exports = { descriptionProblem, titleProblem, tasksProblem, taskLines }; return; }
+  root.listingRules = { descriptionProblem, titleProblem, tasksProblem };
 
   // Live check for each description field on the page: a counter, the first problem under the
   // field once it has been left, and a blocked submit that keeps what was typed.
@@ -53,11 +72,14 @@
     error.id = (form.id || "form" + [...document.forms].indexOf(form)) + "-" + field.name + "-error";
     field.setAttribute("aria-describedby", error.id);
     let touched = !!field.value.trim();
+    const tasks = rules.kind === "tasks";
     function check(show = touched) {
       const length = field.value.trim().length;
-      count.textContent = `${length} / ${rules.max}`;
-      count.classList.toggle("over", length > rules.max || (show && length < rules.min));
-      const message = field.hasAttribute("data-optional") && !length ? "" : (rules.kind === "title" ? titleProblem : descriptionProblem)(field.value, rules);
+      // Tasks count lines, not characters: "2 / 8 tasks".
+      const lines = tasks ? taskLines(field.value).length : 0;
+      count.textContent = tasks ? `${lines} / ${rules.max} tasks` : `${length} / ${rules.max}`;
+      count.classList.toggle("over", tasks ? lines > rules.max : length > rules.max || (show && length < rules.min));
+      const message = tasks ? tasksProblem(field.value, rules) : field.hasAttribute("data-optional") && !length ? "" : (rules.kind === "title" ? titleProblem : descriptionProblem)(field.value, rules);
       field.setCustomValidity(message);
       const visible = show && message;
       error.textContent = visible ? message : "";
@@ -113,8 +135,12 @@
     form.addEventListener("invalid", event => { if (event.target === field) { touched = true; check(true); } }, true);
     check(touched);
   }
-  const start = (root = document) => root.querySelectorAll("[data-listing-rules]").forEach(field =>
-    attach(field, { kind: field.dataset.listingRules, min: Number(field.dataset.min) || 10, max: Number(field.dataset.max) || 600 }));
+  const start = (root = document) => root.querySelectorAll("[data-listing-rules]").forEach(field => {
+    if (field.closest(".vg-field-wrap") || field.closest("template")) return;
+    const kind = field.dataset.listingRules;
+    attach(field, { kind, min: Number(field.dataset.min) || 10, max: Number(field.dataset.max) || (kind === "tasks" ? 8 : 600) });
+  });
+  root.listingRules.start = start;
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", () => start()); else start();
   // Forms in a list that was filtered without a new page (freelancer.js).
   document.addEventListener("vg:list", event => start(event.target));

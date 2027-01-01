@@ -171,7 +171,7 @@
     if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
     event.preventDefault();
     if (!dialog) build();
-    const { name = "", format = "", size = "", from = "", about = "", kind = "" } = link.dataset;
+    const { name = "", format = "", size = "", from = "", about = "", kind = "", skills = "" } = link.dataset;
     const credential = kind === "credential";
     dialog.querySelector(".vg-file-format").textContent = format;
     dialog.querySelector("h2").textContent = name;
@@ -185,6 +185,15 @@
       if (!value) continue;
       const dt = document.createElement("dt"), dd = document.createElement("dd");
       dt.textContent = term; dd.textContent = value;
+      info.append(dt, dd);
+    }
+    // A verified credential's saved skills (the ones that count toward AI Match), as tags.
+    const tags = credential ? skills.split("|").filter(Boolean) : [];
+    if (tags.length) {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = "Skills it shows";
+      dd.className = "vg-file-skills";
+      for (const skill of tags) { const tag = document.createElement("span"); tag.textContent = skill; dd.append(tag); }
       info.append(dt, dd);
     }
     const preview = dialog.querySelector(".vg-file-preview");

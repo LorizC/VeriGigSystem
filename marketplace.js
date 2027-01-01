@@ -1,5 +1,5 @@
 const mongoose = require("mongoose");
-const { descriptionProblem, titleProblem } = require("./public/listing-rules");
+const { descriptionProblem, titleProblem, tasksProblem } = require("./public/listing-rules");
 const attachments = require("./attachments");
 const escrow = require("./escrow");
 const bookings = require("./bookings");
@@ -245,9 +245,8 @@ async function submit(req, res) {
     // Tasks: up to 8 a milestone, 3-120 characters each, with the same characters as titles.
     for (const [i, row] of rows.entries()) {
       row.tasks = row.tasks || [];
-      if (row.tasks.length > 8) return { error: `Milestone ${i + 1} has more than 8 tasks.` };
-      const bad = row.tasks.find(task => task.length < 3 || task.length > 120 || titleProblem(task));
-      if (bad) return { error: `Milestone ${i + 1} task “${bad.slice(0, 40)}”: use 3-120 letters, numbers and basic punctuation.` };
+      const problem = tasksProblem(row.tasks.join("\n"));
+      if (problem) return { error: `Milestone ${i + 1}: ${problem}` };
     }
     // Deadlines: days after the hire, 1-365, each no earlier than the one before.
     const dueDays = rows.map(row => row.due ? (/^[1-9]\d{0,2}$/.test(row.due) && +row.due <= 365 ? +row.due : NaN) : null);

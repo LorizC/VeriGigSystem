@@ -327,6 +327,13 @@ export default function CredentialsPage({ api }: { api?: AccountApi }) {
                           <span>{record.format}{record.submitted && ` · ${new Date(record.submitted).toLocaleDateString(undefined, { dateStyle: 'medium' })}`}</span>
                         </div>
                         {record.status === 'Verified' && <p className="text-[12px] text-muted">{record.badge ? <>Public badge: <b className="font-semibold-face font-semibold text-ink">✓ {record.badge}</b> · </> : null}Clients can open this file from your badge. Reviewed files can't be replaced.</p>}
+                        {record.status === 'Verified' && (record.skills?.length
+                          ? <div className="grid gap-1.5">
+                              <p className="text-[12px] text-muted">Skills it shows · these count toward your AI Match and clients see them on your badge</p>
+                              <ul className="flex flex-wrap gap-1.5" aria-label="Skills this credential shows">{record.skills.map(skill =>
+                                <li key={skill} className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[12px] font-semibold-face font-semibold text-emerald-700">{skill}</li>)}</ul>
+                            </div>
+                          : <p className="text-[12px] text-muted">No skills were recognised in this file, so it doesn't add to your AI Match.</p>)}
                         {(record.status === 'Rejected' || record.status === 'Expired') && <p className="text-[12px] text-muted">Reviewed files can't be replaced. Remove it and upload a new file to submit again.</p>}
                       </div>
                     </Row>

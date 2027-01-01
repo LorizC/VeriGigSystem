@@ -447,7 +447,7 @@ function talentCard(row, esc, currency, compact = false, booking = null, rate = 
     ${ai ? ai.dialog : ""}
     <p class="vg-trust">${starLine(stat)} · ${trustLine(stat)}</p>
     ${!compact && view.jobSkills ? `<div class="vg-tags vg-talent-tags">${list(view.jobSkills).slice(0, 6).map(s => pill(esc(s))).join("")}</div>` : ""}
-    ${!compact && own.length ? `<div class="vg-offer-list">${own.slice(0, 2).map(o => `<div class="vg-offer-mini">
+    ${!compact && own.length ? `<div class="vg-offer-list"${own.length > 2 ? ' data-more-list="2"' : ""}>${own.map(o => `<div class="vg-offer-mini">
       <div><b>${fp.offerButton(o, esc)}</b><small>${esc(o.category || "")} · ${esc(o.delivery || "")} · ${o.milestones || 1} ${o.milestones === 1 ? "milestone" : "milestones"}</small></div>
       <strong>From ${money(o.price, currency)}</strong>
       ${fp.offerButton(o, esc, '<span class="vg-btn light small">View</span>')}
@@ -455,7 +455,8 @@ function talentCard(row, esc, currency, compact = false, booking = null, rate = 
       ${fp.offerDetails(o, { esc, currency, by: `by ${esc(view.name)}${stat.verified ? " · ✓ Verified freelancer" : ""}`,
         credentials: view.showCredentials, owner: view.name,
         profile: `<a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a>`,
-        book: `<button type="button" class="vg-btn" data-offer-book="book-${view.id}" data-offering-pick="${o._id}">Book with Escrow</button>` })}`).join("")}</div>` : ""}
+        book: `<button type="button" class="vg-btn" data-offer-book="book-${view.id}" data-offering-pick="${o._id}">Book with Escrow</button>` })}`).join("")}
+      ${own.length > 2 ? `<button type="button" class="vg-btn light small vg-view-more" data-more-button aria-expanded="false">View more (${own.length - 2})</button>` : ""}</div>` : ""}
     <div class="vg-rowline vg-card-foot">
       <b>${row.from ? "From " + money(row.from, currency) : "Rate on request"}</b>
       <a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a>
@@ -528,8 +529,8 @@ function milestoneFields(ctx, job, locked) {
       <span class="vg-ms-amount"><i aria-hidden="true">${esc(symbol)}</i><input name="stepBudget" type="number" min="${config.minimumDeposit}" step="1" inputmode="numeric" placeholder="Amount" aria-label="Milestone ${index + 1} amount" value="${step.budget || ""}"${lock}></span>
       ${locked ? "" : `<button type="button" class="vg-ms-remove" data-ms-remove aria-label="Remove milestone ${index + 1}">×</button>`}
       <div class="vg-ms-plan">
-        <label class="vg-ms-tasks"><span>Tasks <small>one per line · up to 8</small></span>
-          <textarea name="stepTasks" rows="2" maxlength="1000" placeholder="e.g. Homepage layout&#10;Mobile version" aria-label="Milestone ${index + 1} tasks"${lock}>${esc((step.tasks || []).join("\n"))}</textarea></label>
+        <label class="vg-ms-tasks"><span>Tasks <small>one per line · up to 8 · 3-120 characters each</small></span>
+          <textarea name="stepTasks" rows="2" maxlength="1000" data-listing-rules="tasks" data-max="8" placeholder="e.g. Homepage layout&#10;Mobile version" aria-label="Milestone ${index + 1} tasks"${lock}>${esc((step.tasks || []).join("\n"))}</textarea></label>
         <label class="vg-ms-due"><span>Deadline <small>optional</small></span>
           <span class="vg-ms-due-field"><input name="stepDue" type="number" min="1" max="365" step="1" inputmode="numeric" placeholder="14" aria-label="Milestone ${index + 1} deadline in days after hire" value="${step.dueDays || ""}"${lock}><i>days after hire</i></span></label>
       </div>
@@ -902,6 +903,32 @@ function hireBlock(wallets, me, worker, view, esc) {
   return "";
 }
 
+// View on a proposal: the freelancer, their terms, the whole cover letter and the files they sent,
+// in a popup, so the proposal card only shows a short preview. Reject and Make an offer swap to
+// their own popups (public/dashboard.js).
+function proposalView(job, a, view, stat, { esc, currency, files }) {
+  const id = `proposal-${job._id}-${a.applicant}`;
+  const cur = job.currency || currency;
+  const sent = (a.files || []).map(f => files?.get(f)).filter(Boolean);
+  const name = view?.name || "Private freelancer";
+  return `<dialog class="vg-modal vg-card-form vg-project-view" id="${id}" aria-labelledby="${id}-title">
+    <div class="vg-form-head"><div><small>Proposal</small><h2 id="${id}-title">${esc(name)}</h2>
+      <p>${[`for ${esc(job.title)}`, stat?.verified ? "✓ Verified freelancer" : "Unverified", view?.city ? esc(view.city) : "", a.at ? "Sent " + ago(a.at) : ""].filter(Boolean).join(" · ")}</p></div>
+      <button type="button" class="vg-x" data-close aria-label="Close">×</button></div>
+    <div class="vg-deal">
+      <div><small>Their offer</small><b>${money(a.bid || job.budget, cur)}</b></div>
+      <div><small>Posted budget</small><b>${money(job.budget, cur)}</b></div>
+      <div><small>Delivery</small><b>${esc(a.timeline || "Not given")}</b></div>
+    </div>
+    ${stat ? `<section class="vg-pv-section"><h3>Track record</h3><p class="vg-trust">${trustLine(stat)}${stat.titles.length ? " · " + stat.titles.map(t => esc(t)).join(", ") : ""}</p></section>` : ""}
+    <section class="vg-pv-section"><h3>Cover letter</h3><p class="vg-pv-brief">${esc(a.pitch || "")}</p></section>
+    ${sent.length ? `<section class="vg-pv-section"><h3>Files</h3>${require("./attachments").links(sent, esc, { from: name, about: job.title })}</section>` : ""}
+    <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Close</button>
+      <button type="button" class="vg-btn light danger" data-open="reject-${job._id}-${a.applicant}">Reject</button>
+      <button type="button" class="vg-btn" data-open="offer-${job._id}-${a.applicant}">${a.offer?.state === "Pending" ? "Change offer" : "Make an offer"}</button></div>
+  </dialog>`;
+}
+
 function applicants(ctx) {
   const { esc, csrf, config, market, extra } = ctx;
   const currency = config.currency;
@@ -925,10 +952,11 @@ function applicants(ctx) {
         ${ai ? ai.dialog : ""}
         ${stat ? `<p class="vg-trust">${trustLine(stat)}${stat.titles.length ? " · " + stat.titles.map(t => esc(t)).join(", ") : ""}</p>` : ""}
         ${a.bid || a.timeline ? `<div class="vg-offer-terms">${a.bid ? `<span>Offer <b>${money(a.bid, job.currency || currency)}</b>${a.bid !== job.budget ? ` <small>(posted ${money(job.budget, job.currency || currency)})</small>` : ""}</span>` : ""}${a.timeline ? `<span>Delivery <b>${esc(a.timeline)}</b></span>` : ""}</div>` : ""}
-        <p class="vg-pitch">${esc(a.pitch)}</p>
-        ${require("./attachments").links((a.files || []).map(id => extra.files?.get(id)).filter(Boolean), esc, { from: view?.name || "Private freelancer", about: job.title })}
+        <p class="vg-pitch is-short">${esc(a.pitch)}</p>
+        ${(a.files || []).length ? `<p class="vg-hint vg-proposal-files">${a.files.length} ${a.files.length === 1 ? "file" : "files"} attached · open View to see ${a.files.length === 1 ? "it" : "them"}</p>` : ""}
         ${offerStatus(a, job, esc, currency)}
         <div class="vg-rowline vg-card-foot">
+          <button type="button" class="vg-btn light" data-open="proposal-${job._id}-${a.applicant}">View</button>
           ${view ? `<a class="vg-btn light" href="/dashboard/member?role=freelancer&amp;id=${view.id}">View profile</a><a class="vg-btn light" href="/dashboard/inbox?with=${view.id}">Message</a>` : ""}
           <button type="button" class="vg-btn light danger" data-open="reject-${job._id}-${a.applicant}">Reject</button>
           <button type="button" class="vg-btn light" data-open="offer-${job._id}-${a.applicant}">${a.offer?.state === "Pending" ? "Change offer" : "Make an offer"}</button>
@@ -936,6 +964,7 @@ function applicants(ctx) {
             ${hidden(esc, "csrf", csrf)}${hidden(esc, "action", "select")}${hidden(esc, "job", job._id)}${hidden(esc, "block", 0)}${hidden(esc, "worker", a.applicant)}
             <button class="vg-btn" data-confirm="Hire ${esc(view?.name || "this freelancer")} for “${esc(job.title)}”${a.offer?.state === "Accepted" ? ` at the agreed ${money(a.offer.amount, job.currency || currency)}` : ""}? This closes the listing to other proposals and opens its milestones in escrow.">${a.offer?.state === "Accepted" ? "Hire at " + money(a.offer.amount, job.currency || currency) : "Hire"}${index === 0 && open.length > 1 ? " · Top match" : ""}</button></form>`}
         </div>
+        ${proposalView(job, a, view, stat, { esc, currency, files: extra.files })}
         ${proposalDialogs(job, a, view, { esc, csrf, config })}</div>`; }).join("")}</div>
       ${rejected.length ? `<details class="vg-rejected"><summary>Rejected proposals (${rejected.length})</summary>
         ${rejected.map(({ a, view }) => `<div class="vg-line"><div><b>${view ? esc(view.name) : "Private freelancer"}</b>
@@ -1075,7 +1104,7 @@ function account(ctx, icon) {
           ${(extra.open || []).map(job => `<div class="vg-line"><div><b>${esc(job.title)}</b><small>${job.count} ${job.count === 1 ? "proposal" : "proposals"} · ${money(job.budget, job.currency || config.currency)} · Posted ${ago(job.createdAt)}</small></div>
             ${job.count ? `<a class="vg-link" href="/dashboard/applicants">Review</a>` : ""}</div>`).join("") ||
             '<p class="vg-empty">No open projects. Listings you post appear here and on your profile, so freelancers can apply from it.</p>'}
-          <p class="vg-hint">Freelancers see your open projects on your profile${extra.openCount > 4 ? " (the 4 newest)" : ""}.</p>
+          <p class="vg-hint">Freelancers see your open projects on your profile${extra.openCount > 20 ? " (the 20 newest)" : ""}.</p>
         </section>
         ${profile.historyPanel(market?.history, "client", esc, null, prefs)}
       </div>
@@ -1159,9 +1188,9 @@ async function publicData(Job, view, viewer, config = {}) {
     escrowSums(Job, view.id),
     Job.countDocuments({ owner: view.id, parent: null, invited: null }),
     Job.find({ owner: view.id, parent: null, invited: null, state: "Open", $or: [{ expires: null }, { expires: { $gt: now } }] })
-      .select("title category brief city skills budget currency milestones applications.applicant createdAt").sort({ createdAt: -1 }).limit(4).lean(),
+      .select("title category brief city skills budget currency milestones applications.applicant createdAt").sort({ createdAt: -1 }).limit(20).lean(),
   ]);
-  const openCount = open.length < 4 ? open.length : await Job.countDocuments({ owner: view.id, parent: null, invited: null, state: "Open",
+  const openCount = open.length < 20 ? open.length : await Job.countDocuments({ owner: view.id, parent: null, invited: null, state: "Open",
     $or: [{ expires: null }, { expires: { $gt: now } }] });
   // The viewing freelancer's skills are the tags of their live skill offerings.
   const mine = (await require("./offerings").skillTags([viewer.id])).get(String(viewer.id)) || "";
@@ -1217,9 +1246,10 @@ function publicProfile(ctx, icon, { view = ctx.market.member, preview = false } 
     </article>
     <div class="vg-columns">
       <div>
-        <section class="vg-card vg-open-projects" aria-labelledby="open-projects-title">
+        <section class="vg-card vg-open-projects" aria-labelledby="open-projects-title"${pub.open.length > 2 ? ' data-pager="2"' : ""}>
           <div class="vg-rowline vg-between"><h2 id="open-projects-title">Open projects</h2>${pub.openCount ? pill(pub.openCount + " hiring now", "blue") : ""}</div>
           ${pub.open.map(project).join("") || `<p class="vg-empty">${esc(first)} has no open projects right now. Send a message to ask about upcoming work.</p>`}
+          ${pub.open.length > 2 ? require("./freelancer-pages").pager(pub.open.length, 2, "Open project pages") : ""}
           ${pub.openCount > pub.open.length ? `<a class="vg-link" href="/dashboard/board">See all on Find Projects →</a>` : ""}
         </section>
         ${view.history ? profile.historyPanel(view.history, "client", esc, preview ? null : view.id, null, preview ? "/dashboard/preview" : "") : ""}

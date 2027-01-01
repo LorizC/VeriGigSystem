@@ -780,7 +780,9 @@
       total.className = "vg-ms-total " + (budget() && left === 0 ? "ok" : budget() ? "off" : "");
     };
     const addRow = () => {
-      rows.append(template.content.firstElementChild.cloneNode(true));
+      const row = template.content.firstElementChild.cloneNode(true);
+      rows.append(row);
+      window.listingRules?.start?.(row);
       renumber();
       if (autoSplit) spread();
     };
@@ -949,7 +951,8 @@
   const clamped = ".vg-pitch, .vg-offer > div > p, .vg-proposal > p, .vg-ms-controls h3 + p, .vg-deal-brief, .vg-project .vg-brief, .vg-bio, .vg-public .vg-review p";
   function addMore(root = document) {
     for (const el of root.querySelectorAll(clamped)) {
-      if (el.dataset.more || el.scrollHeight <= el.clientHeight + 2) continue;
+      // Cards with a View popup (.is-short) show the full text there instead.
+      if (el.dataset.more || el.matches(".is-short") || el.scrollHeight <= el.clientHeight + 2) continue;
       el.dataset.more = "1";
       const button = document.createElement("button");
       button.type = "button"; button.className = "vg-more"; button.textContent = "Show more";
@@ -1046,4 +1049,67 @@
     });
     addEventListener("hashchange", () => { const i = fromHash(); if (i >= 0) show(i, false, false); });
   }
+})();
+
+// Profile lists (skill offerings, a client's open projects), a few per page: Previous / Next switch pages without reloading, so the
+// offering popups keep working. Without this script every offering shows.
+(() => {
+  const setUp = (root = document) => { for (const card of root.querySelectorAll("[data-pager]")) {
+    if (card.dataset.paged) continue;
+    card.dataset.paged = "1";
+    const size = Number(card.dataset.pager) || 2;
+    const items = [...card.querySelectorAll(":scope > .vg-offer, :scope > .vg-project, :scope > .vg-offer-mini")];
+    const pages = Math.ceil(items.length / size);
+    const label = card.querySelector("[data-page-label]"), prev = card.querySelector("[data-page-prev]"), next = card.querySelector("[data-page-next]");
+    let page = 0;
+    const show = (to, scroll) => {
+      page = Math.max(0, Math.min(pages - 1, to));
+      items.forEach((item, i) => {
+        const on = Math.floor(i / size) === page;
+        item.hidden = !on;
+        if (on && scroll) { item.classList.remove("is-paging"); void item.offsetWidth; item.classList.add("is-paging"); }
+      });
+      if (label) label.textContent = `Page ${page + 1} of ${pages}`;
+      if (prev) prev.disabled = page === 0;
+      if (next) next.disabled = page === pages - 1;
+      if (scroll && card.getBoundingClientRect().top < 70) card.scrollIntoView({ block: "start", behavior: "smooth" });
+    };
+    prev?.addEventListener("click", () => show(page - 1, true));
+    next?.addEventListener("click", () => show(page + 1, true));
+    show(0);
+  } };
+  setUp();
+  // Lists filtered without a new page (Find Talent, Find Client Projects).
+  document.addEventListener("vg:list", event => setUp(event.target));
+})();
+
+// View more: a list that starts with a few items and shows the next few on each click, until all
+// are listed, then Show less folds it back (a freelancer's offerings on Find Talent).
+(() => {
+  const setUp = (root = document) => { for (const list of root.querySelectorAll("[data-more-list]")) {
+    if (list.dataset.moreReady) continue;
+    list.dataset.moreReady = "1";
+    const step = Number(list.dataset.moreList) || 2;
+    const items = [...list.querySelectorAll(":scope > .vg-offer-mini, :scope > .vg-offer, :scope > .vg-project")];
+    const button = list.querySelector("[data-more-button]");
+    let shown = step;
+    const render = reveal => {
+      items.forEach((item, i) => {
+        const on = i < shown, was = !item.hidden;
+        item.hidden = !on;
+        if (on && !was && reveal) { item.classList.remove("is-paging"); void item.offsetWidth; item.classList.add("is-paging"); }
+      });
+      if (!button) return;
+      const left = items.length - shown;
+      button.textContent = left > 0 ? `View more (${left})` : "Show less";
+      button.setAttribute("aria-expanded", String(left <= 0));
+    };
+    button?.addEventListener("click", () => {
+      if (shown >= items.length) { shown = step; render(false); list.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+      else { shown = Math.min(items.length, shown + step); render(true); }
+    });
+    render(false);
+  } };
+  setUp();
+  document.addEventListener("vg:list", event => setUp(event.target));
 })();
