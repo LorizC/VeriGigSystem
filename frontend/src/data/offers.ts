@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 export type Offer = {
   id: string; owner: string; name: string; initials: string; city: string; title: string; description: string
   price: number; delivery: string; days: number | null; milestones: number; category: string
-  credential: string; rating: number | null; reviews: number; bookable: boolean
+  credential: string; rating: number | null; reviews: number; bookable: boolean; related?: boolean
   // AI match (0-100) to the search, or to a signed-in client's open projects; null with nothing to match.
   match: number | null
 }

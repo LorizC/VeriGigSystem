@@ -833,7 +833,7 @@ function board(ctx, icon) {
     return `<article class="vg-card vg-project">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
         <p>${view ? privacy.link(view, esc) : "Private client"}${job.category ? " · " + esc(job.category) : ""}${job.city ? " · " + esc(job.city) : " · Remote"} · Posted ${ago(job.createdAt)}</p></div>
-        <div class="vg-pill-row">${ai ? ai.tag : ""}${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div></div>
+        <div class="vg-pill-row">${b.related?.has(id) ? `<span class="vg-pill vg-related" title="Doesn't name your search words, but its title and description are about the same kind of work">≈ Related to your search</span>` : ""}${ai ? ai.tag : ""}${b.local.has(id) ? pill("In your city", "blue") : ""}${job.prefund?.state === "Held" ? pill("✓ Escrow Prefunded", "mint") : ""}${steps > 1 ? pill(`Milestone Protected · ${steps}`, "blue") : ""}${job.prefund?.state !== "Held" && steps < 2 ? `<span class="vg-pill" title="The client deposits into escrow after hiring, before work starts.">Escrow on hire</span>` : ""}</div></div>
       ${ai ? ai.dialog : ""}
       <p class="vg-brief">${esc(job.brief || "")}</p>
       <div class="vg-rowline"><div class="vg-tags">${shown.map(s => pill(esc(s))).join("")}
@@ -854,7 +854,7 @@ function board(ctx, icon) {
     ${intro("Find Client Projects", "Projects posted by clients, ranked by AI Match: your skill offering tags, what your offerings describe, and the skills on your verified credentials.", "",
       b.matched ? "" : `<a class="vg-pill gold" href="/dashboard/skills">Add skill tags to your skill offerings to get AI matches →</a>`)}
     <form class="vg-card vg-search" id="board-filters" action="/dashboard/board" role="search">
-      <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search projects by skill, keyword, or title (e.g. website, React, Figma)…" value="${esc(market.search)}">
+      <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search by skill, title or what you do (e.g. React, online store, logo for a bakery)…" value="${esc(market.search)}">
       <button class="vg-btn">Search with AI</button>
     </form>
     <div class="vg-chips" role="group" aria-label="Category">${[["", "Best AI Match"], ...list(config.categories).map(c => [c, c])].map(([val, label]) =>

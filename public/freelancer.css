@@ -1622,3 +1622,5 @@ button.vg-task:hover { background:#f1efe9 }
 .vg-ai-part-bar span { display:block; height:100%; border-radius:inherit; background:#4f46e5 }
 .vg-ai-part-note { color:var(--muted, #6b6b76); font-size:12px; line-height:1.4 }
 .vg-ai-part-foot { margin:6px 0 0; color:var(--muted, #6b6b76); font-size:12px; line-height:1.45 }
+/* A search result found by meaning rather than by its words (semantic-match.js related). */
+.vg-pill.vg-related { background:#f4f2ff; color:#5b21b6; border:1px dashed #c4b5fd }

@@ -605,6 +605,18 @@ async function testPrefund(jobs, client, freelancer, tag, as, owner) {
   assert.match(clientEscrow, /Tasks · 1 of 2 done/);
   assert.doesNotMatch(clientEscrow, /action="\/dashboard\/milestone-task"/);
   await jobs.deleteMany({ $or: [{ _id: plannedJob._id }, { parent: String(plannedJob._id) }] });
+  // Find Client Projects searches by meaning as well as words: a project about the same kind of work is
+  // listed (after word matches) and marked as related.
+  const { insertedId: candles } = await jobs.insertOne({ owner: String(owner._id), title: "Handmade candle storefront " + tag, skills: "Shopify", budget: 6000,
+    brief: "An online store for my handmade candle business with checkout and delivery options.", category: "Tech & Web", state: "Open", applications: [], milestones: [], createdAt: new Date() });
+  try {
+    as(freelancer);
+    const meaningBoard = await request("/dashboard/board?q=" + encodeURIComponent("sell scented wax products on the internet"));
+    assert.match(meaningBoard, new RegExp("≈ Related to your search[\\s\\S]*?Handmade candle storefront " + tag));
+    const wordBoard = await request("/dashboard/board?q=" + encodeURIComponent("candle storefront " + tag));
+    assert.ok(wordBoard.includes("Handmade candle storefront " + tag) && !/Related to your search<\/span>[^]*?Handmade candle storefront/.test(wordBoard.split("Handmade candle storefront")[0] + "Handmade candle storefront"));
+    as(client);
+  } finally { await jobs.deleteOne({ _id: candles }); }
   const fixture = (name, extra = {}) => ({ owner: String(owner._id), title: name + " " + title, skills: "CSS", budget: 6000, brief: name,
     state: "Open", applications: [], milestones: [], createdAt: new Date(), ...extra });
   const held = { prefund: { amount: 6000, at: new Date(), state: "Held" } };
@@ -934,8 +946,11 @@ async function testSettings(email, password) {
       const publicList = async () => JSON.parse(await request("/api/public-offerings?q=three%20page%20business"));
       const listed = (await publicList()).offerings.find(o => o.owner === worker);
       assert.ok(listed && listed.credential === "Course Completion" && !("email" in listed));
-      // AI match: a search naming a skill the offering covers scores it; a search naming none doesn't.
-      assert.equal(listed.match, null);
+      // AI match: a search naming a skill the offering covers scores it; one naming none is scored by meaning.
+      assert.ok(typeof listed.match === "number" && listed.match > 0 && !listed.related);
+      // A search by meaning finds the offering without its words, marked as related.
+      const byMeaning = JSON.parse(await request("/api/public-offerings?q=" + encodeURIComponent("site for my bakery"))).offerings.find(o => o.owner === worker);
+      assert.ok(byMeaning && byMeaning.related === true, JSON.stringify(byMeaning));
       const matched = JSON.parse(await request("/api/public-offerings?q=react%20three%20page")).offerings.find(o => o.owner === worker);
       assert.equal(matched.match, 100);
       assert.equal(JSON.parse(await request("/api/public-offerings?q=react%20three%20page")).matchedOn, "search");

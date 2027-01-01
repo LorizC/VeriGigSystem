@@ -125,6 +125,21 @@ async function best(needs, haves) {
   });
 }
 
+// Search by meaning: how closely each text relates to a search, as raw cosine similarity, and which
+// texts count as related. Short searches score lower than full descriptions, so a text counts when it
+// reaches FLOOR and sits within MARGIN of the best score for that search. Null when the model isn't available.
+const FLOOR = 0.22, MARGIN = 0.06;
+async function related(query, texts) {
+  const q = clean(query);
+  if (!q || !texts.length) return null;
+  const vectors = await embed([q, ...texts]);
+  if (!vectors || !vectors[0]) return null;
+  const scores = vectors.slice(1).map(v => v ? cosine(vectors[0], v) : 0);
+  const best = Math.max(...scores);
+  const cut = Math.max(FLOOR, best - MARGIN);
+  return { scores, keep: scores.map(value => value >= cut) };
+}
+
 // AI Match from the skill-tag score and the meaning score (both 0-1). Without a meaning score the
 // skill score stands alone.
 function blend(skill, meaning, weight) {
@@ -139,4 +154,4 @@ const offeringText = offering => [offering.title, offering.category, offering.de
 
 const status = () => off() ? "off" : failed ? "unavailable" : loading ? "on" : "idle";
 
-module.exports = { embed, best, blend, jobText, offeringText, status, model: MODEL };
+module.exports = { embed, best, related, blend, jobText, offeringText, status, model: MODEL };

@@ -37,14 +37,26 @@ async function load(config, { q = "", category = "", projects = [] } = {}) {
   const now = new Date();
   const filter = { state: "Live" };
   if (category) filter.category = category;
+  // A search matches by words (title, description, category, skills or the freelancer's name) and by
+  // meaning (semantic-match.js): offerings about the same kind of work count as related.
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 6);
-  if (terms.length) filter.$and = await Promise.all(terms.map(async term => {
-    const re = new RegExp(escape(term), "i");
-    const named = await mongoose.model("User").find({ role: "freelancer", name: re }).select("_id").limit(200).lean();
-    return { $or: [{ title: re }, { description: re }, { category: re }, { owner: { $in: named.map(u => String(u._id)) } }] };
-  }));
+  const named = new Set();
+  for (const term of terms) for (const u of await mongoose.model("User").find({ role: "freelancer", name: new RegExp(escape(term), "i") }).select("_id").limit(200).lean())
+    named.add(String(u._id) + ":" + term);
   // The plain landing list also counts every listable offering per category, so it reads more rows.
-  const rows = await Offering.find(filter).sort({ views: -1, updatedAt: -1 }).limit(plain ? 2000 : 240).lean();
+  let rows = await Offering.find(filter).sort({ views: -1, updatedAt: -1 }).limit(plain || q ? 2000 : 240).lean();
+  const searched = new Map();
+  if (terms.length) {
+    const hay = row => [row.title, row.description, row.category, row.skills].join(" ").toLowerCase();
+    const semantic = require("./semantic-match");
+    const meaning = await semantic.related(q, rows.map(semantic.offeringText));
+    rows.forEach((row, index) => {
+      const hit = terms.every(term => hay(row).includes(term) || named.has(row.owner + ":" + term));
+      const related = !hit && !!meaning?.keep[index];
+      if (hit || related) searched.set(row, { hit, related, meaning: meaning ? meaning.scores[index] : null });
+    });
+    rows = rows.filter(row => searched.has(row));
+  }
   const owners = [...new Set(rows.map(r => r.owner))].filter(id => mongoose.isObjectIdOrHexString(id));
   const [people, docs, ratings] = await Promise.all([
     mongoose.model("User").find({ _id: { $in: owners }, role: "freelancer", suspended: { $ne: true } })
@@ -72,7 +84,11 @@ async function load(config, { q = "", category = "", projects = [] } = {}) {
     counts[shown] = (counts[shown] || 0) + 1;
     // The offering's own skill tags (offerings.js), plus skills named in its text.
     const have = [...new Set([...tags(row.skills), ...skillsIn(row.title + " " + (row.description || ""))])];
-    const match = wanted.length ? (q ? score(wanted.flat(), have) : Math.max(...wanted.map(need => score(need, have)))) : null;
+    const found = searched.get(row);
+    // A search's AI match: the skills it names against the offering's, or how close in meaning it is.
+    const near = found?.meaning == null ? null : Math.round(100 * Math.max(0, Math.min(1, (found.meaning - 0.1) / 0.35)));
+    const match = q ? Math.max(wanted.length ? score(wanted.flat(), have) : 0, near ?? 0) || (wanted.length ? 0 : null)
+      : wanted.length ? Math.max(...wanted.map(need => score(need, have))) : null;
     offerings.push({
       id: String(row._id), owner: row.owner, name, initials: initials(prefs.name ? person.name : ""),
       city: prefs.city ? person.city || "" : "", title: row.title, description: row.description,
@@ -80,11 +96,13 @@ async function load(config, { q = "", category = "", projects = [] } = {}) {
       category: shown, skills: list(row.skills || ""),
       credential: doc.badge || doc.title || "Verified credential",
       rating: rating ? Math.round(rating.stars * 10) / 10 : null, reviews: rating?.count || 0,
-      bookable: !!person.bookable, match,
+      bookable: !!person.bookable, match, ...(found?.related && { related: true }), ...(found && { hit: found.hit }),
     });
   }
-  // Best AI match first; with nothing to match against, the best rated first.
-  offerings.sort((a, b) => (b.match ?? -1) - (a.match ?? -1) || (b.rating ?? 0) - (a.rating ?? 0) || b.reviews - a.reviews);
+  // A search lists offerings naming its words first, then related ones; otherwise best AI match first,
+  // and with nothing to match against, the best rated first.
+  offerings.sort((a, b) => (q ? Number(!!b.hit) - Number(!!a.hit) : 0) || (b.match ?? -1) - (a.match ?? -1) || (b.rating ?? 0) - (a.rating ?? 0) || b.reviews - a.reviews);
+  for (const o of offerings) delete o.hit;
   offerings.length = Math.min(offerings.length, 60);
   const body = { categories, currency: config.currency, offerings, counts, total: Object.values(counts).reduce((a, b) => a + b, 0),
     matchedOn: q ? "search" : wanted.length ? "projects" : null };

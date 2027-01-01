@@ -347,12 +347,30 @@ async function talentList(Job, user, { projects = [], q = "", category = "", ver
     if (category && !row.offerings.some(o => o.category === category)) return false;
     if (price && !(row.from >= ranges[price][0] && row.from < ranges[price][1])) return false;
     if (local && !row.local) return false;
-    if (needle) {
-      const haystack = [row.view.name, row.view.headline, row.view.jobSkills, ...row.offerings.map(o => o.title + " " + o.category)].join(" ").toLowerCase();
-      if (!haystack.includes(needle)) return false;
-    }
     return true;
   });
+  // A search matches by words (name, headline, skills, offering titles and descriptions) and by meaning
+  // (semantic-match.js): freelancers whose offerings are about the same kind of work count as related.
+  if (needle) {
+    const words = needle.split(/\s+/).filter(Boolean);
+    const hay = row => [row.view.name, row.view.headline, row.view.jobSkills, ...row.offerings.map(o => [o.title, o.category, o.description, o.skills].join(" "))].join(" ").toLowerCase();
+    for (const row of rows) row.hit = words.every(word => hay(row).includes(word));
+    const semantic = require("./semantic-match");
+    // Each freelancer is compared on their best offering (or their headline, without offerings).
+    const texts = rows.map(row => row.offerings.length ? row.offerings.map(semantic.offeringText) : [[row.view.headline, row.view.jobSkills].filter(Boolean).join(". ")]);
+    const flat = texts.flat();
+    const meaning = await semantic.related(q, flat);
+    let at = 0;
+    for (const [index, row] of rows.entries()) {
+      const mine = texts[index].map((_, i) => at + i); at += texts[index].length;
+      row.meaning = meaning ? Math.max(...mine.map(i => meaning.scores[i])) : 0;
+      row.related = !row.hit && !!meaning && mine.some(i => meaning.keep[i]);
+    }
+    // Among related results, verified credentials and ratings nudge the order, as trust does elsewhere.
+    const relevance = row => row.meaning + (row.stat.verified ? 0.05 : 0) + (row.stat.stars || 0) / 5 * 0.03;
+    return rows.filter(row => row.hit || row.related).sort((a, b) => Number(b.hit) - Number(a.hit) ||
+      (a.hit ? b.match - a.match : relevance(b) - relevance(a)) || b.stat.verified - a.stat.verified || b.stat.stars - a.stat.stars);
+  }
   // Best skill match first, then verified, then rating, then local.
   return rows.sort((a, b) => b.match - a.match || b.stat.verified - a.stat.verified || b.stat.stars - a.stat.stars ||
     Number(b.local) - Number(a.local) || a.view.name.localeCompare(b.view.name));
@@ -425,7 +443,7 @@ function talentCard(row, esc, currency, compact = false, booking = null, rate = 
     <div class="vg-rowline">${avatar("", view.name, esc)}
       <div class="vg-grow"><h2>${privacy.link(view, esc)}</h2>
         <p>${esc(view.headline || (view.jobSkills ? list(view.jobSkills).slice(0, 3).join(" · ") : "Freelancer"))}${view.city ? " · " + esc(view.city) : ""}</p></div>
-      <div class="vg-pill-row">${ai ? ai.tag : ""}${stat.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div></div>
+      <div class="vg-pill-row">${row.related ? `<span class="vg-pill vg-related" title="Doesn't name your search words, but their offerings are about the same kind of work">≈ Related to your search</span>` : ""}${ai ? ai.tag : ""}${stat.verified ? pill("✓ Verified", "mint") : pill("Unverified", "gold")}</div></div>
     ${ai ? ai.dialog : ""}
     <p class="vg-trust">${starLine(stat)} · ${trustLine(stat)}</p>
     ${!compact && view.jobSkills ? `<div class="vg-tags vg-talent-tags">${list(view.jobSkills).slice(0, 6).map(s => pill(esc(s))).join("")}</div>` : ""}
@@ -723,7 +741,7 @@ function talent(ctx) {
     ${intro("Find Verified Talent", "Freelancers who accept direct bookings, ranked by AI Match against your open projects: required skills, what their offerings describe, and the skills on their verified credentials.", "",
       pill(`${extra.total} ${extra.total === 1 ? "freelancer" : "freelancers"} available`, "violet"))}
     <form class="vg-card vg-search" id="talent-filters" action="/dashboard/talent" role="search">
-      <input type="search" name="q" maxlength="60" aria-label="Search talent" placeholder="Search by skill, service or name (e.g. React, logo design, Figma)…" value="${esc(f.q)}">
+      <input type="search" name="q" maxlength="60" aria-label="Search talent" placeholder="Search by skill, service, name or what you need (e.g. React, logo for my bakery)…" value="${esc(f.q)}">
       <button class="vg-btn">Search</button>
     </form>
     <div class="vg-chips" role="group" aria-label="Category">${[["", "Best AI Match"], ...list(config.categories).map(c => [c, c])].map(([val, label]) =>

@@ -571,14 +571,29 @@ async function load(user, section, query, config, session) {
   const stage = section === "contracts" && !escrowOnly && typeof query.stage === "string" && Object.hasOwn(work.stages, query.stage) ? query.stage : "";
   if (stage) filter.state = { $in: work.stages[stage] };
   if (stage === "rate") filter[client ? "rating" : "clientRating"] = null;
-  const search = section === "board" || section === "contracts" && !escrowOnly ? work.searchFilter(filter, query.q, ["title","skills"]) : "";
+  const meaningSearch = section === "board" && !client;
+  const search = section === "board" && !meaningSearch || section === "contracts" && !escrowOnly ? work.searchFilter(filter, query.q, ["title","skills"])
+    : meaningSearch && typeof query.q === "string" ? query.q.trim().slice(0, 60) : "";
   const board = section === "board" && !client ? await boardFilters(filter, user, query, config) : null;
+  // Find Client Projects searches by words and by meaning (semantic-match.js): projects naming the
+  // search come first, then ones whose title and description relate to it, marked as related.
+  let ordered = null;
+  if (meaningSearch && search) {
+    const found = await searchByMeaning(filter, search);
+    ordered = found.ids;
+    if (board) board.related = found.related;
+  }
   const page = typeof query.page === "string" && /^[1-9]\d{0,4}$/.test(query.page) ? Number(query.page) : 1;
   const sort = ["rate", "finished"].includes(stage) ? { updatedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
   // The Escrow page (freelancer and client) groups every active milestone into projects and pages between projects itself,
   // so it takes all of them (newest activity first) instead of one page of ten.
   const grouped = escrowOnly;
-  const rows = grouped
+  let rows;
+  if (ordered) {
+    const slice = ordered.slice((page - 1) * 10, page * 10 + 1);
+    const found = new Map((await Job.find({ _id: { $in: slice } }).select("-chain.raw").lean()).map(row => [String(row._id), row]));
+    rows = slice.map(id => found.get(id)).filter(Boolean);
+  } else rows = grouped
     ? await Job.find(filter).select("-chain.raw").sort({ updatedAt: -1, _id: -1 }).limit(200).lean()
     : await Job.find(filter).select("-chain.raw").sort(sort).skip((page - 1) * 10).limit(11).lean();
   const more = !grouped && rows.length > 10;
@@ -590,6 +605,22 @@ async function load(user, section, query, config, session) {
   const suggestions = section === "board" && config.recommendations ? await matches(user, config) : [];
   const files = section === "contracts" ? new Map((await require("./attachments").describe(rows.flatMap(r => [...(r.deliveryFiles || []), ...(r.dispute?.clientFiles || []), ...(r.dispute?.workerFiles || [])]))).map(f => [f.id, f])) : null;
   return { rows, suggestions, profiles, names: new Map(people.map(p => [String(p._id), p.name])), more, page, search, pending, stage, board, escrowOnly, files };
+}
+
+// A Find Projects search: the ids of matching open projects, best first. Projects whose title, skills,
+// category or description contain the words come first (newest first), then projects related by meaning
+// (closest first). `related` holds the ones found by meaning only.
+async function searchByMeaning(filter, text) {
+  const candidates = await Job.find(filter).select("title category brief skills").sort({ createdAt: -1, _id: -1 }).limit(500).lean();
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  const hay = job => [job.title, job.skills, job.category, job.brief].join(" ").toLowerCase();
+  const hits = candidates.filter(job => words.every(word => hay(job).includes(word)));
+  const semantic = require("./semantic-match");
+  const meaning = await semantic.related(text, candidates.map(semantic.jobText));
+  const hitIds = new Set(hits.map(job => String(job._id)));
+  const near = meaning ? candidates.map((job, index) => ({ id: String(job._id), score: meaning.scores[index], keep: meaning.keep[index] }))
+    .filter(row => row.keep && !hitIds.has(row.id)).sort((a, b) => b.score - a.score) : [];
+  return { ids: [...hitIds, ...near.map(row => row.id)], related: new Set(near.map(row => row.id)) };
 }
 
 // Find Projects filters: category, AI match score, budget ranges and saved projects.
