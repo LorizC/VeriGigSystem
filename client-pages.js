@@ -129,11 +129,11 @@ async function escrowSums(Job, owner) {
 // Every top-level project the client owns, with its milestones and a derived status.
 async function projects(Job, user) {
   const rows = await Job.find({ owner: user.id, parent: null })
-    .select("title state skills currency budget category city brief milestones applications worker invited bookingType starts rating chain prefund createdAt updatedAt hiredAt offering drop clientRating")
+    .select("title state skills currency budget category city brief milestones applications worker invited bookingType starts rating chain prefund createdAt updatedAt hiredAt offering drop clientRating expires")
     .sort({ updatedAt: -1, _id: -1 }).limit(300).lean();
   const parents = rows.filter(row => row.state === "Assigned").map(row => String(row._id));
   const children = parents.length ? await Job.find({ parent: { $in: parents } })
-    .select("parent title state budget rating chain").sort({ _id: 1 }).lean() : [];
+    .select("parent title state budget rating chain tasks due").sort({ _id: 1 }).lean() : [];
   const byParent = new Map();
   for (const child of children) (byParent.get(child.parent) || byParent.set(child.parent, []).get(child.parent)).push(child);
   for (const row of rows) {
@@ -653,6 +653,14 @@ function activeSlide(job, esc, currency, names) {
   </article>`;
 }
 
+// A project's category and skill tags, as pills: the category first (violet), then up to `max` skills.
+function projectTags(job, esc, max = 6) {
+  const skills = String(job.skills || "").split(",").map(x => x.trim()).filter(Boolean);
+  const more = skills.length > max ? `<small>+${skills.length - max} more</small>` : "";
+  return (job.category ? `<span class="vg-pill violet vg-cat-pill">${esc(job.category)}</span>` : "") +
+    skills.slice(0, max).map(x => `<span class="vg-pill">${esc(x)}</span>`).join("") + more;
+}
+
 // A compact project card for the dashboard's My Projects feed.
 function myProject(job, esc, currency, names) {
   const est = require("./estimate");
@@ -660,16 +668,17 @@ function myProject(job, esc, currency, names) {
   const who = names.get(job.worker || job.invited)?.name;
   const count = job.milestones?.length || 1;
   const apps = job.applications || [];
-  const link = job.state === "Open" ? (apps.length ? ["/dashboard/applicants", `Review ${apps.length} ${apps.length === 1 ? "proposal" : "proposals"}`] : ["/dashboard/postings?status=open", "View listing"])
+  const link = job.state === "Open" ? (apps.length ? [`/dashboard/applicants#job-${job._id}`, `Review ${apps.length} ${apps.length === 1 ? "proposal" : "proposals"}`] : ["/dashboard/postings?status=open", "View listing"])
     : job.group === "progress" ? ["/dashboard/contracts", "View in Escrow"]
     : ["/dashboard/postings" + (job.group ? "?status=" + job.group : ""), "View project"];
   const due = job.estimate ? `<p class="vg-due">${job.estimate.starts && !job.estimate.due ? "Starts " + est.format(job.estimate.starts) : "Est. delivery " + est.format(job.estimate.due)}${job.estimate.text ? " · " + esc(job.estimate.text) : ""}</p>` : "";
   return `<article class="vg-card vg-project vg-my-project">
     <div class="vg-rowline"><div><h2 title="${esc(job.title)}">${esc(job.title)}</h2>
-      <p>${who ? "Freelancer: " + esc(who) : job.state === "Open" ? "Open for proposals · posted " + ago(job.createdAt) : esc(job.category || "Project")}${job.category && who ? " · " + esc(job.category) : ""}</p></div>
+      <p>${who ? "Freelancer: " + esc(who) : job.state === "Open" ? "Open for proposals · posted " + ago(job.createdAt) : "Posted " + ago(job.createdAt)}</p></div>
       ${pill(esc(job.label), tone)}</div>
     ${due}
-    <div class="vg-rowline"><div class="vg-tags">${String(job.skills || "").split(",").map(x => x.trim()).filter(Boolean).slice(0, 4).map(s => `<span class="vg-pill">${esc(s)}</span>`).join("")}</div>
+    ${job.category || job.skills ? `<div class="vg-tags vg-my-tags">${projectTags(job, esc)}</div>` : ""}
+    <div class="vg-rowline">
       <b>${money(job.budget, job.currency || currency)} · ${count} Milestone${count === 1 ? "" : "s"}</b>
       <a class="vg-btn${job.group === "progress" || apps.length ? "" : " light"}" href="${link[0]}">${link[1]}</a></div>
   </article>`;
@@ -684,7 +693,7 @@ function home(ctx) {
   const [previous, current] = months.map(m => m.total);
   const change = previous ? Math.round((current - previous) / previous * 100) : null;
   const first = (user.firstName || user.name || "").trim().split(/\s+/)[0];
-  const reviewRows = open.filter(job => job.applications.length).slice(0, 4).map(job => `<a class="vg-line" href="/dashboard/applicants">
+  const reviewRows = open.filter(job => job.applications.length).slice(0, 4).map(job => `<a class="vg-line" href="/dashboard/applicants#job-${job._id}">
       <div><b>${esc(job.title)}</b><small>Posted ${ago(job.createdAt)} · ${money(job.budget, job.currency || currency)}</small></div>
       ${pill(job.applications.length + (job.applications.length === 1 ? " proposal" : " proposals"), "violet")}</a>`).join("");
   return `<section class="vg-home vg-page vg-client">
@@ -787,13 +796,13 @@ function postings(ctx) {
   const remove = job => `<form method="post" action="/dashboard/jobs">${hidden(esc, "csrf", csrf)}${hidden(esc, "action", "delete")}${hidden(esc, "job", job._id)}
       <button class="vg-btn light danger" data-confirm="Delete “${esc(job.title)}”? ${job.applications.length ? `The ${job.applications.length === 1 ? "freelancer who applied is" : job.applications.length + " freelancers who applied are"} notified and their proposals are removed. ` : ""}This can't be undone.">Delete</button></form>`;
   const listingTools = job => job.state === "Open" && unhired(job)
-    ? `<a class="vg-btn light" href="/dashboard/job-posting?edit=${job._id}#job-form">Edit</a>
+    ? `<a class="vg-btn light" href="/dashboard/job-posting?edit=${job._id}#job-form">Edit listing</a>
       <form method="post" action="/dashboard/jobs">${hidden(esc, "csrf", csrf)}${hidden(esc, "action", "close")}${hidden(esc, "job", job._id)}
-        <button class="vg-btn light" data-confirm="Close “${esc(job.title)}”? Freelancers will no longer see it or send proposals.">Close</button></form>${remove(job)}`
+        <button class="vg-btn light" data-confirm="Close “${esc(job.title)}”? Freelancers will no longer see it or send proposals.">Close listing</button></form>`
     : ["Closed", "Expired"].includes(job.state) && unhired(job) ? remove(job) : "";
   const action = job => {
-    if (job.state === "Open") return listingTools(job) + (job.applications.length
-      ? `<a class="vg-btn" href="/dashboard/applicants">Review ${job.applications.length} ${job.applications.length === 1 ? "proposal" : "proposals"}</a>` : "");
+    if (job.state === "Open") return (unhired(job) ? remove(job) : "") + (job.applications.length
+      ? `<a class="vg-btn" href="/dashboard/applicants#job-${job._id}">Review ${job.applications.length} ${job.applications.length === 1 ? "proposal" : "proposals"}</a>` : "");
     if (job.rateable && job.worker) return job.rating != null ? rated(job) : rateDialog(job, esc, csrf);
     // An ended booking can be rated too; the invited freelancer is recorded with the rating.
     if (job.bookingType && ["Expired", "Declined", "Withdrawn"].includes(job.state) && job.invited)
@@ -802,6 +811,52 @@ function postings(ctx) {
     if (job.group === "progress" && !job.steps.length) return '<a class="vg-btn" href="/dashboard/contracts">View in Escrow</a>';
     return "";
   };
+  // Each milestone in the View popup: its amount, deadline, status once hired, and its task checklist
+  // (ticked by the freelancer on the milestone's own record; before the hire, the planned tasks).
+  const milestonePlan = (job, cur, when) => {
+    const plan = job.milestones || [];
+    const count = Math.max(plan.length, job.steps.length);
+    if (!count) return "";
+    const items = Array.from({ length: count }, (_, i) => {
+      const m = plan[i] || {}, step = job.steps[i];
+      const title = m.title || step?.title?.split(" · ").slice(1).join(" · ") || step?.title || `Milestone ${i + 1}`;
+      const tasks = step?.tasks?.length ? step.tasks : (m.tasks || []).map(text => ({ text, done: false }));
+      const done = tasks.filter(t => t.done).length;
+      const due = step?.due ? "Due " + when(step.due) : m.dueDays ? `${m.dueDays} ${m.dueDays === 1 ? "day" : "days"} after hire` : "";
+      const state = step ? pill(esc(step.state), groups.completed.includes(step.state) ? "mint" : step.state === "Submitted" ? "gold" : step.state === "Disputed" ? "red" : step.state === "Dropped" ? "" : "blue") : "";
+      return `<li class="vg-pv-ms">
+        <div class="vg-pv-ms-head"><b>M${i + 1} · ${esc(title)}</b><span>${state}<b>${money(step?.budget ?? m.budget ?? 0, cur)}</b></span></div>
+        ${due || tasks.length ? `<small>${[due, tasks.length ? `${step?.tasks?.length ? done + "/" : ""}${tasks.length} ${tasks.length === 1 ? "task" : "tasks"}${step?.tasks?.length ? " done" : ""}` : ""].filter(Boolean).join(" · ")}</small>` : ""}
+        ${tasks.length ? `<ul class="vg-pv-tasks">${tasks.map(t => `<li class="${t.done ? "is-done" : ""}"><span aria-hidden="true">${t.done ? "✓" : "○"}</span><span class="vg-pv-task">${esc(t.text)}${t.done ? '<span class="vg-sr"> (done)</span>' : ""}</span></li>`).join("")}</ul>` : ""}
+      </li>`;
+    }).join("");
+    return `<section class="vg-pv-section"><h3>Milestones &amp; tasks</h3><ol class="vg-pv-ms-list">${items}</ol></section>`;
+  };
+  // View: the project's details in a popup, with Edit, Close and Delete inside (public/dashboard.js opens it).
+  const details = job => {
+    const id = `project-${job._id}`, cur = job.currency || currency, who = job.worker || job.invited;
+    const tools = listingTools(job);
+    const when = date => date ? new Date(date).toLocaleDateString("en-PH", { timeZone: "Asia/Manila", month: "short", day: "numeric", year: "numeric" }) : "";
+    const facts = [
+      ["Budget", money(job.budget, cur)],
+      ["Milestones", job.bookingType ? "Booking" : String(job.milestones?.length || 1)],
+      [job.state === "Open" ? "Proposals" : who ? (job.bookingType ? "Booked with" : "Freelancer") : "Proposals", who ? person(who) : String(job.applications.length)],
+    ];
+    return `<button type="button" class="vg-btn light" data-open="${id}">View</button>
+    <dialog class="vg-modal vg-card-form vg-project-view" id="${id}" aria-labelledby="${id}-title">
+      <div class="vg-form-head"><div><small>Project</small><h2 id="${id}-title">${esc(job.title)}</h2>
+        <p>${[job.city ? esc(job.city) : "Remote", "Posted " + when(job.createdAt), job.state === "Open" && job.expires ? "Listed until " + when(job.expires) : "",
+          job.hiredAt ? (job.bookingType ? "Booked " : "Hired ") + when(job.hiredAt) : "", job.starts ? "Starts " + when(job.starts) : ""].filter(Boolean).join(" · ")}</p></div>
+        <div class="vg-pv-status">${pill(esc(job.label), tone(job.group))}<button type="button" class="vg-x" data-close aria-label="Close">×</button></div></div>
+      <div class="vg-deal">${facts.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("")}</div>
+      ${job.category || job.skills ? `<section class="vg-pv-section"><h3>Category &amp; skills</h3><div class="vg-tags vg-compare-tags">${projectTags(job, esc, 12)}</div></section>` : ""}
+      ${job.brief ? `<section class="vg-pv-section"><h3>Description</h3><p class="vg-pv-brief">${esc(job.brief)}</p></section>` : ""}
+      ${milestonePlan(job, cur, when)}
+      ${prefundLine(job, currency)}
+      <div class="vg-form-actions vg-pv-actions">${tools ? `<div class="vg-pv-tools">${tools}</div>` : "<span></span>"}
+        <button type="button" class="vg-btn" data-close>Done</button></div>
+    </dialog>`;
+  };
   const seen = new Set();
   const historyView = job => require("./project-history").view(extra.history, job, { esc, client: true, config, seen });
   const card = job => {
@@ -809,13 +864,14 @@ function postings(ctx) {
     const kind = job.bookingType ? "Booking" : job.milestones?.length ? `${job.milestones.length} milestones` : "1 milestone";
     return `<article class="vg-card vg-project" id="rating-${job._id}">
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
-        <p>${who ? (job.bookingType ? "Booked with " : "Hired ") + person(who) + " · " : job.state === "Open" ? `${job.applications.length} ${job.applications.length === 1 ? "proposal" : "proposals"} · ` : ""}${job.category ? esc(job.category) + " · " : ""}${job.city ? esc(job.city) : "Remote"} · ${job.state === "Open" ? "Posted " + ago(job.createdAt) : "Updated " + ago(job.updatedAt)}</p></div>
+        <p>${who ? (job.bookingType ? "Booked with " : "Hired ") + person(who) + " · " : job.state === "Open" ? `${job.applications.length} ${job.applications.length === 1 ? "proposal" : "proposals"} · ` : ""}${job.city ? esc(job.city) : "Remote"} · ${job.state === "Open" ? "Posted " + ago(job.createdAt) : "Updated " + ago(job.updatedAt)}</p></div>
         ${pill(esc(job.label), tone(job.group))}</div>
       ${prefundLine(job, currency)}
       ${job.brief ? `<p class="vg-brief">${esc(job.brief)}</p>` : ""}
       ${steps(job)}
-      <div class="vg-rowline"><div class="vg-tags">${list(job.skills || "").slice(0, 4).map(s => pill(esc(s))).join("")}</div>
-        <b>${money(job.budget, job.currency || currency)} · ${kind}</b>${who && extra.names.get(who) ? `<a class="vg-btn light" href="/dashboard/inbox?with=${who}">Message</a>` : ""}${historyView(job)}${action(job)}</div>
+      ${job.category || job.skills ? `<div class="vg-tags vg-my-tags">${projectTags(job, esc)}</div>` : ""}
+      <div class="vg-rowline vg-project-foot"><b>${money(job.budget, job.currency || currency)} · ${kind}</b>
+        <div class="vg-project-actions">${["open", "progress"].includes(job.group) ? details(job) : ""}${who && extra.names.get(who) ? `<a class="vg-btn light" href="/dashboard/inbox?with=${who}">Message</a>` : ""}${historyView(job)}${action(job)}</div></div>
     </article>`;
   };
   const filtered = status || search;
@@ -940,8 +996,12 @@ function applicants(ctx) {
     const open = ranked.filter(item => item.a.status !== "Rejected"), rejected = ranked.filter(item => item.a.status === "Rejected");
     return `<article class="vg-card vg-project vg-compare"${tabs.panel(job)}>
       <div class="vg-rowline"><div><h2>${esc(job.title)}</h2>
-        <p>${job.category ? esc(job.category) + " · " : ""}${money(job.budget, job.currency || currency)} · ${job.milestones?.length || 1} ${job.milestones?.length > 1 ? "milestones" : "milestone"} · Posted ${ago(job.createdAt)}</p></div>
-        ${pill(open.length + (open.length === 1 ? " proposal" : " proposals") + (rejected.length ? ` · ${rejected.length} rejected` : ""), "violet")}</div>
+        <p>${money(job.budget, job.currency || currency)} · ${job.milestones?.length || 1} ${job.milestones?.length > 1 ? "milestones" : "milestone"} · Posted ${ago(job.createdAt)}</p></div>
+        ${pill(open.length + (open.length === 1 ? " proposal" : " proposals") + (rejected.length ? ` · ${rejected.length} rejected` : ""), open.length ? "violet" : "")}</div>
+      ${job.category || job.skills ? `<div class="vg-tags vg-compare-tags">${projectTags(job, esc, 8)}</div>` : ""}
+      ${open.length ? "" : `<div class="vg-compare-empty"><b>No proposals yet</b>
+        <p>Verified freelancers whose skills match see this project on Find Projects. You can also invite someone directly.</p>
+        <div class="vg-compare-actions"><a class="vg-btn light small" href="/dashboard/job-posting?edit=${job._id}#job-form">Edit listing</a><a class="vg-btn small" href="/dashboard/talent">Find Verified Talent</a></div></div>`}
       <div class="vg-proposals">${open.map(({ a, view, stat, match }, index) => { const ai = match && view ? matchTag({ score: match, job: String(job._id), worker: view.id, esc,
           need: list(job.skills || ""), have: list(view.jobSkills || ""), line: `Match for <b>${esc(job.title)}</b>`,
           rate: { csrf, feedback: ctx.user.matchFeedback, back: "/dashboard/applicants", config }, parts: extra.matches?.get(String(job._id) + "-" + view.id)?.parts }) : null; return `<div class="vg-proposal-card">
@@ -974,15 +1034,20 @@ function applicants(ctx) {
   };
   const tabs = fp.jobTabs(market.rows, esc, job => {
     const open = job.applications.filter(a => a.status !== "Rejected").length;
-    return { text: String(open), tone: open ? "violet" : "" };
-  }, "Your job postings", true);
+    return { text: String(open), tone: open ? "violet" : "", sub: [job.category, money(job.budget, job.currency || currency)].filter(Boolean).join(" · ") };
+  }, "Open projects", true);
+  const waiting = market.rows.reduce((n, job) => n + job.applications.filter(a => a.status !== "Rejected").length, 0);
   return `<section class="vg-home vg-page">
     ${intro("Review Proposals", "Compare freelancers by verified credentials, ratings, completed escrow projects and skill match. Hiring opens the project's milestones in escrow.")}
     <div class="vg-apps${tabs.bar ? " has-filter" : ""}">
-    ${tabs.bar ? `<div class="vg-apps-filter" role="region" aria-label="Filter by job"><h2>Your job postings <small>${market.rows.length}</small></h2>${tabs.bar}</div>` : ""}
+    ${tabs.bar ? `<div class="vg-apps-filter" role="region" aria-label="Filter by open project">
+      <h2>Open projects <small>${market.rows.length}</small></h2>
+      <p class="vg-hint">${waiting} ${waiting === 1 ? "proposal" : "proposals"} waiting. Pick a project to see its proposals.</p>
+      ${tabs.bar}
+      <a class="vg-btn light small" href="/dashboard/job-posting">+ Post a project</a></div>` : ""}
     <div class="vg-feed">
-      ${market.rows.map(card).join("") || `<article class="vg-card"><h2>No proposals yet</h2>
-        <p class="vg-empty">Proposals on your open projects appear here. <a href="/dashboard/talent">Find Talent</a> to book someone directly.</p></article>`}
+      ${market.rows.map(card).join("") || `<article class="vg-card"><h2>No open projects</h2>
+        <p class="vg-empty">Proposals on your open projects appear here. <a href="/dashboard/job-posting">Post a project</a>, or <a href="/dashboard/talent">Find Talent</a> to book someone directly.</p></article>`}
       ${market.page > 1 || market.more ? `<div class="vg-rowline vg-between">${market.page > 1 ? `<a class="vg-btn light small" href="/dashboard/applicants?page=${market.page - 1}">← Previous</a>` : "<span></span>"}${market.more ? `<a class="vg-btn light small" href="/dashboard/applicants?page=${market.page + 1}">Next →</a>` : ""}</div>` : ""}
     </div>
     </div>

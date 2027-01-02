@@ -1700,3 +1700,52 @@ button.vg-task:hover { background:#f1efe9 }
 .vg-skill .vg-skill-tags { margin-top:8px; gap:6px }
 .vg-skill .vg-skill-tags .vg-pill:not(.violet) { background:#fff; border:1px solid var(--line) }
 .vg-skill-none { font-size:12px; color:var(--muted) }
+
+/* ---------- Project category and skill tags (dashboard My Projects, Review Proposals) ---------- */
+.vg-my-tags, .vg-compare-tags { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0 2px }
+.vg-my-tags small, .vg-compare-tags small { color:var(--muted); font-size:11px }
+.vg-cat-pill { font-weight:700 }
+
+/* ---------- Review Proposals: open projects filter on the left ---------- */
+.vg-apps-filter { padding:14px; border-radius:16px; background:#fff; border:1px solid #e7e5e4; align-content:start }
+.vg-apps-filter .vg-hint { margin:0; font-size:12px }
+.vg-apps-filter .vg-job-tabs.is-side { padding:0; border:0; background:none; box-shadow:none }
+.vg-apps-filter > .vg-btn { justify-self:start; width:auto }
+.vg-job-tabs.is-side [role=tab] { align-items:center; gap:10px }
+.vg-job-tab-text { display:grid; gap:2px; min-width:0; flex:1 1 auto; text-align:left }
+.vg-job-tab-sub { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; font-weight:500; color:var(--muted); letter-spacing:0; text-transform:none }
+.vg-job-tabs [aria-selected=true] .vg-job-tab-sub { color:rgba(255,255,255,.8) }
+.vg-job-tabs:not(.is-side) .vg-job-tab-sub { display:none }
+.vg-compare-empty { margin-top:14px; padding:18px; border-radius:14px; border:1px dashed var(--line, #e7e5e4); background:var(--bg, #f6f5f3) }
+.vg-compare-empty b { display:block; margin-bottom:4px }
+.vg-compare-empty p { margin:0 0 12px; color:var(--muted); font-size:13px }
+.vg-compare-actions { display:flex; flex-wrap:wrap; gap:8px }
+.vg-compare-actions .vg-btn { flex:0 0 auto; width:auto }
+.vg-offer-terms > span { white-space:nowrap }
+.vg-offer-terms > span small { display:inline; white-space:nowrap; margin-left:4px; color:var(--muted) }
+@media (max-width:900px) { .vg-apps-filter .vg-job-tabs.is-side [role=tab] { max-width:240px } }
+
+/* ---------- My Projects: card footer and the View popup ---------- */
+.vg-project-foot { flex-wrap:wrap; gap:10px; align-items:center }
+.vg-project-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px; margin-left:auto }
+.vg-project-actions form { margin:0 }
+.vg-pv-status { display:flex; align-items:center; gap:10px; flex:none }
+.vg-pv-actions { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px }
+.vg-pv-tools { display:flex; flex-wrap:wrap; gap:8px }
+.vg-pv-tools form { margin:0 }
+.vg-project-view .vg-steps { margin:0 }
+@media (max-width:560px) { .vg-project-actions { margin-left:0; justify-content:flex-start } .vg-project-view .vg-deal { grid-template-columns:1fr 1fr } }
+/* View popup: milestones and their tasks */
+.vg-pv-ms-list { display:grid; gap:8px; margin:0; padding:0; list-style:none }
+.vg-pv-ms { display:grid; gap:4px; padding:10px 12px; border:1px solid #e7e4de; border-radius:12px }
+.vg-pv-ms-head { display:flex; justify-content:space-between; align-items:center; gap:10px }
+.vg-pv-ms-head > span { display:flex; align-items:center; gap:8px; flex:none; white-space:nowrap }
+.vg-pv-ms > small { color:var(--muted); font-size:12px }
+.vg-pv-tasks { display:grid; gap:3px; margin:4px 0 0; padding:0; list-style:none; font-size:13px }
+.vg-pv-tasks li { display:flex; gap:8px; align-items:baseline }
+.vg-pv-tasks li > span:first-child { color:var(--muted); flex:none; width:14px }
+.vg-pv-tasks li.is-done { color:var(--muted) }
+.vg-pv-tasks li.is-done > span:first-child { color:#0f9d58 }
+.vg-pv-tasks li.is-done .vg-pv-task { text-decoration:line-through }
+.vg-pv-tasks li .vg-pv-task { width:auto }
+.vg-sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap }

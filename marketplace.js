@@ -555,7 +555,8 @@ async function load(user, section, query, config, session) {
   }
   const filters = {
     postings: { owner: id, parent: null, invited: null },
-    applicants: { owner: id, state: "Open", "applications.0": { $exists: true } },
+    // Review Proposals lists every open project (also those still waiting for their first proposal) in its left filter.
+    applicants: { owner: id, state: "Open" },
     board: { state: "Open", owner: { $ne: id } },
     applications: { "applications.applicant": id },
     contracts: client ? { owner: id, worker: { $exists: true }, state: { $ne: "Assigned" } } : { worker: id, state: { $ne: "Assigned" } },

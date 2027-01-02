@@ -913,11 +913,12 @@ function board(ctx, icon) {
 // becomes a tab panel; public/freelancer.js shows one at a time. Without scripts every card shows.
 // `badge(job)` returns { text, tone } for the small label on each tab.
 function jobTabs(rows, esc, badge, label = "Job postings", side = false) {
-  if (rows.length < 2) return { bar: "", panel: () => "" };
+  // A side list (Review Proposals' filter) shows even for one project; a tab bar needs two.
+  if (rows.length < (side ? 1 : 2)) return { bar: "", panel: () => "" };
   const bar = `<div class="vg-job-tabs${side ? " is-side" : ""}" role="tablist" aria-label="${esc(label)}" data-job-tabs${side ? ' aria-orientation="vertical"' : ""}>
     ${rows.map((job, index) => { const b = badge(job); return `<button type="button" role="tab" id="tab-job-${job._id}" aria-controls="job-${job._id}"
       aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}" title="${esc(job.title)}">
-      <span class="vg-job-tab-title">${esc(job.title)}</span>${b ? `<span class="vg-job-tab-badge ${b.tone || ""}">${esc(b.text)}</span>` : ""}</button>`; }).join("")}
+      <span class="vg-job-tab-text"><span class="vg-job-tab-title">${esc(job.title)}</span>${b?.sub ? `<small class="vg-job-tab-sub">${esc(b.sub)}</small>` : ""}</span>${b ? `<span class="vg-job-tab-badge ${b.tone || ""}">${esc(b.text)}</span>` : ""}</button>`; }).join("")}
   </div>`;
   const panel = job => ` id="job-${job._id}" role="tabpanel" aria-labelledby="tab-job-${job._id}" data-job-panel`;
   return { bar, panel };
