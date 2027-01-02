@@ -308,13 +308,14 @@ function talentFilters(query, config) {
     category: pick(query.category, list(config.categories)),
     verifiedOnly: query.verified === "1",
     price: pick(query.price, ["low", "mid", "high"]),
+    match: Number(pick(query.match, ["50", "70", "90"])) || 0,
     local: query.local === "1",
   };
 }
 
 // Freelancers who accept direct bookings and share their profile with the marketplace,
 // with their live skill offerings, verified credentials, rating and a skill match score.
-async function talentList(Job, user, { projects = [], q = "", category = "", verifiedOnly = false, price = "", local = false, config = {} } = {}) {
+async function talentList(Job, user, { projects = [], q = "", category = "", verifiedOnly = false, price = "", match = 0, local = false, config = {} } = {}) {
   const views = [...(await privacy.profiles(Job, user, [], { directory: true })).values()].filter(view => view.bookable);
   const ids = views.map(view => view.id);
   const [stats, items] = await Promise.all([freelancerStats(Job, ids),
@@ -346,6 +347,7 @@ async function talentList(Job, user, { projects = [], q = "", category = "", ver
     if (verifiedOnly && !row.stat.verified) return false;
     if (category && !row.offerings.some(o => o.category === category)) return false;
     if (price && !(row.from >= ranges[price][0] && row.from < ranges[price][1])) return false;
+    if (match && row.match < match) return false;
     if (local && !row.local) return false;
     return true;
   });
@@ -742,7 +744,7 @@ function talent(ctx) {
   const { esc, config, extra } = ctx;
   const f = extra.filters;
   const query = new URLSearchParams();
-  for (const [key, value] of [["q", f.q], ["category", f.category], ["price", f.price]]) if (value) query.set(key, value);
+  for (const [key, value] of [["q", f.q], ["category", f.category], ["price", f.price], ["match", f.match ? String(f.match) : ""]]) if (value) query.set(key, value);
   if (f.verifiedOnly) query.set("verified", "1");
   if (f.local) query.set("local", "1");
   const link = (page, label) => { const q = new URLSearchParams(query); q.set("page", page); return `<a class="vg-btn light small" href="/dashboard/talent?${esc(q.toString())}">${label}</a>`; };
@@ -761,7 +763,10 @@ function talent(ctx) {
         <div class="vg-rowline vg-between"><h2>Filters</h2><a class="vg-link" href="/dashboard/talent">Reset</a></div>
         <fieldset><legend>Trust</legend><label class="vg-check"><input type="checkbox" form="talent-filters" name="verified" value="1" ${f.verifiedOnly ? "checked" : ""}>Verified credentials only</label>
           <label class="vg-check"><input type="checkbox" form="talent-filters" name="local" value="1" ${f.local ? "checked" : ""}>In my city</label></fieldset>
-        <fieldset><legend>Starting price</legend>${[["", "Any price"], ["low", `Under ${symbol}10,000`], ["mid", `${symbol}10,000 – ${symbol}30,000`], ["high", `${symbol}30,000+`]].map(([key, label]) =>
+        <fieldset><legend>AI Match score</legend>${[["", "Any match"], ["50", "50% and above"], ["70", "70% and above"], ["90", "90% and above"]].map(([key, label]) =>
+          `<label class="vg-check"><input type="radio" form="talent-filters" name="match" value="${key}" ${String(f.match || "") === key ? "checked" : ""}${!extra.projects.length && key ? " disabled" : ""}>${label}</label>`).join("")}
+          ${extra.projects.length ? "" : '<small class="vg-hint">Post an open project to filter by AI Match.</small>'}</fieldset>
+        <fieldset><legend>Budget</legend>${[["", "Any price"], ["low", `Under ${symbol}10,000`], ["mid", `${symbol}10,000 – ${symbol}30,000`], ["high", `${symbol}30,000+`]].map(([key, label]) =>
           `<label class="vg-check"><input type="radio" form="talent-filters" name="price" value="${key}" ${f.price === key ? "checked" : ""}>${label}</label>`).join("")}</fieldset>
         <div class="vg-match-skills"><small>Matching against your open projects</small>${extra.projects.length ? `<ul>${extra.projects.slice(0, 6).map(job => `<li>${esc(job.title)}</li>`).join("")}</ul>${extra.projects.length > 6 ? `<p>and ${extra.projects.length - 6} more</p>` : ""}` : '<p>Post a project to get skill matches. <a class="vg-link" href="/dashboard/job-posting">Post a Project →</a></p>'}</div>
         <button class="vg-btn light wide" form="talent-filters" data-filter-submit>Apply filters</button>
