@@ -799,7 +799,9 @@ function skills(ctx) {
       </form>
       <div class="vg-side">
         <h2>Your Live Skill Offerings (${live})</h2>
-        ${extra.offerings.map(card).join("") || '<article class="vg-card"><h3>No skill offerings yet</h3><p class="vg-empty">Publish your first service so clients can find and book you.</p></article>'}
+        ${extra.offerings.length ? `<div class="vg-offering-list"${extra.offerings.length > 2 ? ' data-pager="2"' : ""}>${extra.offerings.map(card).join("")}
+          ${extra.offerings.length > 2 ? pager(extra.offerings.length, 2, "Skill offering pages") : ""}</div>` :
+          '<article class="vg-card"><h3>No skill offerings yet</h3><p class="vg-empty">Publish your first service so clients can find and book you.</p></article>'}
         <article class="vg-card vg-dark">${pill("Boost AI Match Score", "violet")}
           <h2>Want to rank higher in client searches?</h2>
           <p>Upload additional diplomas, TESDA certificates, or portfolio proof to strengthen your verified profile.</p>

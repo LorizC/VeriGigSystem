@@ -1062,7 +1062,7 @@
     if (card.dataset.paged) continue;
     card.dataset.paged = "1";
     const size = Number(card.dataset.pager) || 2;
-    const items = [...card.querySelectorAll(":scope > .vg-offer, :scope > .vg-project, :scope > .vg-offer-mini")];
+    const items = [...card.querySelectorAll(":scope > .vg-offer, :scope > .vg-project, :scope > .vg-offer-mini, :scope > .vg-offering")];
     const pages = Math.ceil(items.length / size);
     const label = card.querySelector("[data-page-label]"), prev = card.querySelector("[data-page-prev]"), next = card.querySelector("[data-page-next]");
     let page = 0;
@@ -1080,7 +1080,10 @@
     };
     prev?.addEventListener("click", () => show(page - 1, true));
     next?.addEventListener("click", () => show(page + 1, true));
-    show(0);
+    // Editing an offering (My Skills ?edit=id): open on the page that lists it.
+    const editing = new URLSearchParams(location.search).get("edit");
+    const at = editing && /^[a-f0-9]{24}$/.test(editing) ? items.findIndex(item => item.querySelector(`a[href*="edit=${editing}"]`)) : -1;
+    show(at > 0 ? Math.floor(at / size) : 0);
   } };
   setUp();
   // Lists filtered without a new page (Find Talent, Find Client Projects).

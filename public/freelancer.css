@@ -1677,3 +1677,8 @@ button.vg-task:hover { background:#f1efe9 }
 /* "Used for AI recommendation" beside the Skill Tags label on Edit Profile. */
 .vg-field-note { display:inline-block; width:auto; margin:0 0 0 8px; padding:2px 8px; border-radius:999px; background:#eef0ff; color:#4f46e5; font-size:11.5px; font-weight:600; letter-spacing:0; text-transform:none; vertical-align:1px }
 .vg-skill-field > .vg-hint { display:block; margin-top:6px }
+
+/* My Skills: live offerings, two per page. */
+.vg-offering-list { display:grid; grid-template-columns:minmax(0,1fr); gap:13px }
+.vg-offering-list > .vg-offering[hidden] { display:none }
+.vg-offering-list > .vg-offer-pages { margin-top:2px }
