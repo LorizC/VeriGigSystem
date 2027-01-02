@@ -55,6 +55,7 @@ async function load(Job, user, config, open) {
   const select = "title owner brief skills budget currency milestones.title milestones.budget category city";
   let jobs = scores.size ? await Job.find({ ...available, _id: { $in: [...scores.keys()] } }).select(select).lean() : [];
   jobs.sort((a, b) => scores.get(String(b._id)) - scores.get(String(a._id)));
+  jobs = jobs.slice(0, 5);  // the dashboard shows at most five recommended projects
   if (!jobs.length) jobs = await Job.find(available).select(select).sort({ createdAt: -1 }).limit(3).lean();
   // Active work grouped by project (a posting's milestones, or a single job or booking), newest first.
   const keys = [...new Set(rows.map(row => row.parent || String(row._id)))].slice(0, 10);
@@ -89,7 +90,7 @@ async function load(Job, user, config, open) {
     Job.find({ invited: user.id, state: "Requested", starts: { $gt: new Date() } }).sort({ starts: 1 }).limit(5)
       .select("title owner budget currency starts bookingType offering note").lean()]);
   const clients = await profiles(Job, user, [...jobs, ...projects.map(p => p.head), ...toRate, ...requests].map(job => job.owner));
-  const wallet = await require("./wallet-page").load(Job, user, 5);
+  const wallet = await require("./wallet-page").load(Job, user, 5, config);
   return { jobs, clients, scores, parts, steps: projects.flatMap(p => p.steps), projects, toRate, requests, stats, wallet, verified: !!credential };
 }
 
@@ -152,7 +153,8 @@ function render({ user, work, csrf, esc, config, credentialPanel, extra }) {
   const offeringList = `<article class="vg-card vg-skills">
     <div class="vg-rowline"><h2>My Published Skill Offerings</h2><a class="vg-link" href="/dashboard/skills">Manage all →</a></div>
     ${items.map(item => `<div class="vg-skill"><div><b>${esc(item.title)}</b>
-        <small>Starting at ${money(item.price, currency)} · ${item.views} client ${item.views === 1 ? "view" : "views"} · ${item.hires} ${item.hires === 1 ? "booking" : "bookings"}</small></div>
+        <small>Starting at ${money(item.price, currency)} · ${item.views} client ${item.views === 1 ? "view" : "views"} · ${item.hires} ${item.hires === 1 ? "booking" : "bookings"}</small>
+        <div class="vg-tags vg-skill-tags">${item.category ? `<span class="vg-pill violet">${esc(item.category)}</span>` : ""}${list(item.skills || "").map(s => `<span class="vg-pill">${esc(s)}</span>`).join("") || '<span class="vg-skill-none">No skill tags yet</span>'}</div></div>
         <span class="vg-pill ${item.state === "Live" ? "mint" : "gold"}">${item.state === "Live" ? "Live &amp; Verified" : "Paused"}</span></div>`).join("") ||
       `<p>No skill offerings yet. <a class="vg-link" href="/dashboard/skills">Publish your first service →</a></p>`}
   </article>`;

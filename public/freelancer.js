@@ -1046,7 +1046,7 @@
     bar.addEventListener("keydown", event => {
       const current = tabs.indexOf(document.activeElement);
       if (current < 0) return;
-      const next = { ArrowRight: current + 1, ArrowLeft: current - 1, Home: 0, End: tabs.length - 1 }[event.key];
+      const next = { ArrowRight: current + 1, ArrowLeft: current - 1, ArrowDown: current + 1, ArrowUp: current - 1, Home: 0, End: tabs.length - 1 }[event.key];
       if (next == null) return;
       event.preventDefault();
       show((next + tabs.length) % tabs.length, true);

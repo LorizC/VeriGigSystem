@@ -30,20 +30,26 @@ function movements(job) {
 }
 
 // limit: how many movements to keep (the page keeps 200, the dashboard card 5).
-// The service fee on freelancer payouts, in percent: the Sepolia contract's feePercent (read once and
-// kept), otherwise the fee the latest escrow recorded (set from System Settings when it was posted).
-let contractFee;
-async function feeRate(jobs) {
+// The service fee on freelancer payouts, in percent: the Sepolia contract's feePercent, kept per contract
+// address (a redeploy with a new ESCROW_ADDRESS is read again). A failed read isn't kept, so the next page
+// load retries. Until a read succeeds: the fee recorded on a project of the current contract, then the
+// admin's Service fee setting. Projects on an older contract are never used, as their fee can differ.
+const contractFees = new Map();
+async function feeRate(jobs, config) {
   if (chain.enabled()) {
-    if (contractFee === undefined) contractFee = await chain.ready()
-      .then(({ escrow }) => escrow.feePercent()).then(Number).catch(() => null);
-    if (contractFee != null) return contractFee;
+    const address = String(process.env.ESCROW_ADDRESS).toLowerCase();
+    if (!contractFees.has(address)) {
+      const read = await chain.ready().then(({ escrow }) => escrow.feePercent()).then(Number).catch(() => null);
+      if (read != null) contractFees.set(address, read);
+    }
+    if (contractFees.has(address)) return contractFees.get(address);
+    const current = jobs.find(job => job.chain?.[0]?.feePercent != null && String(job.chain[0].address || "").toLowerCase() === address);
+    if (current) return Number(current.chain[0].feePercent);
   }
-  const recorded = jobs.find(job => job.chain?.[0]?.feePercent != null)?.chain[0].feePercent ?? jobs.find(job => job.fee != null)?.fee;
-  return Number(recorded || 0);
+  return Number(config?.fee ?? jobs.find(job => job.fee != null)?.fee ?? 0);
 }
 
-async function load(Job, user, limit = 200) {
+async function load(Job, user, limit = 200, config) {
   const client = user.role === "client";
   const side = client ? "owner" : "worker";
   const jobs = await Job.find({ [side]: user.id, "chain.0": { $exists: true } })
@@ -56,7 +62,7 @@ async function load(Job, user, limit = 200) {
   const names = await privacy.profiles(Job, user, people);
   const currency = jobs.find(job => job.currency)?.currency || "PHP";
   const onchainJobs = jobs.filter(job => job.network).length;
-  const fee = await feeRate(jobs).catch(() => 0);
+  const fee = await feeRate(jobs, config).catch(() => Number(config?.fee || 0));
   return {
     client, currency, names, rows: rows.slice(0, limit), total: rows.length, onchainJobs, fee,
     sums: { locked, deposited: sum("deposit"), released: sum("release"), refunded: sum("refund"),

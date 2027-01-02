@@ -160,7 +160,7 @@ async function projects(Job, user) {
 async function load({ Job, user, section, query, config, market }) {
   if (user.role !== "client") return null;
   const base = { verified: user.emailVerified !== false };
-  if (section === "wallet") return { ...base, wallet: await require("./wallet-page").load(Job, user) };
+  if (section === "wallet") return { ...base, wallet: await require("./wallet-page").load(Job, user, 200, config) };
   if (section === "overview") {
     const [sums, open, submitted, items] = await Promise.all([
       escrowSums(Job, user.id),
@@ -169,7 +169,7 @@ async function load({ Job, user, section, query, config, market }) {
       projects(Job, user),
     ]);
     const proposals = open.reduce((sum, job) => sum + job.applications.length, 0);
-    const talent = (await talentList(Job, user, { projects: open, config })).slice(0, 4);
+    const talent = (await talentList(Job, user, { projects: open, config })).slice(0, 5);
     const names = await privacy.profiles(Job, user, submitted.map(job => job.worker));
     const months = await monthly(Job, user.id, 2);
     const activeProjects = items.filter(item => item.group === "progress").slice(0, 10);
@@ -192,7 +192,7 @@ async function load({ Job, user, section, query, config, market }) {
     const workerNames = await privacy.profiles(Job, user, [...mine, ...activeProjects].map(job => job.worker || job.invited).filter(Boolean));
     const toRate = await require("./rate-card").pending(user);
     const rateNames = await privacy.profiles(Job, user, toRate.map(job => job.worker));
-    const wallet = await require("./wallet-page").load(Job, user, 5);
+    const wallet = await require("./wallet-page").load(Job, user, 5, config);
     return { ...base, sums, open, proposals, submitted, names, talent, months, toRate, rateNames, wallet,
       activeProjects, mine, workerNames, total: current.length,
       counts: countGroups(items) };
@@ -975,14 +975,16 @@ function applicants(ctx) {
   const tabs = fp.jobTabs(market.rows, esc, job => {
     const open = job.applications.filter(a => a.status !== "Rejected").length;
     return { text: String(open), tone: open ? "violet" : "" };
-  });
+  }, "Your job postings", true);
   return `<section class="vg-home vg-page">
     ${intro("Review Proposals", "Compare freelancers by verified credentials, ratings, completed escrow projects and skill match. Hiring opens the project's milestones in escrow.")}
-    ${tabs.bar}
+    <div class="vg-apps${tabs.bar ? " has-filter" : ""}">
+    ${tabs.bar ? `<div class="vg-apps-filter" role="region" aria-label="Filter by job"><h2>Your job postings <small>${market.rows.length}</small></h2>${tabs.bar}</div>` : ""}
     <div class="vg-feed">
       ${market.rows.map(card).join("") || `<article class="vg-card"><h2>No proposals yet</h2>
         <p class="vg-empty">Proposals on your open projects appear here. <a href="/dashboard/talent">Find Talent</a> to book someone directly.</p></article>`}
       ${market.page > 1 || market.more ? `<div class="vg-rowline vg-between">${market.page > 1 ? `<a class="vg-btn light small" href="/dashboard/applicants?page=${market.page - 1}">← Previous</a>` : "<span></span>"}${market.more ? `<a class="vg-btn light small" href="/dashboard/applicants?page=${market.page + 1}">Next →</a>` : ""}</div>` : ""}
+    </div>
     </div>
     ${confirmDialog()}
   </section>`;

@@ -105,7 +105,7 @@ const sync = async who => (await who.request("/internal/escrow-sync", null, { js
 async function run() {
   for (let i = 0; i < 160 && !logs.includes("Server ready"); i++) await new Promise(r => setTimeout(r, 250));
   assert.match(logs, /Server ready/, "server started");
-  assert.equal(Number(await escrowAt(provider).feePercent()), 10);
+  assert.equal(Number(await escrowAt(provider).feePercent()), 1);
   await mongoose.connect(DB);
   const db = mongoose.connection.db;
   Jobs = db.collection("jobs");
@@ -147,7 +147,7 @@ async function run() {
   assert.match(refused.body, /freelancer must link a wallet/);
   ok("Hiring is refused when the freelancer has no wallet");
 
-  // A: create → fund → submit → revision → submit → approve. 90% to the freelancer, 10% to the treasury.
+  // A: create → fund → submit → revision → submit → approve. 99% to the freelancer, 1% to the treasury.
   const a = await posting("E2E approval path", 3000);
   await hire(a);
   let saved = await job(a);
@@ -174,10 +174,10 @@ async function run() {
   await step(client, clientWallet, { action: "accept", job: a });
   saved = await job(a);
   assert.equal(saved.state, "Completed");
-  assert.deepEqual([saved.chain.at(-1).released, saved.chain.at(-1).feePaid, saved.chain.at(-1).locked], [270000, 30000, 0]);
-  assert.equal(await vcrd(freelancerWallet.address) - freelancerBefore, 2700);
-  assert.equal(await vcrd(treasury) - treasuryBefore, 300);
-  ok("Released: freelancer +2,700 vCRD, treasury +300 vCRD (10% fee)");
+  assert.deepEqual([saved.chain.at(-1).released, saved.chain.at(-1).feePaid, saved.chain.at(-1).locked], [297000, 3000, 0]);
+  assert.equal(await vcrd(freelancerWallet.address) - freelancerBefore, 2970);
+  assert.equal(await vcrd(treasury) - treasuryBefore, 30);
+  ok("Released: freelancer +2,970 vCRD, treasury +30 vCRD (1% fee)");
   assert.deepEqual(saved.chain.map(r => r.action), ["create", "fund", "deliver", "revise", "deliver", "accept"]);
 
   // B: rejections, then a dispute opened outside VeriGig (recorded by the sync) and refunded by a moderator.

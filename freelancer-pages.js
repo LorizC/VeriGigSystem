@@ -159,7 +159,7 @@ async function load({ Job, user, section, query, config, market, session }) {
   const docCount = counts.reduce((sum, row) => sum + row.count, 0);
   const verified = await require("./credentials").verified(user.id);
   const base = { docCount, verified: !!verified };
-  if (section === "wallet") return { ...base, wallet: await require("./wallet-page").load(Job, user) };
+  if (section === "wallet") return { ...base, wallet: await require("./wallet-page").load(Job, user, 200, config) };
   if (section === "applications") {
     const mine = (market?.rows || []).flatMap(job => job.applications.filter(a => a.applicant === user.id).flatMap(a => a.files || []));
     return { ...base, files: new Map((await attachments.describe(mine)).map(f => [f.id, f])) };
@@ -799,8 +799,8 @@ function skills(ctx) {
       </form>
       <div class="vg-side">
         <h2>Your Live Skill Offerings (${live})</h2>
-        ${extra.offerings.length ? `<div class="vg-offering-list"${extra.offerings.length > 2 ? ' data-pager="2"' : ""}>${extra.offerings.map(card).join("")}
-          ${extra.offerings.length > 2 ? pager(extra.offerings.length, 2, "Skill offering pages") : ""}</div>` :
+        ${extra.offerings.length ? require("./client-pages").carousel(extra.offerings.map(card),
+            Math.max(0, extra.offerings.findIndex(item => item.id === editing?.id)), 2, "Your skill offerings", "offerings") :
           '<article class="vg-card"><h3>No skill offerings yet</h3><p class="vg-empty">Publish your first service so clients can find and book you.</p></article>'}
         <article class="vg-card vg-dark">${pill("Boost AI Match Score", "violet")}
           <h2>Want to rank higher in client searches?</h2>
@@ -912,9 +912,9 @@ function board(ctx, icon) {
 // One tab per job posting above a list of job cards (Review Proposals, My Applications). Each card
 // becomes a tab panel; public/freelancer.js shows one at a time. Without scripts every card shows.
 // `badge(job)` returns { text, tone } for the small label on each tab.
-function jobTabs(rows, esc, badge, label = "Job postings") {
+function jobTabs(rows, esc, badge, label = "Job postings", side = false) {
   if (rows.length < 2) return { bar: "", panel: () => "" };
-  const bar = `<div class="vg-job-tabs" role="tablist" aria-label="${esc(label)}" data-job-tabs>
+  const bar = `<div class="vg-job-tabs${side ? " is-side" : ""}" role="tablist" aria-label="${esc(label)}" data-job-tabs${side ? ' aria-orientation="vertical"' : ""}>
     ${rows.map((job, index) => { const b = badge(job); return `<button type="button" role="tab" id="tab-job-${job._id}" aria-controls="job-${job._id}"
       aria-selected="${index === 0}" tabindex="${index === 0 ? 0 : -1}" title="${esc(job.title)}">
       <span class="vg-job-tab-title">${esc(job.title)}</span>${b ? `<span class="vg-job-tab-badge ${b.tone || ""}">${esc(b.text)}</span>` : ""}</button>`; }).join("")}
@@ -965,14 +965,16 @@ function applications(ctx) {
     const own = job.applications.find(a => a.applicant === user.id);
     return job.worker === user.id ? { text: "Selected", tone: "mint" } : own?.status === "Rejected" ? { text: "Not selected", tone: "red" }
       : own?.offer?.state === "Pending" && job.state === "Open" ? { text: "Offer", tone: "gold" } : job.state === "Open" ? { text: "Pending", tone: "" } : { text: "Closed", tone: "" };
-  }, "Your applications");
+  }, "Your applications", true);
   return `<section class="vg-home vg-page">
     ${intro("My Applications", "Track the proposals you have sent and see which projects you were selected for.", "",
       '<a class="vg-btn" href="/dashboard/board">Find Projects</a>')}
-    ${tabs.bar}
+    <div class="vg-apps${tabs.bar ? " has-filter" : ""}">
+    ${tabs.bar ? `<div class="vg-apps-filter" role="region" aria-label="Filter by job"><h2>Jobs you applied to <small>${market.rows.length}</small></h2>${tabs.bar}</div>` : ""}
     <div class="vg-feed">
       ${market.rows.map(card).join("") || `<article class="vg-card"><h2>No applications yet</h2><p class="vg-empty">Proposals you send from Find Projects appear here. <a href="/dashboard/board">Browse projects</a></p></article>`}
       ${market.page > 1 || market.more ? `<div class="vg-rowline vg-between">${market.page > 1 ? link(market.page - 1, "← Previous") : "<span></span>"}${market.more ? link(market.page + 1, "Next →") : ""}</div>` : ""}
+    </div>
     </div>
   </section>`;
 }
