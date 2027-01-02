@@ -41,6 +41,11 @@
         a.className = "ib-person"; a.href = "/dashboard/inbox?with=" + person.id; a.setAttribute("role", "listitem");
         const av = document.createElement("span"); av.className = "ib-avatar"; av.setAttribute("aria-hidden", "true");
         av.textContent = person.name.replace(/^@/, "").split(/\s+/).map(w => w[0]).slice(0, 2).join("").toUpperCase();
+        if (person.photo) {
+          const img = Object.assign(document.createElement("img"), { src: "/dashboard/inbox/photo/" + person.id, alt: "", loading: "lazy" });
+          img.onerror = () => { img.remove(); av.classList.remove("has-photo"); };
+          av.classList.add("has-photo"); av.append(img);
+        }
         const text = document.createElement("span");
         const b = document.createElement("b"); b.textContent = person.name;
         const pill = document.createElement("span"); pill.className = "vg-pill " + (person.role === "client" ? "blue" : "violet");
@@ -144,3 +149,9 @@
   const timer = setInterval(poll, 4000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
 })();
+
+// Profile photos in Messages: if one can't load, the initials underneath show instead.
+for (const img of document.querySelectorAll(".ib-avatar.has-photo img")) {
+  const fallback = () => { img.parentNode?.classList.remove("has-photo"); img.remove(); };
+  if (img.complete && !img.naturalWidth) fallback(); else img.addEventListener("error", fallback);
+}

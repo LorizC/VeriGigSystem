@@ -31,7 +31,16 @@ function display(person) {
 }
 
 const people = ids => mongoose.model("User").find({ _id: { $in: ids.filter(validId) } })
-  .select("name username role privacy suspended").lean();
+  .select("name role privacy suspended").lean();
+
+// Members whose profile photo others may see (the Profile photo privacy choice) and who have one.
+// Only the ids: the pictures themselves load from /dashboard/inbox/photo/:id, so pages stay small.
+async function withPhotos(found) {
+  const shared = found.filter(person => !person.suspended && privacy.preferences(person, person.role).photo === true).map(person => person._id);
+  if (!shared.length) return new Set();
+  const rows = await mongoose.model("User").find({ _id: { $in: shared }, profilePhoto: { $exists: true, $nin: [null, ""] } }).select("_id").lean();
+  return new Set(rows.map(row => String(row._id)));
+}
 
 // Whether the two have worked together: a posting, proposal, selection or booking between them.
 function worked(Job, a, b) {
@@ -71,7 +80,8 @@ async function load(Job, user, query) {
   const ids = list.map(row => other(row, user.id));
   const target = validId(query.with) ? query.with : "";
   const found = await people([...new Set([...ids, target].filter(Boolean))]);
-  const names = new Map(found.map(person => [String(person._id), { name: display(person), role: person.role, id: String(person._id) }]));
+  const photos = await withPhotos(found);
+  const names = new Map(found.map(person => [String(person._id), { name: display(person), role: person.role, id: String(person._id), photo: photos.has(String(person._id)) }]));
   const rows = list.map(row => {
     const id = other(row, user.id);
     return { id, who: names.get(id) || { name: "Former member", role: "", id }, lastText: row.lastText || "", lastAt: row.lastAt,
@@ -103,7 +113,8 @@ async function suggestions(Job, user, limit = 8) {
   const ids = new Set();
   for (const job of jobs) for (const id of [job.owner, job.worker, job.invited, ...job.applications.map(a => a.applicant)]) if (id && id !== user.id) ids.add(id);
   const found = (await people([...ids])).filter(person => roles.includes(person.role) && !person.suspended && privacy.preferences(person, person.role).audience !== "private");
-  return found.slice(0, limit).map(person => ({ id: String(person._id), name: display(person), role: person.role }));
+  const photos = await withPhotos(found.slice(0, limit));
+  return found.slice(0, limit).map(person => ({ id: String(person._id), name: display(person), role: person.role, photo: photos.has(String(person._id)) }));
 }
 
 // Search only the details each member shares publicly: a name match needs a shared name,
@@ -114,11 +125,13 @@ async function search(user, text) {
   const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   const found = await mongoose.model("User").find({ _id: { $ne: user._id }, role: { $in: roles }, suspended: { $ne: true },
     name: pattern }).select("name role privacy").limit(40).lean();
-  return found.filter(person => {
+  const matched = found.filter(person => {
     const prefs = privacy.preferences(person, person.role);
     if (prefs.audience !== "market") return false;
     return prefs.name && pattern.test(person.name);
-  }).slice(0, 8).map(person => ({ id: String(person._id), name: display(person), role: person.role }));
+  }).slice(0, 8);
+  const photos = await withPhotos(matched);
+  return matched.map(person => ({ id: String(person._id), name: display(person), role: person.role, photo: photos.has(String(person._id)) }));
 }
 
 function install(app, authenticated, rateLimit) {
@@ -170,6 +183,23 @@ function install(app, authenticated, rateLimit) {
     res.json({ messages, unread: await unreadCount(req.user) });
   });
 
+  // A member's profile photo for Messages: only when they share it (Profile photo privacy) and
+  // the viewer could open a conversation with them (or already has one).
+  app.get("/dashboard/inbox/photo/:id", member, async (req, res) => {
+    const id = req.params.id;
+    if (!validId(id) || id === req.user.id) return res.sendStatus(404);
+    const person = await mongoose.model("User").findById(id).select("role privacy suspended +profilePhoto").lean();
+    if (!person || person.suspended || !roles.includes(person.role) || !person.profilePhoto) return res.sendStatus(404);
+    const prefs = privacy.preferences(person, person.role);
+    if (prefs.photo !== true) return res.sendStatus(404);
+    const talking = await Conversation.exists({ key: pairKey(req.user.id, id) });
+    if (!talking && !(prefs.audience === "market" || (prefs.audience === "partners" && await worked(Job(), req.user.id, id)))) return res.sendStatus(404);
+    const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/.exec(person.profilePhoto);
+    if (!match) return res.sendStatus(404);
+    res.set({ "Content-Type": match[1], "Cache-Control": "private, max-age=300", "X-Content-Type-Options": "nosniff" });
+    res.send(Buffer.from(match[2], "base64"));
+  });
+
   app.get("/dashboard/inbox/search", member, async (req, res) => res.json(await search(req.user, req.query.q)));
 
   app.post("/dashboard/inbox/block", member, async (req, res) => {
@@ -211,16 +241,23 @@ const when = value => {
   return sameDay ? d.toLocaleTimeString("en-PH", { ...zone, hour: "numeric", minute: "2-digit" }) : d.toLocaleDateString("en-PH", { ...zone, month: "short", day: "numeric" });
 };
 
+// The photo when the member shares one, else their initials.
+function face(p, esc) {
+  return p?.photo && validId(p.id)
+    ? `<span class="ib-avatar has-photo" aria-hidden="true"><img src="/dashboard/inbox/photo/${p.id}" alt="" loading="lazy" decoding="async">${esc(initials(p.name))}</span>`
+    : `<span class="ib-avatar" aria-hidden="true">${esc(initials(p?.name))}</span>`;
+}
+
 function render(ctx) {
   const { esc, csrf, dm } = ctx;
   const { rows, thread, suggestions: people } = dm;
   const hidden = (name, value) => `<input type="hidden" name="${name}" value="${esc(String(value))}">`;
   const role = r => r ? `<span class="vg-pill ${r === "client" ? "blue" : "violet"}">${labels[r]}</span>` : "";
-  const person = p => `<a class="ib-person" href="/dashboard/inbox?with=${p.id}"><span class="ib-avatar" aria-hidden="true">${esc(initials(p.name))}</span>
+  const person = p => `<a class="ib-person" href="/dashboard/inbox?with=${p.id}">${face(p, esc)}
     <span><b>${esc(p.name)}</b>${role(p.role)}</span></a>`;
   const list = rows.map(row => `<a class="ib-row${row.id === thread?.id ? " active" : ""}${row.unread ? " unread" : ""}" href="/dashboard/inbox?with=${row.id}" ${row.id === thread?.id ? 'aria-current="page"' : ""}
       data-name="${esc(row.who.name.toLowerCase())}">
-      <span class="ib-avatar" aria-hidden="true">${esc(initials(row.who.name))}</span>
+      ${face(row.who, esc)}
       <span class="ib-row-text"><span class="ib-row-top"><b>${esc(row.who.name)}</b><time>${when(row.lastAt)}</time></span>
         <span class="ib-row-bottom"><span>${esc(row.lastText)}</span>${row.unread ? '<i class="ib-dot" aria-label="Unread"></i>' : ""}</span></span></a>`).join("");
   const bubbles = messages => messages.map(m => `<div class="ib-msg${m.mine ? " mine" : ""}" data-id="${m.id}"><p>${esc(m.text)}</p><time>${when(m.at)}</time></div>`).join("");
@@ -242,7 +279,7 @@ function render(ctx) {
         <button class="vg-btn">Send</button></form>`;
     pane = `<div class="ib-thread" data-with="${thread.id}">
       <header class="ib-head"><a class="ib-back" href="/dashboard/inbox" aria-label="Back to conversations">←</a>
-        <span class="ib-avatar" aria-hidden="true">${esc(initials(who.name))}</span>
+        ${face({ ...who, id: thread.id }, esc)}
         <div><b>${esc(who.name)}</b>${role(who.role)}</div>
         ${thread.profile ? `<a class="vg-btn light small" href="/dashboard/member?role=${who.role}&amp;id=${thread.id}">View profile</a>` : ""}
         <details class="ib-more"><summary aria-label="More options">⋯</summary><div>

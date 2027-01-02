@@ -82,3 +82,8 @@
 }
 .vg-shell.dark .ib-row.active { background:#26244a }
 .vg-shell.dark .ib-avatar { background:#3a3a4a }
+
+/* Profile photos in Messages, over the initials (shown if the photo can't load). */
+.ib-avatar { position:relative; overflow:hidden }
+.ib-avatar.has-photo { background:#e9eaf2; color:transparent }
+.ib-avatar.has-photo img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; border-radius:inherit }

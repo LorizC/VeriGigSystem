@@ -717,6 +717,19 @@ async function testMessages(email, password) {
     assert.equal(polled.messages[0].id, reply.message.id);
     assert.equal((await getJson(`/dashboard/inbox/poll?with=${freelancer.id}&after=${reply.message.id}`)).messages.length, 0);
 
+    // Profile photos in Messages: only when the member shares their photo (privacy), and never for strangers.
+    const jpeg = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
+    const photoStatus = async id => (await fetch(base + "/dashboard/inbox/photo/" + id, { headers: { cookie } })).status;
+    await users.updateOne({ _id: new mongoose.Types.ObjectId(freelancer.id) }, { $set: { profilePhoto: jpeg } });
+    assert.equal(await photoStatus(freelancer.id), 404);
+    assert.doesNotMatch(await request("/dashboard/inbox?with=" + freelancer.id), /inbox\/photo\//);
+    await users.updateOne({ _id: new mongoose.Types.ObjectId(freelancer.id) }, { $set: { "privacy.freelancer.photo": true } });
+    assert.equal(await photoStatus(freelancer.id), 200);
+    assert.match(await request("/dashboard/inbox"), new RegExp("/dashboard/inbox/photo/" + freelancer.id));
+    await users.updateOne({ _id: new mongoose.Types.ObjectId(hidden.id) }, { $set: { profilePhoto: jpeg, "privacy.client.photo": true } });
+    assert.equal(await photoStatus(hidden.id), 404);
+    assert.equal(await photoStatus("not-an-id"), 404);
+
     // Freelancer to freelancer and client to client.
     as(freelancer);
     await send(other.id, "Want to team up on a bigger project?", 200);
