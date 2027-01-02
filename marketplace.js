@@ -584,6 +584,18 @@ async function load(user, section, query, config, session) {
     ordered = found.ids;
     if (board) board.related = found.related;
   }
+  // Find Client Projects lists the highest AI Match first (projects without a score last, newest first).
+  // With a search, word matches still come before related ones, each group highest AI Match first.
+  if (board) {
+    const ai = id => board.scores.get(id) || 0;
+    if (ordered) {
+      const at = new Map(ordered.map((id, i) => [id, i]));
+      ordered = [...ordered].sort((a, b) => Number(board.related?.has(a)) - Number(board.related?.has(b)) || ai(b) - ai(a) || at.get(a) - at.get(b));
+    } else {
+      const all = await Job.find(filter).select("_id").sort({ createdAt: -1, _id: -1 }).limit(500).lean();
+      ordered = all.map(row => String(row._id)).map((id, i) => [id, i]).sort((a, b) => ai(b[0]) - ai(a[0]) || a[1] - b[1]).map(([id]) => id);
+    }
+  }
   const page = typeof query.page === "string" && /^[1-9]\d{0,4}$/.test(query.page) ? Number(query.page) : 1;
   const sort = ["rate", "finished"].includes(stage) ? { updatedAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
   // The Escrow page (freelancer and client) groups every active milestone into projects and pages between projects itself,

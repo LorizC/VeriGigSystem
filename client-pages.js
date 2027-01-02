@@ -368,10 +368,11 @@ async function talentList(Job, user, { projects = [], q = "", category = "", ver
       row.meaning = meaning ? Math.max(...mine.map(i => meaning.scores[i])) : 0;
       row.related = !row.hit && !!meaning && mine.some(i => meaning.keep[i]);
     }
-    // Among related results, verified credentials and ratings nudge the order, as trust does elsewhere.
+    // Word matches first, then related ones; each group highest AI Match first. Among equal
+    // matches, closeness of meaning, verified credentials and ratings decide.
     const relevance = row => row.meaning + (row.stat.verified ? 0.05 : 0) + (row.stat.stars || 0) / 5 * 0.03;
     return rows.filter(row => row.hit || row.related).sort((a, b) => Number(b.hit) - Number(a.hit) ||
-      (a.hit ? b.match - a.match : relevance(b) - relevance(a)) || b.stat.verified - a.stat.verified || b.stat.stars - a.stat.stars);
+      b.match - a.match || relevance(b) - relevance(a) || b.stat.verified - a.stat.verified || b.stat.stars - a.stat.stars);
   }
   // Best skill match first, then verified, then rating, then local.
   return rows.sort((a, b) => b.match - a.match || b.stat.verified - a.stat.verified || b.stat.stars - a.stat.stars ||
@@ -449,7 +450,7 @@ function talentCard(row, esc, currency, compact = false, booking = null, rate = 
     ${ai ? ai.dialog : ""}
     <p class="vg-trust">${starLine(stat)} · ${trustLine(stat)}</p>
     ${!compact && view.jobSkills ? `<div class="vg-tags vg-talent-tags">${list(view.jobSkills).slice(0, 6).map(s => pill(esc(s))).join("")}</div>` : ""}
-    ${!compact && own.length ? `<div class="vg-offer-list"${own.length > 2 ? ' data-more-list="2"' : ""}>${own.map(o => `<div class="vg-offer-mini">
+    ${!compact && own.length ? `<div class="vg-offer-list"${own.length > 2 ? ' data-more-list="2" data-more-step="5"' : ""}>${own.map(o => `<div class="vg-offer-mini">
       <div><b>${fp.offerButton(o, esc)}</b><small>${esc(o.category || "")} · ${esc(o.delivery || "")} · ${o.milestones || 1} ${o.milestones === 1 ? "milestone" : "milestones"}</small></div>
       <strong>From ${money(o.price, currency)}</strong>
       ${fp.offerButton(o, esc, '<span class="vg-btn light small">View</span>')}

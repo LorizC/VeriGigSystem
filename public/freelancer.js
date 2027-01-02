@@ -1096,10 +1096,11 @@
   const setUp = (root = document) => { for (const list of root.querySelectorAll("[data-more-list]")) {
     if (list.dataset.moreReady) continue;
     list.dataset.moreReady = "1";
-    const step = Number(list.dataset.moreList) || 2;
+    const first = Number(list.dataset.moreList) || 2;               // shown at the start
+    const step = Number(list.dataset.moreStep) || first;            // added by each View more
     const items = [...list.querySelectorAll(":scope > .vg-offer-mini, :scope > .vg-offer, :scope > .vg-project")];
     const button = list.querySelector("[data-more-button]");
-    let shown = step;
+    let shown = first;
     const render = reveal => {
       items.forEach((item, i) => {
         const on = i < shown, was = !item.hidden;
@@ -1112,7 +1113,7 @@
       button.setAttribute("aria-expanded", String(left <= 0));
     };
     button?.addEventListener("click", () => {
-      if (shown >= items.length) { shown = step; render(false); list.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+      if (shown >= items.length) { shown = first; render(false); list.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
       else { shown = Math.min(items.length, shown + step); render(true); }
     });
     render(false);
