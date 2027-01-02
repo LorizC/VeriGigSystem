@@ -37,6 +37,14 @@ async function skillTags(owners) {
     const tags = seen.get(row.owner) || seen.set(row.owner, new Map()).get(row.owner);
     for (const tag of list(row.skills || "")) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
   }
+  // Profile skill tags (Edit Profile, "used for AI recommendation") join the offering tags.
+  const people = await mongoose.model("User").find({ _id: { $in: ids.filter(id => mongoose.isValidObjectId(id)) }, jobSkills: { $nin: [null, ""] } })
+    .select("jobSkills").lean();
+  for (const person of people) {
+    const owner = String(person._id);
+    const tags = seen.get(owner) || seen.set(owner, new Map()).get(owner);
+    for (const tag of list(person.jobSkills || "")) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
+  }
   for (const [owner, tags] of seen) result.set(owner, [...tags.values()].join(", "));
   return result;
 }

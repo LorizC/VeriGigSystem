@@ -133,7 +133,7 @@
       }
       const button = element("button", "");
       button.dataset.peer = peer.id;
-      const label = peer.name + (peer.username ? " · @" + peer.username : "");
+      const label = peer.name;
       button.append(avatar(peer), element("span", label));
       button.classList.toggle("unread", peer.unread);
       button.setAttribute("aria-label", label + (peer.unread ? ", unread messages" : ""));

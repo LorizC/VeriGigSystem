@@ -277,7 +277,7 @@ async function load({ Job, user, section, query, config, market }) {
   if (section === "preview") {
     // The profile as freelancers see it, built from the client's own privacy settings.
     const prefs = privacy.preferences(user, "client");
-    const handle = prefs.username && user.username ? "@" + user.username : "";
+    const handle = "";  // usernames are no longer used
     const view = { id: user.id, side: "client", audience: prefs.audience, name: prefs.name ? user.name : handle || "Client",
       handle: prefs.name ? handle : "", city: prefs.city ? user.city : "", photo: prefs.photo ? user.profilePhoto : "",
       emailVerified: user.emailVerified !== false, showRating: !!prefs.rating, showHistory: prefs.history === true };
@@ -1088,7 +1088,7 @@ function account(ctx, icon) {
         <a ${editLink("photo")} class="vg-photo-edit" aria-label="Change profile photo">${icon("camera")}</a></div>
       <div class="vg-hero-text"><div class="vg-rowline"><h1>${esc(fullName)}</h1>${extra.verified ? pill("✓ Verified Client", "mint") : ""}
         ${rating ? pill(`${rating.stars.toFixed(1)} ★ (${rating.count} ${rating.count === 1 ? "rating" : "ratings"})`, "gold") : ""}</div>
-        <p>${user.username ? "@" + esc(user.username) + " · " : ""}Client${user.city ? " · " + esc(user.city) : ""}</p>
+        <p>Client${user.city ? " · " + esc(user.city) : ""}</p>
         <small>${s.hires} ${s.hires === 1 ? "freelancer" : "freelancers"} hired · ${extra.posted} ${extra.posted === 1 ? "project" : "projects"} posted · ${s.disputes} payment ${s.disputes === 1 ? "dispute" : "disputes"}</small></div>
       <div class="vg-actions"><a class="vg-btn light" href="/dashboard/preview">Preview Public Profile</a><a class="vg-btn black" href="/dashboard/edit-profile">Edit Profile</a></div>
     </article>
@@ -1115,7 +1115,7 @@ function account(ctx, icon) {
           <div><span>Freelancers hired</span><b>${s.hires}</b></div>
           <div><span>Payment disputes</span><b>${s.disputes}</b></div></article>
         ${walletCard(user, csrf, esc, { title: "Funding Wallet", id: "wallet", client: true })}
-        <article class="vg-card"><div class="vg-rowline vg-between"><h2>Social links</h2><a class="vg-link" ${editLink("social")}>${social ? "Edit links" : "Add links"}</a></div>
+        <article class="vg-card"><div class="vg-rowline vg-between"><h2>Social links</h2><button type="button" class="vg-link" data-open="social-links" aria-haspopup="dialog">${social ? "Edit links" : "Add links"}</button></div>
           ${social || '<p class="vg-empty">Add a company page or social profile so freelancers know who they are working with.</p>'}</article>
         <nav class="vg-card profile-links" aria-label="Account shortcuts">
           ${shortcut("settings", "preferences", "Personal settings")}${shortcut("profile", "preferences#privacy", "Profile privacy")}
@@ -1124,14 +1124,32 @@ function account(ctx, icon) {
         </nav>
       </div>
     </div>
+    ${socialDialog(user, csrf, esc, "/dashboard/account")}
   </section>`;
 }
 
-// Edit Client Profile: the same fields as before (photo, name, username, contact number, city, social links), on a full page.
+// "Edit social links": its own popup, separate from the profile details. It saves only the links
+// (form=social) and returns to the page it was opened from.
+function socialDialog(user, csrf, esc, back) {
+  const { networks } = require("./social-links");
+  return `<dialog class="vg-modal vg-card-form vg-social-dialog" id="social-links" aria-labelledby="social-links-title">
+    <form method="post" action="/dashboard/profile">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="form" value="social"><input type="hidden" name="back" value="${back}">
+      <div class="vg-form-head"><div><small>Profile</small><h2 id="social-links-title">Edit social links</h2>
+        <p>Add a company page or social profile so freelancers know who they are working with. Clear a field to remove it.</p></div>
+        <button type="button" class="vg-x" data-close aria-label="Close">×</button></div>
+      <div class="vg-social-list">${Object.entries(networks).map(([key, network]) => `<label>${network.label}
+        <input type="url" name="${key}" maxlength="500" spellcheck="false" autocapitalize="none" placeholder="https://${network.example}" value="${esc(user.socialLinks?.[key] || "")}"></label>`).join("")}</div>
+      <p class="vg-hint">Who can see your links follows your <a href="/dashboard/preferences#privacy">Privacy settings</a>.</p>
+      <div class="vg-form-actions"><button type="button" class="vg-btn light" data-close>Cancel</button><button class="vg-btn">Save links</button></div>
+    </form>
+  </dialog>`;
+}
+
+// Edit Client Profile: the same fields as before (photo, name, contact number and city; social links have their own popup), on a full page.
 function editProfile(ctx) {
   const { user, csrf, esc, extra } = ctx;
-  const { usernamePattern, phonePattern } = require("./input-rules");
-  const { networks } = require("./social-links");
+  const { phonePattern } = require("./input-rules");
   const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ") || user.name;
   const parts = fullName.trim().split(/\s+/);
   const field = (label, input, hint = "") => `<label>${label}${input}${hint ? `<span class="vg-hint">${hint}</span>` : ""}</label>`;
@@ -1153,15 +1171,9 @@ function editProfile(ctx) {
         <div class="vg-grid" id="details">
           ${field("First Name", `<input name="firstName" required minlength="2" maxlength="50" autocomplete="given-name" value="${esc(user.firstName || parts[0])}">`)}
           ${field("Last Name", `<input name="lastName" required minlength="2" maxlength="50" autocomplete="family-name" value="${esc(user.lastName || parts.slice(1).join(" "))}">`)}
-          ${field("Username", `<input name="username" minlength="3" maxlength="30" pattern="${usernamePattern.source}" autocapitalize="none" spellcheck="false" value="${esc(user.username || "")}">`, "3–30 letters or digits.")}
           ${field("Contact Number", `<input name="contactPhone" type="tel" inputmode="numeric" minlength="11" maxlength="11" pattern="${phonePattern.source}" placeholder="09123456789" value="${esc(user.contactPhone || "")}">`, "Exactly 11 digits. Privacy settings control who sees it.")}
           ${field("City or Municipality", `<input name="city" maxlength="80" autocomplete="address-level2" placeholder="e.g. Baguio City" value="${esc(user.city || "")}">`, "Optional. Used for local matches.")}
         </div>
-        <fieldset class="vg-social-fields" id="social"><legend>Social links</legend>
-          <p class="vg-hint">Add a company page or social profile so freelancers know who they are working with. Leave a field blank to remove it.</p>
-          <div class="vg-grid">${Object.entries(networks).map(([key, network]) => field(network.label,
-            `<input type="url" name="${key}" maxlength="500" spellcheck="false" autocapitalize="none" placeholder="https://${network.example}" value="${esc(user.socialLinks?.[key] || "")}">`)).join("")}</div>
-        </fieldset>
         <p class="vg-hint" role="status" data-form-status></p>
         <div class="vg-form-actions"><a class="vg-btn light" href="/dashboard/account">Cancel</a><button class="vg-btn">Save Profile Changes</button></div>
       </form>
@@ -1171,11 +1183,15 @@ function editProfile(ctx) {
           <p>${esc(user.email)}</p>
           <p class="vg-hint">Your sign-in email can't be changed here.</p></article>
         ${walletCard(user, csrf, esc, { title: "Funding Wallet", id: "wallet", client: true })}
+        <article class="vg-card" id="social"><div class="vg-rowline vg-between"><h2>Social links</h2>
+          <button type="button" class="vg-link" data-open="social-links" aria-haspopup="dialog">${profile.socialList(user.socialLinks, esc) ? "Edit links" : "Add links"}</button></div>
+          ${profile.socialList(user.socialLinks, esc) || '<p class="vg-empty">No links yet. Add a company page or social profile.</p>'}</article>
         <article class="vg-card"><h2>Who sees these details</h2>
           <p class="vg-hint">Your name, photo, city, contact number and links follow your privacy choices.</p>
           <a class="vg-btn light wide" href="/dashboard/preferences#privacy-client">Profile privacy →</a></article>
       </div>
     </div>
+    ${socialDialog(user, csrf, esc, "/dashboard/edit-profile")}
   </section>`;
 }
 

@@ -119,8 +119,9 @@ async function matchSkills(user) {
   const offerings = await require("./offerings").Offering.find({ owner: user.id, state: "Live", skills: { $nin: [null, ""] } })
     .sort({ createdAt: 1 }).select("title skills category description").lean();
   const fromOfferings = [...new Set(offerings.flatMap(o => skillsOf(o.skills)))];
-  // Matching uses the tags of the freelancer's live skill offerings only.
-  const skills = fromOfferings;
+  // Matching uses the freelancer's profile skill tags (Edit Profile) plus the tags of their live offerings.
+  const seen = new Set(fromOfferings.map(s => s.toLowerCase()));
+  const skills = [...fromOfferings, ...skillsOf(user.jobSkills || "").filter(s => !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase()))];
   return { skills, fromOfferings, offerings: offerings.map(o => ({ title: o.title, skills: skillsOf(o.skills), category: o.category, description: o.description })) };
 }
 

@@ -1664,3 +1664,16 @@ button.vg-task:hover { background:#f1efe9 }
 /* The notification popup lays out its own header, list and footer edge to edge. */
 .vg-shell #notifications { width:min(400px,94vw); padding:0; overflow:hidden }
 .vg-shell #notifications:popover-open { display:flex; flex-direction:column }
+
+/* "Edit social links" popup: its own form, one field per network. */
+.vg-social-dialog { width:min(520px,94vw) }
+.vg-social-dialog form { display:grid; gap:16px }
+.vg-social-dialog .vg-social-list { display:grid; grid-template-columns:minmax(0,1fr); gap:12px }
+.vg-social-dialog .vg-social-list label { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:6px; font-size:13px; font-weight:600; color:#2d3142 }
+.vg-social-list input { width:100%; box-sizing:border-box }
+.vg-social-dialog .vg-form-actions { justify-content:flex-end }
+@media (max-width:640px) { .vg-social-dialog .vg-form-actions .vg-btn { flex:1 } }
+
+/* "Used for AI recommendation" beside the Skill Tags label on Edit Profile. */
+.vg-field-note { display:inline-block; width:auto; margin:0 0 0 8px; padding:2px 8px; border-radius:999px; background:#eef0ff; color:#4f46e5; font-size:11.5px; font-weight:600; letter-spacing:0; text-transform:none; vertical-align:1px }
+.vg-skill-field > .vg-hint { display:block; margin-top:6px }

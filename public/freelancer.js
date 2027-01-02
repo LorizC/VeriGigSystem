@@ -493,10 +493,14 @@
       const name = document.createElement("span");
       name.id = id + "-label";
       name.textContent = [...field.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join("").trim();
+      // Keep a note beside the name (<small>) and a hint under the field (.vg-hint).
+      const extras = [...field.children].filter(el => el !== input);
+      for (const note of extras.filter(el => el.tagName === "SMALL")) name.append(" ", note);
       wrap.append(name, input);
       field.replaceWith(wrap);
-    }
-    input.after(box);
+      input.after(box);
+      box.after(...extras.filter(el => el.tagName !== "SMALL"));
+    } else input.after(box);
     const toggle = box.querySelector(".vg-skill-toggle"), panel = box.querySelector(".vg-skill-panel");
     const search = box.querySelector(".vg-skill-search"), listEl = box.querySelector(".vg-skill-list");
     const note = box.querySelector(".vg-skill-note"), label = box.querySelector(".vg-skill-chosen");

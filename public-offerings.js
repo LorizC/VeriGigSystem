@@ -77,7 +77,7 @@ async function load(config, { q = "", category = "", projects = [] } = {}) {
     if (!person || !doc || doc.owner !== row.owner) continue;
     const prefs = privacy.preferences(person, "freelancer");
     if (prefs.audience !== "market") continue;
-    const handle = prefs.username && person.username ? "@" + person.username : "";
+    const handle = "";  // usernames are no longer used
     const name = prefs.name ? person.name : handle || "Verified freelancer";
     const rating = prefs.rating ? stars.get(row.owner) : null;
     const shown = categories.includes(row.category) ? row.category : "Other";

@@ -27,7 +27,7 @@
 };
 
 function greetingName(user) {
-  return user.username?.trim() || user.firstName?.trim() || user.name.trim().split(/\s+/)[0];
+  return user.firstName?.trim() || user.name.trim().split(/\s+/)[0];
 }
 
 function userWorkspace() {

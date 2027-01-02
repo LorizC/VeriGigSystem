@@ -54,9 +54,9 @@ function install(app, authenticated, User, rateLimit) {
       ...scope, unread: true, sender: { $ne: id },
     }));
     res.json(peers.map(p => ({
-      id: String(p._id), name: p.name || p.username || "Staff member",
+      id: String(p._id), name: p.name || "Staff member",
       profilePhoto: photos ? p.profilePhoto : undefined,
-      username: p.username, role: p.role, unread: unread.has(String(p._id)),
+      role: p.role, unread: unread.has(String(p._id)),
     })));
   });
 

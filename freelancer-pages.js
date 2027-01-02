@@ -8,7 +8,7 @@ const offerings = require("./offerings");
 const privacy = require("./market-privacy");
 const profile = require("./profile");
 const { short } = require("./wallet");
-const { usernamePattern, phonePattern } = require("./input-rules");
+const { phonePattern } = require("./input-rules");
 
 const availabilities = ["Available for new projects", "Limited availability", "Not taking new projects"];
 const zone = "Asia/Manila";
@@ -120,7 +120,7 @@ function credentialTitles(rows, docs) {
 // What a client on the marketplace sees when it opens this freelancer's profile.
 function selfView(user) {
   const prefs = privacy.preferences(user, "freelancer");
-  const handle = prefs.username && user.username ? "@" + user.username : "";
+  const handle = "";  // usernames are no longer used
   return {
     id: user.id, side: "freelancer", bookable: !!user.bookable, audience: prefs.audience,
     name: prefs.name ? user.name : handle || "Freelancer", handle: prefs.name ? handle : "",
@@ -286,9 +286,18 @@ function profileFields(body, config) {
   const rate = typeof body.rate === "string" ? body.rate.trim() : "";
   if (rate && (!/^[1-9]\d{0,8}$/.test(rate) || +rate > config.maxBudget))
     return `Enter a starting rate in whole ${config.currency} up to ${config.maxBudget.toLocaleString("en-PH")}, or leave it blank.`;
-  // Skill tags now come from skill offerings (My Skills), so the profile no longer saves its own.
+  // Profile skill tags (AI recommendation): 0 to 12, the same allowed list as offerings. Matching
+  // adds them to the tags of the freelancer's live offerings.
+  const raw = typeof body.jobSkills === "string" ? body.jobSkills : "";
+  if (raw.length > 250) return "Keep your skill tags to 250 characters.";
+  const tags = raw.split(",").map(s => s.trim()).filter(Boolean)
+    .filter((tag, i, all) => all.findIndex(other => other.toLowerCase() === tag.toLowerCase()) === i);
+  const allowed = (config.skills || "").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+  if (tags.length > 12) return "Choose up to 12 skill tags.";
+  if (allowed.length && tags.some(tag => !allowed.includes(tag.toLowerCase()))) return "Choose skill tags from the allowed skills.";
   const set = { firstName: first, lastName: last, name: first + " " + last, headline, bio };
   const unset = {};
+  if (tags.length) set.jobSkills = tags.join(", "); else unset.jobSkills = 1;
   if (rate) set.rate = +rate; else unset.rate = 1;
   if (body.availability) set.availability = body.availability; else unset.availability = 1;
   return { set, unset };
@@ -551,7 +560,6 @@ function account(ctx, icon) {
         <div class="vg-rowline"><h1>${esc(fullName)}</h1>${extra.verified ? pill("✓ Verified Freelancer", "mint") : pill("Credentials not verified yet", "gold")}
           ${rating ? pill(`${rating.stars.toFixed(1)} ★ (${rating.count} ${rating.count === 1 ? "Review" : "Reviews"})`, "gold") : ""}</div>
         <p class="vg-sub">${sub.join(" · ") || '<a href="/dashboard/edit-profile">Add a headline, city and starting rate</a>'}</p>
-        ${user.username ? `<p class="vg-sub">@${esc(user.username)}</p>` : ""}
         ${user.bio ? `<p class="vg-bio">${esc(user.bio)}</p>` : ""}
       </div>
       <div class="vg-actions"><a class="vg-btn light" href="/dashboard/preview">Preview Public Profile</a>
@@ -613,7 +621,7 @@ function editProfile(ctx) {
   const pending = docs.filter(doc => doc.status === "Pending").length;
   const field = (label, input, hint = "") => `<label>${label}${input}${hint ? `<span class="vg-hint">${hint}</span>` : ""}</label>`;
   return `<section class="vg-home vg-page">
-    ${intro("Edit Freelancer Profile", "Keep your name, bio and starting rate up to date. AI matching uses the skill tags on your skill offerings.", "",
+    ${intro("Edit Freelancer Profile", "Keep your name, bio, skill tags and starting rate up to date. AI matching uses these skill tags together with the tags on your skill offerings.", "",
       '<a class="vg-btn light" href="/dashboard/account">← Back to Profile</a>')}
     <div class="vg-columns">
       <form class="vg-card vg-form" id="freelancer-profile" method="post" action="/dashboard/profile">
@@ -635,10 +643,13 @@ function editProfile(ctx) {
           ${field("Location", `<input name="city" maxlength="80" autocomplete="address-level2" placeholder="e.g. Pangasinan, Philippines" value="${esc(user.city || "")}">`)}
           ${field("Availability", `<select name="availability"><option value="">Not shown</option>${availabilities.map(option =>
             `<option ${user.availability === option ? "selected" : ""}>${option}</option>`).join("")}</select>`)}
-          ${field("Username", `<input name="username" minlength="3" maxlength="30" pattern="${usernamePattern.source}" autocapitalize="none" spellcheck="false" value="${esc(user.username || "")}">`, "3–30 letters or digits.")}
           ${field("Contact Number", `<input name="contactPhone" type="tel" inputmode="numeric" minlength="11" maxlength="11" pattern="${phonePattern.source}" placeholder="09123456789" value="${esc(user.contactPhone || "")}">`, "Exactly 11 digits. Privacy settings control who sees it.")}
         </div>
         ${field("Short Bio", `<textarea name="bio" rows="3" maxlength="500" placeholder="What do you build, and how do you work with clients?">${esc(user.bio || "")}</textarea>`)}
+        ${(picker => field("Skill Tags <small class=\"vg-field-note\">Used for AI recommendation</small>", `<input type="text" name="jobSkills" maxlength="250" value="${esc(user.jobSkills || "")}"
+          placeholder="Separate skills with commas, e.g. React, Tailwind CSS" data-skill-options="${esc(JSON.stringify(picker.options))}" ${picker.free ? "data-skill-free" : ""}
+          data-skill-placeholder="Choose the skills you want to be matched on">`,
+          "Up to 12. Find Client Projects and clients' Recommended Freelancers match you on these and on your live offerings' tags, so you can be matched before you publish an offering."))(require("./skill-catalog").skillOptions(config))}
         <p class="vg-hint" role="status" data-form-status></p>
         <div class="vg-form-actions"><a class="vg-btn light" href="/dashboard/account">Cancel</a><button class="vg-btn">Save Profile Changes</button></div>
       </form>
@@ -866,7 +877,7 @@ function board(ctx, icon) {
   };
   const radio = (name, val, label, current) => `<label class="vg-check"><input type="radio" form="board-filters" name="${name}" value="${val}" ${current === val ? "checked" : ""}>${label}</label>`;
   return `<section class="vg-home vg-page">
-    ${intro("Find Client Projects", "Projects posted by clients, ranked by AI Match: your skill offering tags, what your offerings describe, and the skills on your verified credentials.", "",
+    ${intro("Find Client Projects", "Projects posted by clients, ranked by AI Match: your profile and offering skill tags, what your offerings describe, and the skills on your verified credentials.", "",
       b.matched ? "" : `<a class="vg-pill gold" href="/dashboard/skills">Add skill tags to your skill offerings to get AI matches →</a>`)}
     <form class="vg-card vg-search" id="board-filters" action="/dashboard/board" role="search">
       <input type="search" name="q" maxlength="60" aria-label="Search projects" placeholder="Search by skill, title or what you do (e.g. React, online store, logo for a bakery)…" value="${esc(market.search)}">

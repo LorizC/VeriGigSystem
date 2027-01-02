@@ -240,7 +240,7 @@ function renderDashboard(context) {
 <title>${title} - ${esc(workspace)}</title><link rel="stylesheet" href="/assets/dashboard.css">
 <link rel="stylesheet" href="/assets/loading.css"><script defer src="/assets/loading.js"></script>
 ${["bookings","contracts"].includes(section) ? '<link rel="stylesheet" href="/assets/work.css">' : ""}
-${["account","member","staff-profile","preview"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
+${["account","member","staff-profile","preview","edit-profile"].includes(section) ? '<link rel="stylesheet" href="/assets/profile.css">' : ""}
 ${clientWs ? '<link rel="stylesheet" href="/assets/client.css">' : ""}
 ${vg ? '<link rel="stylesheet" href="/assets/skill-picker.css">' : ""}
 ${section === "account" ? '<script defer src="/assets/profile.js"></script>' : ""}

@@ -1073,7 +1073,7 @@ async function authenticated(req, res, next) {
   const u = req.session.userId ? await User.findById(req.session.userId)
     .select("name email firstName lastName username contactPhone emailVerified sessionVersion role permissions accessUntil suspended savedGigs gigFeedback matchFeedback jobSkills matchCache city bookable privacy noticesSeen headline rate availability bio wallet" +
       (req.method === "GET" ? " +profilePhoto" : "") +
-      (req.params.section === "account" ? " +socialLinks" : "")) : null;
+      (["account", "edit-profile"].includes(req.params.section) ? " +socialLinks" : "")) : null;
   if (u && req.config.maintenance && u.role !== "systemadmin") return res.status(503).send("Maintenance in progress. Please try again later.");
   if (u?.role === "moderator" && !req.config.delegation) u.permissions = u.permissions.filter(k => k !== "assignAdmins");
   if (!u || u.suspended || u.role === "deleted" || u.sessionVersion !== req.session.version || (u.accessUntil && u.accessUntil <= new Date())) {
@@ -1462,15 +1462,20 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
     req.session.notice = message;
     if (!saved) req.session.noticeTone = "error";
     if (inline) return res.sendStatus(204);
+    // The social links popup returns to the page it was opened from.
+    if (socialOnly && ["/dashboard/account", "/dashboard/edit-profile"].includes(req.body.back)) return res.redirect(303, req.body.back);
     return res.redirect(303, ["freelancer", "client"].includes(req.body.form) && !saved ? "/dashboard/edit-profile" : "/dashboard/account");
   };
-  const { username, contactPhone } = req.body;
-  if (typeof username !== "string" || typeof contactPhone !== "string") return res.sendStatus(400);
-  if (username && !usernamePattern.test(username)) return finish("Use 3–30 letters or digits for your username.");
-  if (contactPhone && !phonePattern.test(contactPhone)) return finish("Enter exactly 11 digits for your contact number.");
-  const fields = { username, contactPhone };
+  // form=social is the separate "Edit social links" popup: it saves only the links.
+  const socialOnly = req.body.form === "social";
+  if (socialOnly && !privacy.roles.includes(req.user.role)) return res.sendStatus(403);
+  // Usernames are no longer used: a username sent by an old page is ignored, and saved ones are never shown.
+  const { contactPhone } = req.body;
+  if (!socialOnly && typeof contactPhone !== "string") return res.sendStatus(400);
+  if (!socialOnly && contactPhone && !phonePattern.test(contactPhone)) return finish("Enter exactly 11 digits for your contact number.");
+  const fields = socialOnly ? {} : { contactPhone };
   const unset = {};
-  if (req.body.city !== undefined) {
+  if (!socialOnly && req.body.city !== undefined) {
     const city = profileCity(req.body.city);
     if (city === null)
       return finish("Enter a city or municipality of up to 80 characters.");
@@ -1505,9 +1510,7 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
     if (typeof names === "string") return finish(names);
     Object.assign(fields, names);
   }
-  if (username) fields.usernameKey = username.toLowerCase();
-  else unset.usernameKey = 1;
-  const { photo, removePhoto } = req.body;
+  const { photo, removePhoto } = socialOnly ? {} : req.body;
   if (removePhoto === "on") unset.profilePhoto = 1;
   else if (photo) {
     if (typeof photo !== "string" || photo.length > 150000 || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(photo) ||
@@ -1515,15 +1518,13 @@ app.post("/dashboard/profile", authenticated, async (req, res) => {
       return finish("Choose a valid profile photo and try again.");
     fields.profilePhoto = photo;
   }
-  try {
-    const result = await User.updateOne({ _id: req.user._id, sessionVersion: req.session.version,
-      role: req.baseRole, suspended: { $ne: true } }, { $set: fields, $unset: unset });
-    if (!result.matchedCount) return res.sendStatus(409);
-  } catch (err) {
-    if (err.code === 11000) return finish("That username is taken. Choose another username.");
-    throw err;
-  }
-  return finish("Account profile updated.", true);
+  // Nothing to change (an empty links popup saved as it was): skip the write.
+  if (!Object.keys(fields).length && !Object.keys(unset).length) return finish(socialOnly ? "Social links updated." : "Account profile updated.", true);
+  const result = await User.updateOne({ _id: req.user._id, sessionVersion: req.session.version,
+    role: req.baseRole, suspended: { $ne: true } }, {
+    ...(Object.keys(fields).length ? { $set: fields } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) });
+  if (!result.matchedCount) return res.sendStatus(409);
+  return finish(socialOnly ? "Social links updated." : "Account profile updated.", true);
 });
 app.post("/dashboard/switch", authenticated, (req, res) => {
   const roles = ["freelancer", "client"];

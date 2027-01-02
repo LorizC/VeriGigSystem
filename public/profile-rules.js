@@ -28,7 +28,6 @@
   const rules = {
     firstName: v => !v ? "Enter your first name." : v.length < 2 || v.length > 50 || !name.test(v) ? "Use 2–50 letters. Spaces, hyphens and apostrophes are fine." : "",
     lastName: v => !v ? "Enter your last name." : v.length < 2 || v.length > 50 || !name.test(v) ? "Use 2–50 letters. Spaces, hyphens and apostrophes are fine." : "",
-    username: v => v && !/^[A-Za-z0-9]{3,30}$/.test(v) ? "Use 3–30 letters or digits, with no spaces or symbols." : "",
     contactPhone: v => v && !/^[0-9]{11}$/.test(v) ? "Enter exactly 11 digits, like 09123456789." : "",
     city: v => v.length > 80 ? "Keep the city or municipality to 80 characters." : /[<>]/.test(v) ? "Remove the < and > characters." : "",
     headline: v => v.length > 80 ? "Keep your headline to 80 characters." : "",

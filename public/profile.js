@@ -19,7 +19,6 @@
 
   // Reject a whole invalid paste or drop before the browser can truncate it.
   for (const [input, characters] of [
-    [form.elements.username, /^[A-Za-z0-9]*$/],
     [form.elements.contactPhone, /^[0-9]*$/],
   ]) {
     const hint = document.getElementById(input.getAttribute("aria-describedby"));
@@ -71,26 +70,17 @@
 
   const details = form.querySelector("#profile-details");
   const links = form.querySelector("#profile-links");
+  // The popup is either "Edit profile" or "Edit social links", never both: the other part is
+  // disabled, so it is neither shown, checked nor sent, and the links save on their own.
+  const mode = form.querySelector("[data-profile-mode]");
+  let showingLinks = false;
   function switchView(showLinks) {
-    if (!links) return;
-    details.hidden = showLinks;
-    links.hidden = !showLinks;
+    showLinks = showingLinks = !!links && showLinks;
+    details.hidden = details.disabled = showLinks;
+    if (links) links.hidden = links.disabled = !showLinks;
+    if (mode) mode.value = showLinks ? "social" : "";
     form.querySelector("#profile-edit-title").textContent = showLinks ? "Edit social links" : "Edit profile";
     dialog.scrollTop = 0;
-  }
-  if (links) {
-    form.querySelector("#edit-links").onclick = () => {
-      switchView(true);
-      links.querySelector("input").focus({ preventScroll: true });
-    };
-    form.querySelector("#edit-details").onclick = () => {
-      switchView(false);
-      form.elements.username.focus({ preventScroll: true });
-    };
-    // Reveal the first invalid field before the browser tries to focus it.
-    form.addEventListener("invalid", event => {
-      if (form.querySelector("input:invalid") === event.target) switchView(links.contains(event.target));
-    }, true);
   }
 
   for (const button of document.querySelectorAll("[data-edit]")) {
@@ -176,6 +166,7 @@
     saving = false;
     save.textContent = "Save changes";
     for (const control of form.elements) control.disabled = false;
+    switchView(showingLinks);
     status.scrollIntoView({ block: "nearest" });
   });
 })();

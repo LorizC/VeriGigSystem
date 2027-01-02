@@ -17,7 +17,7 @@ function render({ user, csrf, esc, config, removal }, icon, role) {
   const general = `<section class="panel pref-identity">
     ${user.profilePhoto ? `<img class="avatar" alt="" src="${esc(user.profilePhoto)}">` :
       `<span class="avatar" aria-hidden="true">${esc(user.name[0])}</span>`}
-    <div><h2>${esc(user.name)}</h2><p>${user.username ? "@" + esc(user.username) + " · " : ""}${freelancer ? "Freelancer" : role}</p></div>
+    <div><h2>${esc(user.name)}</h2><p>${freelancer ? "Freelancer" : role}</p></div>
     <a href="/dashboard/account">View profile ${icon("arrow")}</a>
   </section>
   ${member ? `<section class="panel pref-workspace" aria-labelledby="workspace-heading">

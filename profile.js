@@ -1,4 +1,4 @@
-const { usernamePattern, phonePattern } = require("./input-rules");
+const { phonePattern } = require("./input-rules");
 const { networks, profileUrl } = require("./social-links");
 const { preferences } = require("./market-privacy");
 
@@ -65,7 +65,6 @@ function staff(person, esc, icon, role) {
         ${person.profilePhoto ? `<img src="${esc(person.profilePhoto)}" class="avatar" alt="">` : `<span class="avatar" aria-hidden="true">${esc(initials)}</span>`}
       </div>
       <h2>${esc(name)}</h2>
-      ${person.username ? `<p>@${esc(person.username)}</p>` : ""}
       <span class="profile-role">${role}</span>
       <a class="profile-primary" href="/dashboard/messages?peer=${person._id}">Message</a>
     </section>
@@ -98,7 +97,8 @@ function editor(user, csrf, esc, icon, member, initials) {
         <input type="hidden" name="csrf" value="${csrf}">
         <input type="hidden" name="photo">
         <input type="hidden" name="removePhoto">
-        <div id="profile-details">
+        <input type="hidden" name="form" value="" data-profile-mode>
+        <fieldset id="profile-details" class="profile-fields">
         <div class="photo-controls">
           <div class="avatar" aria-hidden="true">${initials}<img hidden alt=""></div>
           <div>
@@ -109,11 +109,6 @@ function editor(user, csrf, esc, icon, member, initials) {
             </div>
             <p class="profile-hint">JPG, PNG or WebP up to 5 MB. Cropped to a square.</p>
           </div>
-        </div>
-        <div>
-          <label for="profile-username">Username</label>
-          <input id="profile-username" type="text" name="username" minlength="3" maxlength="30" pattern="${usernamePattern.source}" value="${esc(user.username || "")}" aria-describedby="username-help" autocomplete="username" autocapitalize="none" spellcheck="false">
-          <p id="username-help" class="profile-hint">Use 3–30 letters (A–Z) or digits. No spaces or symbols.</p>
         </div>
         <div>
           <label for="profile-city">City or municipality (optional)</label>
@@ -128,10 +123,8 @@ function editor(user, csrf, esc, icon, member, initials) {
           <input id="profile-phone" type="tel" name="contactPhone" inputmode="numeric" autocomplete="tel-national" minlength="11" maxlength="11" pattern="${phonePattern.source}" placeholder="09123456789" value="${esc(user.contactPhone || "")}" aria-describedby="phone-help">
           <p id="phone-help" class="profile-hint">Enter exactly 11 digits without spaces or symbols.</p>
         </div>
-        ${member ? `<button type="button" class="editor-switch" id="edit-links" aria-controls="profile-links">Edit links ${icon("chevron")}</button>` : ""}
-        </div>
-        ${member ? `<fieldset class="social-editor" id="profile-links" aria-label="Social links" hidden>
-          <button type="button" class="editor-switch" id="edit-details" aria-controls="profile-details">${icon("chevron")} Back to profile details</button>
+        </fieldset>
+        ${member ? `<fieldset class="social-editor profile-fields" id="profile-links" aria-label="Social links" hidden disabled>
           <p class="profile-hint">Paste full HTTPS profile links. Clear a field to remove it. Sharing is controlled in Privacy settings.</p>
           ${Object.entries(networks).map(([key, network]) => `<div>
             <label for="social-${key}">${network.label}</label>
@@ -180,9 +173,8 @@ function render({ user, csrf, esc, market }, icon, role) {
         <button ${openEditor("photo")} aria-label="Change profile photo">${icon("camera")}</button>
       </div>
       <h2>${esc(fullName)}</h2>
-      ${user.username ? `<p>@${esc(user.username)}</p>` : `<button class="profile-add" ${openEditor("username")}>Add username</button>`}
       <span class="profile-role">${label}</span>
-      <button class="profile-primary" ${openEditor("username")}>${icon("edit")}Edit profile</button>
+      <button class="profile-primary" ${openEditor("contactPhone")}>${icon("edit")}Edit profile</button>
       ${member ? `<form action="/dashboard/switch" method="post">
         <input type="hidden" name="csrf" value="${csrf}">
         <button name="role" value="${client ? "freelancer" : "client"}">${icon("swap")}Switch to ${client ? "Freelancer" : "Client"}</button>
@@ -292,9 +284,8 @@ function staffAccount({ user, csrf, esc }, icon, role) {
       <div class="vg-hero-text">
         <div class="vg-rowline"><h1>${esc(fullName)}</h1>${pill("✓ " + esc(role), "mint")}</div>
         <p class="vg-sub">${sub.join(" · ") || `<button class="vg-link" ${openEditor("city")}>Add your city</button>`}</p>
-        <p class="vg-sub">${user.username ? "@" + esc(user.username) : `<button class="vg-link" ${openEditor("username")}>Add a username</button>`}</p>
       </div>
-      <div class="vg-actions"><button class="vg-btn black" ${openEditor("username")}>Edit Profile</button></div>
+      <div class="vg-actions"><button class="vg-btn black" ${openEditor("contactPhone")}>Edit Profile</button></div>
     </article>
     <div class="vg-columns">
       <div class="vg-feed">

@@ -27,7 +27,7 @@ const other = (conversation, id) => conversation.members.find(member => member !
 // The name a member shows to others, following their profile privacy for their current role.
 function display(person) {
   const prefs = privacy.preferences(person, person.role);
-  return prefs.name ? person.name : prefs.username && person.username ? "@" + person.username : labels[person.role] || "Member";
+  return prefs.name ? person.name : labels[person.role] || "Member";
 }
 
 const people = ids => mongoose.model("User").find({ _id: { $in: ids.filter(validId) } })
@@ -107,17 +107,17 @@ async function suggestions(Job, user, limit = 8) {
 }
 
 // Search only the details each member shares publicly: a name match needs a shared name,
-// a username match a shared username.
+// usernames are no longer used.
 async function search(user, text) {
   const q = typeof text === "string" ? text.trim().slice(0, 40) : "";
   if (q.length < 2) return [];
   const pattern = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   const found = await mongoose.model("User").find({ _id: { $ne: user._id }, role: { $in: roles }, suspended: { $ne: true },
-    $or: [{ name: pattern }, { username: pattern }] }).select("name username role privacy").limit(40).lean();
+    name: pattern }).select("name role privacy").limit(40).lean();
   return found.filter(person => {
     const prefs = privacy.preferences(person, person.role);
     if (prefs.audience !== "market") return false;
-    return (prefs.name && pattern.test(person.name)) || (prefs.username && person.username && pattern.test(person.username));
+    return prefs.name && pattern.test(person.name);
   }).slice(0, 8).map(person => ({ id: String(person._id), name: display(person), role: person.role }));
 }
 
@@ -269,8 +269,8 @@ function render(ctx) {
       <div class="ib-pane">${pane}</div>
     </div>
     <dialog class="vg-modal" id="ib-new" aria-labelledby="ib-new-title"><h2 id="ib-new-title">New message</h2>
-      <p class="vg-hint">Find freelancers and clients by the name or username they share on their profile.</p>
-      <input type="search" class="ib-find" placeholder="Search by name or @username" aria-label="Search members" autocomplete="off">
+      <p class="vg-hint">Find freelancers and clients by the name they share on their profile.</p>
+      <input type="search" class="ib-find" placeholder="Search by name" aria-label="Search members" autocomplete="off">
       <div class="ib-results" role="list"></div>
       <div><button type="button" class="vg-btn light" data-close>Close</button></div></dialog>
     ${require("./freelancer-pages").helpers.confirmDialog()}

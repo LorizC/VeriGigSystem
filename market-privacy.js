@@ -6,7 +6,7 @@ const audiences = ["market", "partners", "private"];
 const labels = { freelancer: "Freelancer", client: "Client" };
 const other = role => role === "client" ? "freelancer" : "client";
 const fields = {
-  name: "Full name", username: "Username", photo: "Profile photo", city: "City or municipality",
+  name: "Full name", photo: "Profile photo", city: "City or municipality",
   rating: "Reputation and ratings", skills: "Freelance skills", credentials: "Verified credential titles",
   history: "Completed work history (titles, types and dates)",
 };
@@ -132,7 +132,7 @@ async function profiles(Job, viewer, ids, { directory = false, detail = false } 
             { state: "Open", $or: [{ expires: null }, { expires: { $gt: new Date() } }] }] };
       if (!await Job.exists(related)) continue;
     }
-    const handle = prefs.username && person.username ? "@" + person.username : "";
+    const handle = "";  // usernames are no longer used
     const view = {
       id, side, bookable: side === "freelancer" && person.bookable,
       name: prefs.name ? person.name : handle || labels[side],

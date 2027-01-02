@@ -889,6 +889,12 @@ async function testSettings(email, password) {
         skills: "CSS", state: "Live", price: 1000, createdAt: new Date(), updatedAt: new Date() });
       assert.match(await request("/dashboard/board"), /✦ \d+% AI Match/);
       await db.collection("offerings").deleteMany({ owner: worker });
+      // Profile skill tags (Edit Profile, used for AI recommendation) count too, with no offering.
+      const edit = { form: "freelancer", firstName: "Test", lastName: "Worker", headline: "", bio: "", contactPhone: "", jobSkills: "CSS" };
+      await request("/dashboard/profile", { ...edit, jobSkills: Array.from({ length: 13 }, (_, i) => "Skill" + i).join(", ") }, 422, { Accept: "application/json" });
+      await request("/dashboard/profile", edit, 204, { Accept: "application/json" });
+      assert.equal((await users.findOne({ _id: insertedId })).jobSkills, "CSS");
+      assert.match(await request("/dashboard/board"), /✦ \d+% AI Match/);
       const upload = await fetch(base + "/dashboard/documents", { method: "POST",
         headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify({
           csrf, title: "Certificate", format: "PDF", file: Buffer.from("%PDF-1.4\n%%EOF").toString("base64"),
@@ -1024,8 +1030,9 @@ async function testJobs(email, password) {
     for (const invalid of ["javascript:alert(1)", "http://github.com/user", "https://github.com.evil.invalid/me",
       "https://github.com@evil.invalid/me", "https://github.com/user/repository", "https://instagram.com/me"])
       await request("/dashboard/profile", { ...profile, github: invalid }, 422, { Accept: "application/json" });
-    for (const username of ["ab", "a".repeat(31), "abc'", "ab cd", "abc_", "abc<", "abc ", "a;b"])
-      await request("/dashboard/profile", { ...profile, username }, 422, { Accept: "application/json" });
+    // Usernames are no longer used: one sent by an old page is ignored, never checked or saved.
+    await request("/dashboard/profile", { ...profile, username: "a;b" }, 204, { Accept: "application/json" });
+    assert.equal((await users.findOne({ _id: owner._id })).username, undefined);
     for (const contactPhone of ["0912345678", "091234567890", "09123456xyz", "09123-56789", "+639123456789"])
       await request("/dashboard/profile", { ...profile, contactPhone }, 422, { Accept: "application/json" });
     const otherEmail = "other@example.com";
@@ -1043,7 +1050,7 @@ async function testJobs(email, password) {
     assert.doesNotMatch(savedProfile, /Switch to Freelancer/);
     assert.match(savedProfile, /No ratings yet/);
     assert.ok(savedProfile.includes(photo));
-    assert.ok(savedProfile.includes("@" + handle) && savedProfile.includes(email));
+    assert.ok(!savedProfile.includes("@" + handle) && savedProfile.includes(email));
     assert.ok(savedProfile.includes(profile.contactPhone));
     assert.match(savedProfile, /No completed projects or bookings yet/);
     assert.match(savedProfile, /Shared with profile viewers/);
@@ -1156,9 +1163,6 @@ async function testJobs(email, password) {
     ({ cookie, csrf } = worker);
     await request(clientPage, null, 404);
     assert.ok(!(await request("/dashboard/board?q=" + encodeURIComponent(title))).includes(String(owner._id)));
-    await request("/dashboard/profile", { ...profile, username: handle.toUpperCase() }, 303);
-    assert.match(await request("/dashboard/account"), /username is taken/);
-    await request("/dashboard/profile", { ...profile, username: handle.toUpperCase() }, 422, { Accept: "application/json" });
     await request("/dashboard/profile", { ...profile, photo: "data:image/svg+xml,invalid" }, 303);
     assert.match(await request("/dashboard/account"), /valid profile photo/);
     await request(path, { action: "preferences", city: "Baguio" }, 303);
@@ -1204,7 +1208,7 @@ async function testJobs(email, password) {
     const assignedProfile = await request(clientPage);
     assert.ok(!assignedProfile.includes('id="work-history"'));
     assert.match(await request("/dashboard/account"), /0 completed/);
-    assert.ok(assignedProfile.includes("@" + handle) && !assignedProfile.includes(profile.contactPhone));
+    assert.ok(!assignedProfile.includes("@" + handle) && !assignedProfile.includes(profile.contactPhone));
     assert.ok(assignedProfile.includes(github));
     assert.doesNotMatch(assignedProfile, /Juan Dela Cruz/i);
     ({ cookie, csrf } = client);
